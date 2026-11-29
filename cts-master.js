@@ -1642,6 +1642,9 @@ const utils_1 = __webpack_require__(/*! ./utils */ "./src/utils/index.ts");
 const bot_notice_1 = __webpack_require__(/*! ./utils/bot-notice */ "./src/utils/bot-notice.ts");
 const notice_batch_1 = __webpack_require__(/*! ./utils/notice-batch */ "./src/utils/notice-batch.ts");
 const channel_cycle_1 = __webpack_require__(/*! ./utils/channel-cycle */ "./src/utils/channel-cycle.ts");
+const account_facet_read_1 = __webpack_require__(/*! ./components/shared/account-facet-read */ "./src/components/shared/account-facet-read.ts");
+const account_health_1 = __webpack_require__(/*! ./components/shared/account-health */ "./src/components/shared/account-health.ts");
+const channel_supply_1 = __webpack_require__(/*! ./components/shared/channel-supply */ "./src/components/shared/channel-supply.ts");
 const notice_digest_1 = __webpack_require__(/*! ./utils/notice-digest */ "./src/utils/notice-digest.ts");
 const redisClient_1 = __webpack_require__(/*! ./utils/redisClient */ "./src/utils/redisClient.ts");
 const rich_message_1 = __webpack_require__(/*! ./utils/rich-message */ "./src/utils/rich-message.ts");
@@ -1669,7 +1672,11 @@ let AppService = AppService_1 = class AppService {
         this.userAccessData = new Map();
         this.joinChannelMap = new Map();
         this.joinChannelQueueRunning = false;
+        this.joinCycleRunning = false;
         this.joinClientIds = new Map();
+        this.mainSupplyToday = new Map();
+        this.mainSupplyQueued = new Map();
+        this.mainFloodUntil = new Map();
         this.digestTimers = [];
         this.scheduledJobs = [];
         this.refresTime = 0;
@@ -2038,10 +2045,25 @@ let AppService = AppService_1 = class AppService {
         return { client, upis };
     }
     async joinchannelForClients() {
+        if (this.joinCycleRunning) {
+            this.logger.warn('Join cycle already running; this run is skipped');
+            return 'Join cycle already running';
+        }
+        this.joinCycleRunning = true;
+        try {
+            return await this.runJoinCycle();
+        }
+        finally {
+            this.joinCycleRunning = false;
+        }
+    }
+    async runJoinCycle() {
         console.log('Joining Channel Started');
         await (0, Helpers_1.sleep)(2000);
         const clients = await this.clientService.findAll();
         const rows = clients.map((c) => [c.clientId, '-', '-', 'pending']);
+        const round = { join: 0, channels: 0, rejoin: 0, skips: {}, rejoinUse: new Map() };
+        const health = await this.readMainJoinHealth(clients);
         try {
             await Promise.all(clients.map(async (document, index) => {
                 const row = rows[index];
@@ -2055,20 +2077,58 @@ let AppService = AppService_1 = class AppService {
                     }
                     row[1] = resp.data?.canSendTrueCount ?? '-';
                     row[3] = 'ok';
+                    const skipFlooded = () => {
+                        if (!this.isMainFlooded(document.repl))
+                            return false;
+                        round.skips.flood_wait = (round.skips.flood_wait || 0) + 1;
+                        this.logger.log((0, channel_supply_1.formatSupplyLine)('skip', { pool: 'main', client: document.clientId, mobile: document.mobile, reason: 'flood_wait' }));
+                        row[2] = '-';
+                        row[3] = 'flood wait';
+                        return true;
+                    };
+                    if (skipFlooded())
+                        return;
+                    const excludedIds = this.getJoinedChannelIdsFromInfo(resp.data);
+                    const supply = await this.pickMainChannelSupply(document, resp.data, excludedIds, health, round);
+                    let fill = [];
+                    let fillError = null;
+                    const chats = Number(resp.data?.chatsArrayLength);
+                    const headroom = Number.isFinite(chats) ? Math.max(0, channel_supply_1.CHANNEL_SUPPLY.CHAT_CEILING - chats) : Infinity;
+                    const fillLimit = Math.min(AppService_1.MAIN_JOINS_PER_CYCLE, headroom) - supply.length;
                     if (resp?.data?.canSendTrueCount &&
-                        resp?.data?.canSendTrueCount < 350) {
-                        const excludedIds = this.getJoinedChannelIdsFromInfo(resp.data);
-                        const result = await this.activeChannelsService.getActiveChannels(25, 0, excludedIds);
+                        resp?.data?.canSendTrueCount < 350 &&
+                        fillLimit > 0) {
+                        try {
+                            fill = await this.activeChannelsService.getActiveChannels(fillLimit, 0, this.mainFillExclusions(document.mobile, excludedIds, supply));
+                        }
+                        catch (error) {
+                            if (!supply.length)
+                                throw error;
+                            fillError = error;
+                        }
+                    }
+                    const result = (supply.length ? [...supply, ...fill] : fill);
+                    if (result.length > 0 && skipFlooded())
+                        return;
+                    if (result.length > 0) {
                         row[2] = result.length;
-                        row[3] = 'joining';
+                        row[3] = fillError
+                            ? `joining (fill error: ${String(fillError?.message ?? fillError).slice(0, 60)})`
+                            : 'joining';
                         this.joinChannelMap.set(document.repl, result);
                         this.joinClientIds.set(document.repl, document.clientId);
+                        if (supply.length)
+                            this.recordMainSupplyQueued(document.mobile, supply);
                     }
                 }
                 catch (error) {
                     row[3] = `error: ${String((0, utils_1.parseError)(error, `joinchannelForClients ${document.clientId}`, false)?.message ?? 'unknown').slice(0, 80)}`;
                 }
             }));
+            if (clients.length) {
+                const skip = Object.keys(round.skips).sort().map((k) => `${k}:${round.skips[k]}`).join(',') || 'none';
+                this.logger.log((0, channel_supply_1.formatSupplyLine)('summary', { pool: 'main', join: round.join, channels: round.channels, rejoin: round.rejoin, skip }));
+            }
             this.joinChannelQueue();
             console.log('Joining Channel Triggered Succesfully for ', clients.length);
         }
@@ -2077,6 +2137,107 @@ let AppService = AppService_1 = class AppService {
                 await this.sendJoinCycleSummary(rows);
         }
         return 'Initiated Joining channels';
+    }
+    isMainFlooded(url) {
+        return (this.mainFloodUntil?.get(url) ?? 0) > Date.now();
+    }
+    static floodWaitSeconds(response) {
+        const result = response?.data?.result;
+        if (!result || typeof result !== 'object' || result.ok === true)
+            return null;
+        const error = String(result.error ?? '');
+        if (result.floodWait !== true && !/FLOOD_WAIT|floodWait|A wait of \d+ seconds/i.test(error))
+            return null;
+        const match = error.match(/FLOOD_WAIT_(\d+)/i) ?? error.match(/wait of (\d+) seconds?/i);
+        const seconds = match ? Number(match[1]) : NaN;
+        return Number.isFinite(seconds) && seconds > 0 ? seconds : AppService_1.MAIN_FLOOD_DEFAULT_WAIT_SEC;
+    }
+    static istDay(nowMs) {
+        return new Date(nowMs + 330 * 60 * 1000).toISOString().slice(0, 10);
+    }
+    recentMainSupplyIds(mobile, nowMs = Date.now()) {
+        const queued = this.mainSupplyQueued.get(String(mobile ?? '').trim());
+        if (!queued)
+            return [];
+        return [...queued].filter(([, at]) => nowMs - at < AppService_1.MAIN_SUPPLY_REPICK_MS).map(([id]) => id);
+    }
+    mainFillExclusions(mobile, excludedIds, supply) {
+        const extra = [...supply.map((c) => String(c.channelId)), ...this.recentMainSupplyIds(mobile)];
+        return extra.length ? [...new Set([...excludedIds, ...extra])] : excludedIds;
+    }
+    recordMainSupplyQueued(mobile, channels) {
+        const key = String(mobile ?? '').trim();
+        if (!key)
+            return;
+        const now = Date.now();
+        const day = AppService_1.istDay(now);
+        const today = this.mainSupplyToday.get(key);
+        this.mainSupplyToday.set(key, { day, count: (today?.day === day ? today.count : 0) + channels.length });
+        const queued = this.mainSupplyQueued.get(key) ?? new Map();
+        for (const [id, at] of queued)
+            if (now - at >= AppService_1.MAIN_SUPPLY_REPICK_MS)
+                queued.delete(id);
+        for (const c of channels)
+            if (c.channelId != null)
+                queued.set(String(c.channelId), now);
+        this.mainSupplyQueued.set(key, queued);
+    }
+    async readMainJoinHealth(clients) {
+        const mobiles = clients.map((c) => c.mobile).filter(Boolean);
+        if (mobiles.length === 0)
+            return new Map();
+        try {
+            return await (0, channel_supply_1.readJoinHealthSkips)((0, account_facet_read_1.accountFacetReadCollectionOf)(this.bufferClientService?.model, account_health_1.ACCOUNT_HEALTH_COLLECTION), mobiles, Date.now());
+        }
+        catch (error) {
+            this.logger.warn(`[channel-supply] accountHealth read failed: ${String(error?.message ?? error).slice(0, 120)}`);
+            return null;
+        }
+    }
+    async pickMainChannelSupply(client, info, excludedIds, health, round) {
+        const mobile = String(client.mobile ?? '').trim();
+        const skip = (reason, extra = {}) => {
+            round.skips[reason] = (round.skips[reason] || 0) + 1;
+            if (mobile)
+                this.logger.log((0, channel_supply_1.formatSupplyLine)('skip', { pool: 'main', client: client.clientId, mobile, reason, ...extra }));
+            return [];
+        };
+        if (!mobile)
+            return skip('no_mobile');
+        try {
+            const now = Date.now();
+            const day = AppService_1.istDay(now);
+            const today = this.mainSupplyToday.get(mobile);
+            const usedToday = today?.day === day ? today.count : 0;
+            const lowTry = await this.activeChannelsService.countLowTryChannels(info.ids ?? []);
+            const { need, reason } = (0, channel_supply_1.supplyNeed)({
+                lowTry,
+                remainingToday: AppService_1.MAIN_SUPPLY_PER_DAY - usedToday,
+                chatCount: info.chatsArrayLength ?? (info.ids?.length ?? 0) + (info.canSendFalseChats?.length ?? 0),
+            });
+            if (reason)
+                return skip(reason, { lowTry });
+            if (!health)
+                return skip('health_unreadable');
+            const unhealthy = health.get(mobile.replace(/^\+/, ''));
+            if (unhealthy)
+                return skip(unhealthy);
+            const extra = [...this.recentMainSupplyIds(mobile, now), ...(0, channel_supply_1.saturatedRejoinIds)(round.rejoinUse)];
+            const raw = await this.activeChannelsService.getChannelSupplyCandidates(Math.min(need, AppService_1.MAIN_SUPPLY_PER_CYCLE), extra.length ? [...new Set([...excludedIds, ...extra])] : excludedIds);
+            const picked = (0, channel_supply_1.claimRejoins)(raw, round.rejoinUse);
+            if (picked.channels.length === 0)
+                return skip('no_candidates', { lowTry });
+            round.join++;
+            round.channels += picked.channels.length;
+            round.rejoin += picked.rejoin;
+            this.logger.log((0, channel_supply_1.formatSupplyLine)('join', {
+                pool: 'main', client: client.clientId, mobile, lowTry, need, rejoin: picked.rejoin, untried: picked.untried, queued: picked.channels.length,
+            }));
+            return picked.channels;
+        }
+        catch (error) {
+            return skip('error', { error: String(error?.message ?? error).slice(0, 120) });
+        }
     }
     async sendJoinCycleSummary(rows) {
         try {
@@ -2109,6 +2270,10 @@ let AppService = AppService_1 = class AppService {
                     console.log('In JOIN CHANNEL interval: ', new Date().toISOString());
                     const tickRows = [];
                     const promises = keys.map(async (url) => {
+                        if (this.isMainFlooded(url)) {
+                            this.joinChannelMap.delete(url);
+                            return;
+                        }
                         const channels = this.joinChannelMap.get(url);
                         if (channels && channels.length > 0) {
                             const channel = channels.shift();
@@ -2129,6 +2294,15 @@ let AppService = AppService_1 = class AppService {
                                     clientId: this.joinClientIds.get(url) ?? url,
                                     row: (0, channel_cycle_1.joinRowFromResponse)(this.describeJoinableChannel(channel), response),
                                 });
+                                const waitSec = AppService_1.floodWaitSeconds(response);
+                                if (waitSec !== null) {
+                                    const dropped = this.joinChannelMap.get(url)?.length ?? 0;
+                                    this.joinChannelMap.delete(url);
+                                    this.mainFloodUntil.set(url, Date.now() + waitSec * 1000);
+                                    this.logger.log((0, channel_supply_1.formatSupplyLine)('skip', {
+                                        pool: 'main', client: this.joinClientIds.get(url) ?? url, reason: 'flood_wait', waitSec, dropped,
+                                    }));
+                                }
                                 console.log(url, ' Trying to join :', this.describeJoinableChannel(channel));
                             }
                             catch (error) {
@@ -2554,6 +2728,11 @@ AppService.CHANNEL_CATEGORY_MAP = {
     '-1002529408777': components_1.ChannelCategory.VC_NOTIFICATIONS,
     '-1002472867139': components_1.ChannelCategory.VC_WARNINGS,
 };
+AppService.MAIN_JOINS_PER_CYCLE = 25;
+AppService.MAIN_SUPPLY_PER_DAY = 25;
+AppService.MAIN_SUPPLY_PER_CYCLE = 5;
+AppService.MAIN_FLOOD_DEFAULT_WAIT_SEC = 3600;
+AppService.MAIN_SUPPLY_REPICK_MS = 7 * 24 * 60 * 60 * 1000;
 exports.AppService = AppService = AppService_1 = __decorate([
     (0, common_1.Injectable)(),
     __metadata("design:paramtypes", [components_1.UsersService,
@@ -17080,6 +17259,7 @@ const bots_1 = __webpack_require__(/*! ../bots */ "./src/components/bots/index.t
 const durable_channel_upsert_1 = __webpack_require__(/*! ../../utils/telegram-utils/durable-channel-upsert */ "./src/utils/telegram-utils/durable-channel-upsert.ts");
 const channel_live_facts_1 = __webpack_require__(/*! ../../utils/telegram-utils/channel-live-facts */ "./src/utils/telegram-utils/channel-live-facts.ts");
 const channel_intelligence_read_service_1 = __webpack_require__(/*! ./channel-intelligence-read.service */ "./src/components/active-channels/channel-intelligence-read.service.ts");
+const channel_supply_1 = __webpack_require__(/*! ../shared/channel-supply */ "./src/components/shared/channel-supply.ts");
 let ActiveChannelsService = ActiveChannelsService_1 = class ActiveChannelsService {
     channelKey(channelId) {
         const raw = String(channelId ?? '').trim();
@@ -17346,49 +17526,7 @@ let ActiveChannelsService = ActiveChannelsService_1 = class ActiveChannelsServic
             if (limit <= 0)
                 return [];
             const queryLimit = Math.min(Math.max(limit * 3, limit), 100);
-            const negativeKeywords = [
-                'online', 'realestat', 'propert', 'freefire', 'bgmi', 'promo', 'agent', 'board', 'design',
-                'realt', 'clas', 'PROFIT', 'wholesale', 'retail', 'topper', 'exam', 'motivat', 'medico',
-                'shop', 'follower', 'insta', 'traini', 'cms', 'cma', 'subject', 'currency', 'color', 'amity',
-                'game', 'gamin', 'like', 'earn', 'popcorn', 'TANISHUV', 'bitcoin', 'crypto', 'mall', 'work',
-                'folio', 'health', 'civil', 'win', 'casino', 'promot', 'english', 'invest', 'fix', 'money',
-                'book', 'anim', 'angime', 'support', 'cinema', 'bet', 'predic', 'study', 'youtube', 'sub',
-                'open', 'trad', 'cric', 'quot', 'exch', 'movie', 'search', 'film', 'offer', 'ott', 'deal',
-                'quiz', 'academ', 'insti', 'talkies', 'screen', 'series', 'webser', 'business', 'market',
-                'trade', 'news', 'tech', 'education', 'learn', 'course', 'job', 'career', 'finance', 'stock',
-                'shopify', 'ecommerce', 'advert', 'marketing', 'blog', 'vlog', 'tutorial', 'fitness', 'gym',
-                'diet', 'travel', 'tour', 'hotel', 'food', 'recipe', 'fashion', 'style', 'beauty', 'music',
-                'art', 'craft', 'event', 'party', 'ticket'
-            ];
-            const negativePattern = negativeKeywords.join('|');
-            const query = {
-                $and: [
-                    {
-                        title: {
-                            $exists: true,
-                            $type: 'string',
-                            $not: { $regex: negativePattern, $options: 'i' },
-                        },
-                    },
-                    {
-                        username: {
-                            $exists: true,
-                            $type: 'string',
-                            $ne: '',
-                            $not: { $regex: negativePattern, $options: 'i' },
-                        },
-                    },
-                    {
-                        channelId: { $nin: notIds },
-                        participantsCount: { $gt: this.MIN_PARTICIPANTS_COUNT },
-                        canSendMsgs: true,
-                        banned: { $ne: true },
-                        forbidden: { $ne: true },
-                        private: { $ne: true },
-                        broadcast: { $ne: true },
-                    },
-                ],
-            };
+            const query = this.buildJoinBaseQuery(notIds);
             const prior = await this.channelIntelligenceReadService.getFleetPrior();
             const buildPipeline = (sortStages) => [
                 { $match: query },
@@ -17432,6 +17570,78 @@ let ActiveChannelsService = ActiveChannelsService_1 = class ActiveChannelsServic
         catch (error) {
             throw this.handleError(error, 'Failed to fetch active channels');
         }
+    }
+    buildJoinBaseQuery(notIds) {
+        const negativePattern = ActiveChannelsService_1.JOIN_NEGATIVE_KEYWORDS.join('|');
+        return {
+            $and: [
+                {
+                    title: {
+                        $exists: true,
+                        $type: 'string',
+                        $not: { $regex: negativePattern, $options: 'i' },
+                    },
+                },
+                {
+                    username: {
+                        $exists: true,
+                        $type: 'string',
+                        $ne: '',
+                        $not: { $regex: negativePattern, $options: 'i' },
+                    },
+                },
+                {
+                    channelId: { $nin: notIds },
+                    participantsCount: { $gt: this.MIN_PARTICIPANTS_COUNT },
+                    canSendMsgs: true,
+                    banned: { $ne: true },
+                    forbidden: { $ne: true },
+                    private: { $ne: true },
+                    broadcast: { $ne: true },
+                },
+            ],
+        };
+    }
+    async getChannelSupplyCandidates(limit, notIds = [], nowMs = Date.now(), minParticipants = 0) {
+        const size = Math.max(0, Math.floor(limit));
+        if (size === 0)
+            return { channels: [], rejoin: 0, untried: 0 };
+        const rejoinCap = Math.min(channel_supply_1.CHANNEL_SUPPLY.REJOIN_PER_BATCH, size);
+        const tier = (value, max) => [
+            { $match: { _supplyTier: value } },
+            { $addFields: { _r: { $rand: {} } } },
+            { $sort: { _r: 1 } },
+            { $limit: max },
+            { $project: { _r: 0, _supplyTier: 0 } },
+        ];
+        const [row] = await this.activeChannelModel.aggregate([
+            { $match: this.buildJoinBaseQuery(notIds) },
+            ...(minParticipants > 0 ? [{ $match: { participantsCount: { $gte: minParticipants } } }] : []),
+            ...this.channelIntelligenceReadService.buildSupplyTierStages(nowMs),
+            { $facet: { rejoin: tier(0, rejoinCap), untried: tier(1, size) } },
+        ], { allowDiskUse: true }).exec();
+        const rejoin = (row?.rejoin ?? []).slice(0, rejoinCap);
+        const untried = (row?.untried ?? []).slice(0, size - rejoin.length);
+        return { channels: [...rejoin, ...untried], rejoin: rejoin.length, untried: untried.length };
+    }
+    async runtimeShortlist(ids, size = channel_supply_1.CHANNEL_SUPPLY.RUNTIME_SHORTLIST) {
+        if (ids.length <= size)
+            return { ids, floor: 0 };
+        const rows = await this.activeChannelModel
+            .find({ channelId: { $in: ids } }, { channelId: 1, participantsCount: 1, _id: 0 })
+            .read('secondaryPreferred')
+            .lean()
+            .exec();
+        const count = new Map();
+        for (const row of rows) {
+            const n = Number(row.participantsCount);
+            count.set(String(row.channelId), Number.isFinite(n) ? n : 0);
+        }
+        const kept = [...ids].sort((a, b) => (count.get(b) ?? 0) - (count.get(a) ?? 0)).slice(0, size);
+        return { ids: kept, floor: count.get(kept[kept.length - 1]) ?? 0 };
+    }
+    async countLowTryChannels(channelIds, nowMs = Date.now()) {
+        return this.channelIntelligenceReadService.countLowTryChannels(channelIds, nowMs);
     }
     copyDefinedFields(source, target, fields) {
         for (const field of fields) {
@@ -17674,6 +17884,20 @@ let ActiveChannelsService = ActiveChannelsService_1 = class ActiveChannelsServic
     }
 };
 exports.ActiveChannelsService = ActiveChannelsService;
+ActiveChannelsService.JOIN_NEGATIVE_KEYWORDS = [
+    'online', 'realestat', 'propert', 'freefire', 'bgmi', 'promo', 'agent', 'board', 'design',
+    'realt', 'clas', 'PROFIT', 'wholesale', 'retail', 'topper', 'exam', 'motivat', 'medico',
+    'shop', 'follower', 'insta', 'traini', 'cms', 'cma', 'subject', 'currency', 'color', 'amity',
+    'game', 'gamin', 'like', 'earn', 'popcorn', 'TANISHUV', 'bitcoin', 'crypto', 'mall', 'work',
+    'folio', 'health', 'civil', 'win', 'casino', 'promot', 'english', 'invest', 'fix', 'money',
+    'book', 'anim', 'angime', 'support', 'cinema', 'bet', 'predic', 'study', 'youtube', 'sub',
+    'open', 'trad', 'cric', 'quot', 'exch', 'movie', 'search', 'film', 'offer', 'ott', 'deal',
+    'quiz', 'academ', 'insti', 'talkies', 'screen', 'series', 'webser', 'business', 'market',
+    'trade', 'news', 'tech', 'education', 'learn', 'course', 'job', 'career', 'finance', 'stock',
+    'shopify', 'ecommerce', 'advert', 'marketing', 'blog', 'vlog', 'tutorial', 'fitness', 'gym',
+    'diet', 'travel', 'tour', 'hotel', 'food', 'recipe', 'fashion', 'style', 'beauty', 'music',
+    'art', 'craft', 'event', 'party', 'ticket'
+];
 exports.ActiveChannelsService = ActiveChannelsService = ActiveChannelsService_1 = __decorate([
     (0, common_1.Injectable)(),
     __param(0, (0, mongoose_1.InjectModel)(active_channel_schema_1.ActiveChannel.name)),
@@ -17713,6 +17937,7 @@ exports.isJoinScoringV2Enabled = isJoinScoringV2Enabled;
 const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
 const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
 const mongoose_2 = __webpack_require__(/*! mongoose */ "mongoose");
+const channel_supply_1 = __webpack_require__(/*! ../shared/channel-supply */ "./src/components/shared/channel-supply.ts");
 exports.PRIOR_STRENGTH = 20;
 exports.WEIGHT_MIN = 0.2;
 exports.WEIGHT_MAX = 1.3;
@@ -17981,6 +18206,15 @@ let ChannelIntelligenceReadService = ChannelIntelligenceReadService_1 = class Ch
             return EMPTY_OUTCOME_ANALYTICS;
         }
     }
+    positiveNumFromCi(fieldRef) {
+        return {
+            $cond: [
+                { $and: [{ $isNumber: fieldRef }, { $gt: [fieldRef, 0] }, { $lt: [fieldRef, Infinity] }] },
+                { $toDouble: fieldRef },
+                0,
+            ],
+        };
+    }
     numFromCi(fieldRef) {
         return { $convert: { input: fieldRef, to: 'double', onError: 0, onNull: 0 } };
     }
@@ -18098,6 +18332,72 @@ let ChannelIntelligenceReadService = ChannelIntelligenceReadService_1 = class Ch
                     },
                 },
             },
+            { $project: { _ci: 0, _ciExcluded: 0 } },
+        ];
+    }
+    async countLowTryChannels(channelIds, nowMs = Date.now()) {
+        const ids = [...new Set((channelIds ?? []).map(String).filter(Boolean))];
+        if (ids.length === 0)
+            return 0;
+        const docs = await this.model
+            .find({ channelId: { $in: ids } }, channel_supply_1.SUPPLY_INTEL_PROJECTION)
+            .lean()
+            .exec();
+        const byId = new Map(docs.map((doc) => [String(doc.channelId), doc]));
+        return ids.filter((id) => (0, channel_supply_1.isLowTryDoc)(byId.get(id), nowMs, getJoinDeleteRatioLimit())).length;
+    }
+    buildSupplyTierStages(nowMs) {
+        const lowTryLimit = channel_supply_1.CHANNEL_SUPPLY.LOW_TRY_DELIVERED;
+        return [
+            { $lookup: { from: 'channelIntelligence', localField: 'channelId', foreignField: 'channelId', as: '_ci' } },
+            { $addFields: { _ciExcluded: this.buildChannelIntelligenceExclusionFlag() } },
+            { $match: { _ciExcluded: { $ne: true } } },
+            {
+                $addFields: {
+                    _supplyTier: {
+                        $let: {
+                            vars: { ci: { $ifNull: [{ $arrayElemAt: ['$_ci', 0] }, {}] } },
+                            in: {
+                                $let: {
+                                    vars: {
+                                        attempted: this.positiveNumFromCi('$$ci.outcomes.attempted'),
+                                        credited: this.positiveNumFromCi('$$ci.DMs.credited'),
+                                        delivered: {
+                                            $max: [
+                                                this.positiveNumFromCi('$$ci.outcomes.attempted'),
+                                                this.positiveNumFromCi('$$ci.v2.n2'),
+                                                { $multiply: [this.positiveNumFromCi('$$ci.v2.dl'), (0, channel_supply_1.v2DecayFactor)(nowMs)] },
+                                            ],
+                                        },
+                                        lastPromotionAtMs: this.positiveNumFromCi('$$ci.timestamps.lastPromotionAtMs'),
+                                        hb: this.positiveNumFromCi('$$ci.v2.hb'),
+                                    },
+                                    in: {
+                                        $switch: {
+                                            branches: [
+                                                { case: { $gte: ['$$hb', 3] }, then: 2 },
+                                                {
+                                                    case: {
+                                                        $and: [
+                                                            { $gte: ['$$attempted', channel_supply_1.CHANNEL_SUPPLY.STRONG_MIN_RESOLVED] },
+                                                            { $gte: [{ $divide: ['$$credited', { $max: ['$$attempted', 1] }] }, channel_supply_1.CHANNEL_SUPPLY.STRONG_MIN_RATE] },
+                                                            { $lt: ['$$lastPromotionAtMs', nowMs - channel_supply_1.CHANNEL_SUPPLY.STRONG_IDLE_MS] },
+                                                        ],
+                                                    },
+                                                    then: 0,
+                                                },
+                                                { case: { $lt: ['$$delivered', lowTryLimit] }, then: 1 },
+                                            ],
+                                            default: 2,
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+            { $match: { _supplyTier: { $lt: 2 } } },
             { $project: { _ci: 0, _ciExcluded: 0 } },
         ];
     }
@@ -52585,6 +52885,9 @@ const mobile_utils_1 = __webpack_require__(/*! ./mobile-utils */ "./src/componen
 const parked_session_guard_1 = __webpack_require__(/*! ../clients/parked-session-guard */ "./src/components/clients/parked-session-guard.ts");
 const monitor_util_1 = __webpack_require__(/*! ../monitor/monitor-util */ "./src/components/monitor/monitor-util.ts");
 const account_role_events_1 = __webpack_require__(/*! ../clients/account-role-events */ "./src/components/clients/account-role-events.ts");
+const account_facet_read_1 = __webpack_require__(/*! ./account-facet-read */ "./src/components/shared/account-facet-read.ts");
+const account_health_1 = __webpack_require__(/*! ./account-health */ "./src/components/shared/account-health.ts");
+const channel_supply_1 = __webpack_require__(/*! ./channel-supply */ "./src/components/shared/channel-supply.ts");
 exports.ClientStatus = {
     ACTIVE: 'active',
     INACTIVE: 'inactive',
@@ -52682,18 +52985,26 @@ class BaseClientService {
     getJoinCapacityEligibilityFilter() {
         return {
             $or: [
-                { warmupPhase: warmup_phases_1.WarmupPhase.GROWING },
+                { warmupPhase: warmup_phases_1.WarmupPhase.GROWING, channels: { $lt: this.config.channelTarget } },
                 {
                     warmupPhase: { $in: [warmup_phases_1.WarmupPhase.MATURING, warmup_phases_1.WarmupPhase.READY, warmup_phases_1.WarmupPhase.SESSION_ROTATED] },
-                    channels: { $lt: this.config.operationalChannelThreshold ?? warmup_phases_1.MIN_CHANNELS_FOR_MATURING },
+                    channels: { $lt: this.operationalFloor },
                 },
+                ...(this.poolProfile.channelSupply
+                    ? [{ warmupPhase: warmup_phases_1.WarmupPhase.SESSION_ROTATED, channels: { $gte: this.operationalFloor } }]
+                    : []),
             ],
         };
+    }
+    isChannelSupplyDoc(doc) {
+        return this.poolProfile.channelSupply
+            && doc.warmupPhase === warmup_phases_1.WarmupPhase.SESSION_ROTATED
+            && (doc.channels || 0) >= this.operationalFloor;
     }
     isTerminalOperationalAfterRefresh(doc, channels) {
         const phase = doc.warmupPhase;
         return (phase === warmup_phases_1.WarmupPhase.READY || phase === warmup_phases_1.WarmupPhase.SESSION_ROTATED)
-            && channels >= (this.config.operationalChannelThreshold ?? warmup_phases_1.MIN_CHANNELS_FOR_MATURING);
+            && channels >= this.operationalFloor;
     }
     getJoinedChannelIdsFromInfo(channels) {
         return [...new Set([...(channels?.ids ?? []), ...(channels?.canSendFalseChats ?? [])].map(String).filter(Boolean))];
@@ -52703,7 +53014,7 @@ class BaseClientService {
     }
     getOperationalChannelEligibilityFilter() {
         return {
-            channels: { $gte: this.config.operationalChannelThreshold ?? warmup_phases_1.MIN_CHANNELS_FOR_MATURING },
+            channels: { $gte: this.operationalFloor },
         };
     }
     getMissingReadyRotationPrerequisites(doc) {
@@ -52782,6 +53093,10 @@ class BaseClientService {
         this.joinCandidatePhase = new Map();
         this.joinPendingSkipped = 0;
         this.JOIN_RECOVERY_SHARE_PCT = 50;
+        this.JOIN_SUPPLY_SHARE_PCT = 25;
+        this.supplyBackoffUntil = new Map();
+        this.supplyMobiles = new Set();
+        this.supplyRound = { join: 0, channels: 0, rejoin: 0, skips: {}, rejoinUse: new Map() };
         this.PERIODIC_HEALTH_CHECK_LIMIT = pool_profile_1.HEALTH_CHECK_CONNECTIONS_PER_RUN;
         this.PERIODIC_HEALTH_CHECK_SPARE = 10;
         this.HEALTH_CHECK_RETRY_AFTER_MS = 24 * 60 * 60 * 1000;
@@ -53321,6 +53636,123 @@ class BaseClientService {
     isPrimaryClientMobile(mobile, primaryClientMobiles) {
         return !!mobile && primaryClientMobiles.has(mobile);
     }
+    backOffSupply(mobile, reason, extra = {}) {
+        const ms = BaseClientService.SUPPLY_TRANSIENT_SKIPS.has(reason) ? channel_supply_1.CHANNEL_SUPPLY.SKIP_RETRY_MS : channel_supply_1.CHANNEL_SUPPLY.STOCKED_RECHECK_MS;
+        this.supplyBackoffUntil.set(mobile, Date.now() + ms);
+        this.logSupplySkip(mobile, reason, extra);
+        return false;
+    }
+    logSupplySkip(mobile, reason, extra = {}) {
+        this.supplyRound.skips[reason] = (this.supplyRound.skips[reason] || 0) + 1;
+        this.logger.log((0, channel_supply_1.formatSupplyLine)('skip', { pool: this.clientType, mobile, reason, ...extra }));
+    }
+    logSupplySummary(source) {
+        if (!this.poolProfile.channelSupply)
+            return;
+        const r = this.supplyRound;
+        const skip = Object.keys(r.skips).sort().map((k) => `${k}:${r.skips[k]}`).join(',') || 'none';
+        this.logger.log((0, channel_supply_1.formatSupplyLine)('summary', { pool: this.clientType, source, join: r.join, channels: r.channels, rejoin: r.rejoin, skip }));
+    }
+    async filterSupplyCandidates(docs) {
+        if (docs.length === 0)
+            return docs;
+        const now = Date.now();
+        const due = docs.filter((doc) => {
+            const until = this.supplyBackoffUntil.get(doc.mobile);
+            if (until !== undefined && until > now) {
+                this.supplyRound.skips.backoff = (this.supplyRound.skips.backoff || 0) + 1;
+                return false;
+            }
+            return true;
+        });
+        if (due.length === 0)
+            return due;
+        let skips;
+        try {
+            skips = await (0, channel_supply_1.readJoinHealthSkips)((0, account_facet_read_1.accountFacetReadCollectionOf)(this.model, account_health_1.ACCOUNT_HEALTH_COLLECTION), due.map((doc) => doc.mobile), now);
+        }
+        catch (error) {
+            for (const doc of due)
+                this.logSupplySkip(doc.mobile, 'health_unreadable');
+            this.logger.warn(`[channel-supply] accountHealth read failed: ${this.getErrorText(error)}`);
+            return [];
+        }
+        return due.filter((doc) => {
+            const reason = skips.get((0, channel_supply_1.supplyMobileKey)(doc.mobile));
+            if (reason)
+                this.logSupplySkip(doc.mobile, reason);
+            return !reason;
+        });
+    }
+    async readRoundSupplyHealth(keys) {
+        const supply = keys.filter((mobile) => this.supplyMobiles.has(mobile));
+        const out = new Map();
+        if (supply.length === 0)
+            return out;
+        try {
+            const skips = await (0, channel_supply_1.readJoinHealthSkips)((0, account_facet_read_1.accountFacetReadCollectionOf)(this.model, account_health_1.ACCOUNT_HEALTH_COLLECTION), supply, Date.now());
+            for (const mobile of supply) {
+                const reason = skips.get((0, channel_supply_1.supplyMobileKey)(mobile));
+                if (reason)
+                    out.set(mobile, reason);
+            }
+        }
+        catch (error) {
+            this.logger.warn(`[channel-supply] accountHealth read failed at round start: ${this.getErrorText(error)}`);
+            for (const mobile of supply)
+                out.set(mobile, 'health_unreadable');
+        }
+        return out;
+    }
+    async queueChannelSupply(mobile, channels) {
+        try {
+            const ids = channels.ids ?? [];
+            const stockIds = ids.length > channel_supply_1.CHANNEL_SUPPLY.RUNTIME_SHORTLIST
+                ? (await this.activeChannelsService.runtimeShortlist(ids, channel_supply_1.CHANNEL_SUPPLY.RUNTIME_SHORTLIST)).ids
+                : ids;
+            const lowTry = await this.activeChannelsService.countLowTryChannels(stockIds);
+            const { need, reason } = (0, channel_supply_1.supplyNeed)({
+                lowTry,
+                remainingToday: this.config.maxChannelJoinsPerDay - this.getDailyJoinCount(mobile),
+                chatCount: channels.chatsArrayLength ?? (channels.ids?.length ?? 0) + (channels.canSendFalseChats?.length ?? 0),
+            });
+            if (reason)
+                return this.backOffSupply(mobile, reason, { lowTry });
+            this.supplyBackoffUntil.delete(mobile);
+            const floor = ids.length + need > channel_supply_1.CHANNEL_SUPPLY.RUNTIME_SHORTLIST
+                ? (await this.activeChannelsService.runtimeShortlist(ids, channel_supply_1.CHANNEL_SUPPLY.RUNTIME_SHORTLIST - need)).floor
+                : 0;
+            const pending = await this.getPendingJoinRequestChannelIds(mobile);
+            const notIds = [...new Set([...this.getJoinedChannelIdsFromInfo(channels), ...pending, ...(0, channel_supply_1.saturatedRejoinIds)(this.supplyRound.rejoinUse)])];
+            let picked;
+            try {
+                picked = floor > 0
+                    ? await this.activeChannelsService.getChannelSupplyCandidates(need, notIds, Date.now(), floor + 1)
+                    : await this.activeChannelsService.getChannelSupplyCandidates(need, notIds);
+            }
+            catch (error) {
+                return this.backOffSupply(mobile, 'candidates_failed', { error: this.getErrorText(error) });
+            }
+            picked = (0, channel_supply_1.claimRejoins)(picked, this.supplyRound.rejoinUse);
+            if (picked.channels.length === 0)
+                return this.backOffSupply(mobile, 'no_candidates', { lowTry });
+            if (!this.safeSetJoinChannelMap(mobile, this.orderInstantJoinFirst(picked.channels))) {
+                return this.backOffSupply(mobile, 'queue_full', { lowTry });
+            }
+            const queued = this.joinChannelMap.get(mobile)?.length ?? 0;
+            this.supplyMobiles.add(mobile);
+            this.supplyRound.join++;
+            this.supplyRound.channels += queued;
+            this.supplyRound.rejoin += picked.rejoin;
+            this.logger.log((0, channel_supply_1.formatSupplyLine)('join', {
+                pool: this.clientType, mobile, lowTry, need, rejoin: picked.rejoin, untried: picked.untried, queued,
+            }));
+            return true;
+        }
+        catch (error) {
+            return this.backOffSupply(mobile, 'error', { error: this.getErrorText(error) });
+        }
+    }
     async findPrioritizedJoinCandidates(query, slots = this.config.maxMapSize) {
         const model = this.model;
         const limit = this.config.maxMapSize;
@@ -53337,8 +53769,15 @@ class BaseClientService {
                 this.joinCandidatePhase.delete(mobile);
         }
         const served = (mobile) => this.lastJoinServedAt.get(mobile) ?? 0;
-        const isRecovery = (doc) => doc.warmupPhase === warmup_phases_1.WarmupPhase.READY || doc.warmupPhase === warmup_phases_1.WarmupPhase.SESSION_ROTATED;
-        const ranked = docs.map((doc, rank) => ({ doc, rank }));
+        const isSupply = (doc) => this.isChannelSupplyDoc(doc);
+        const isRecovery = (doc) => !isSupply(doc) && (doc.warmupPhase === warmup_phases_1.WarmupPhase.READY || doc.warmupPhase === warmup_phases_1.WarmupPhase.SESSION_ROTATED);
+        this.supplyRound = { join: 0, channels: 0, rejoin: 0, skips: {}, rejoinUse: new Map() };
+        const lastUsed = (doc) => client_helper_utils_1.ClientHelperUtils.getTimestamp(doc.lastUsed);
+        const supply = (await this.filterSupplyCandidates(docs.filter(isSupply)))
+            .map((doc, rank) => ({ doc, rank }))
+            .sort((a, b) => (served(a.doc.mobile) - served(b.doc.mobile)) || (lastUsed(b.doc) - lastUsed(a.doc)) || (a.rank - b.rank))
+            .map((entry) => entry.doc);
+        const ranked = docs.filter((doc) => !isSupply(doc)).map((doc, rank) => ({ doc, rank }));
         const recovery = ranked
             .filter((entry) => isRecovery(entry.doc))
             .sort((a, b) => (served(a.doc.mobile) - served(b.doc.mobile))
@@ -53350,7 +53789,14 @@ class BaseClientService {
             .sort((a, b) => (served(a.doc.mobile) - served(b.doc.mobile)) || (a.rank - b.rank))
             .map((entry) => entry.doc);
         const reserve = Math.ceil((Math.max(0, slots) * this.JOIN_RECOVERY_SHARE_PCT) / 100);
-        const ordered = [...recovery.slice(0, reserve), ...warming, ...recovery.slice(reserve)].slice(0, limit);
+        const supplyReserve = Math.ceil((Math.max(0, slots) * this.JOIN_SUPPLY_SHARE_PCT) / 100);
+        const ordered = [
+            ...recovery.slice(0, reserve),
+            ...warming,
+            ...supply.slice(0, supplyReserve),
+            ...recovery.slice(reserve),
+            ...supply.slice(supplyReserve),
+        ].slice(0, limit);
         for (const doc of ordered)
             this.joinCandidatePhase.set(doc.mobile, doc.warmupPhase || warmup_phases_1.WarmupPhase.ENROLLED);
         return ordered;
@@ -53387,7 +53833,6 @@ class BaseClientService {
         ]);
         const query = {
             status: 'active',
-            channels: { $lt: this.config.channelTarget },
             mobile: { $nin: Array.from(excludedMobiles) },
             ...this.getJoinCapacityEligibilityFilter(),
         };
@@ -53424,8 +53869,13 @@ class BaseClientService {
                 client = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false });
                 const channels = await (0, channelinfo_1.channelInfo)(client.client, true);
                 await this.update(doc.mobile, { channels: channels.ids.length });
-                if (this.isTerminalOperationalAfterRefresh(doc, channels.ids.length))
+                if (this.isTerminalOperationalAfterRefresh(doc, channels.ids.length)) {
+                    if (this.isChannelSupplyDoc(doc) && await this.queueChannelSupply(doc.mobile, channels)) {
+                        added++;
+                        addedMobiles.push(doc.mobile);
+                    }
                     continue;
+                }
                 if (channels.canSendFalseCount < 10) {
                     const remaining = this.config.maxChannelJoinsPerDay - this.getDailyJoinCount(doc.mobile);
                     const channelsToJoin = await this.fetchJoinCandidates(doc.mobile, channels.ids.length, remaining, this.getJoinedChannelIdsFromInfo(channels));
@@ -53455,6 +53905,7 @@ class BaseClientService {
         }
         this.logger.log(`join-sweep kind=select source=refill pool=${this.clientType} free=${Math.max(0, freeSlots)} candidates=${eligible.length} connects=${connects} picked=${added} ` +
             `byPhase=${this.formatJoinByPhase(addedMobiles)} capped=${capped} leave=${leaveAdded} pendingSkipped=${this.joinPendingSkipped}`);
+        this.logSupplySummary('refill');
         if (leaveAdded > 0 && !this.leaveChannelIntervalId) {
             this.createTimeout(() => this.leaveChannelQueue(), this.drawPacing(pool_profile_1.ONBOARDING_PACING.joinSweep.refillLeaveQueueStart));
         }
@@ -53541,7 +53992,6 @@ class BaseClientService {
         const cfg = this.poolProfile.joinSweep;
         const pacing = pool_profile_1.ONBOARDING_PACING.joinSweep;
         const query = {
-            channels: { $lt: this.config.channelTarget },
             mobile: { $nin: Array.from(new Set([...preservedMobiles, ...primaryClientMobiles])) },
             status: 'active',
             ...this.getJoinCapacityEligibilityFilter(),
@@ -53580,6 +54030,9 @@ class BaseClientService {
                 await this.pace(pacing.afterChannelInfo);
                 await this.update(mobile, { channels: channels.ids.length });
                 if (this.isTerminalOperationalAfterRefresh(document, channels.ids.length)) {
+                    if (this.isChannelSupplyDoc(document) && !this.joinChannelMap.has(mobile) && await this.queueChannelSupply(mobile, channels)) {
+                        joinSet.add(mobile);
+                    }
                     continue;
                 }
                 if (channels.canSendFalseCount < 10) {
@@ -53619,6 +54072,7 @@ class BaseClientService {
         await this.pace(pacing.settle);
         this.logger.log(`join-sweep kind=select source=sweep pool=${this.clientType} free=${Math.max(0, freeSlots)} candidates=${clients.length} connects=${connects} picked=${joinSet.size} ` +
             `byPhase=${this.formatJoinByPhase(joinSet)} capped=${capped} leave=${leaveSet.size} preserved=${preservedMobiles.size} pendingSkipped=${this.joinPendingSkipped}`);
+        this.logSupplySummary('sweep');
         if (joinSet.size > 0) {
             this.createTimeout(() => this.joinChannelQueue(), this.drawPacing(pacing.joinQueueStart));
         }
@@ -53644,6 +54098,7 @@ class BaseClientService {
             this.clearJoinChannelInterval();
             this.clearLeaveChannelInterval();
             this.joinChannelMap.clear();
+            this.supplyMobiles.clear();
             this.dailyJoinCounts.clear();
             this.joinFailureCounts.clear();
             this.joinScopeClientId = null;
@@ -53854,6 +54309,7 @@ class BaseClientService {
         if (dropped > 0) {
             this.logger.debug(`Dropped ${dropped}/${channels.length} unsafe join candidates for ${(0, monitor_util_1.maskMobile)(mobile)}`);
         }
+        this.supplyMobiles.delete(mobile);
         if (joinableChannels.length === 0) {
             this.joinChannelMap.delete(mobile);
             return false;
@@ -53899,6 +54355,7 @@ class BaseClientService {
     }
     removeFromJoinMap(key) {
         this.joinChannelMap.delete(key);
+        this.supplyMobiles.delete(key);
     }
     removeFromLeaveMap(key) {
         this.leaveChannelMap.delete(key);
@@ -53913,6 +54370,7 @@ class BaseClientService {
     clearJoinMap() {
         const mapSize = this.joinChannelMap.size;
         this.joinChannelMap.clear();
+        this.supplyMobiles.clear();
         this.joinFailureCounts.clear();
         this.joinScopeClientId = null;
         this.clearJoinChannelInterval();
@@ -53936,6 +54394,7 @@ class BaseClientService {
         for (const key of this.joinChannelMap.keys()) {
             if (!preservedMobiles.has(key)) {
                 this.joinChannelMap.delete(key);
+                this.supplyMobiles.delete(key);
             }
         }
         for (const [mobile, channels] of this.leaveChannelMap.entries()) {
@@ -54780,6 +55239,7 @@ class BaseClientService {
         const roundStart = Date.now();
         const processed = [];
         const round = { joined: 0, requested: 0, failed: 0, capped: 0, budgetStop: false };
+        const supplyHealth = await this.readRoundSupplyHealth(keys);
         for (let i = 0; i < keys.length; i++) {
             const mobile = keys[i];
             let currentChannel = null;
@@ -54794,8 +55254,14 @@ class BaseClientService {
                 round.capped++;
                 continue;
             }
+            if (supplyHealth.has(mobile)) {
+                this.logSupplySkip(mobile, supplyHealth.get(mobile), { stage: 'round' });
+                this.removeFromJoinMap(mobile);
+                continue;
+            }
             processed.push(mobile);
             this.lastJoinServedAt.set(mobile, Date.now());
+            const isSupplyTurn = this.supplyMobiles.has(mobile);
             try {
                 const channels = this.joinChannelMap.get(mobile);
                 if (!channels || channels.length === 0) {
@@ -54933,6 +55399,12 @@ class BaseClientService {
             }
             finally {
                 await this.safeUnregisterClient(mobile);
+                if (isSupplyTurn) {
+                    const left = this.joinChannelMap.get(mobile)?.length ?? 0;
+                    this.logger.log((0, channel_supply_1.formatSupplyLine)('joined', { pool: this.clientType, mobile, joined: joinCount, left }));
+                    if (!this.joinChannelMap.has(mobile))
+                        this.supplyMobiles.delete(mobile);
+                }
                 if (i < keys.length - 1) {
                     await (0, Helpers_1.sleep)(this.config.clientProcessingDelay + Math.random() * 5000);
                 }
@@ -55886,6 +56358,179 @@ BaseClientService.NO_LEAVE_WARMUP_PHASES = new Set([
     warmup_phases_1.WarmupPhase.SETTLING,
     warmup_phases_1.WarmupPhase.IDENTITY,
 ]);
+BaseClientService.SUPPLY_TRANSIENT_SKIPS = new Set(['candidates_failed', 'queue_full', 'error']);
+
+
+/***/ },
+
+/***/ "./src/components/shared/channel-supply.ts"
+/*!*************************************************!*\
+  !*** ./src/components/shared/channel-supply.ts ***!
+  \*************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.SUPPLY_INTEL_PROJECTION = exports.CHANNEL_SUPPLY = void 0;
+exports.isExploreExitedDoc = isExploreExitedDoc;
+exports.v2DecayFactor = v2DecayFactor;
+exports.lowTryDeliveredCount = lowTryDeliveredCount;
+exports.isLowTryDoc = isLowTryDoc;
+exports.isStrongIdleDoc = isStrongIdleDoc;
+exports.supplyNeed = supplyNeed;
+exports.joinHealthSkipReason = joinHealthSkipReason;
+exports.supplyMobileKey = supplyMobileKey;
+exports.readJoinHealthSkips = readJoinHealthSkips;
+exports.saturatedRejoinIds = saturatedRejoinIds;
+exports.claimRejoins = claimRejoins;
+exports.formatSupplyLine = formatSupplyLine;
+const monitor_util_1 = __webpack_require__(/*! ../monitor/monitor-util */ "./src/components/monitor/monitor-util.ts");
+const DAY_MS = 24 * 60 * 60 * 1000;
+exports.CHANNEL_SUPPLY = Object.freeze({
+    MIN_LOW_TRY: 10,
+    TARGET_LOW_TRY: 20,
+    LOW_TRY_DELIVERED: 5,
+    STRONG_MIN_RESOLVED: 30,
+    STRONG_MIN_RATE: 0.1,
+    STRONG_IDLE_MS: 3 * DAY_MS,
+    REJOIN_PER_BATCH: 5,
+    STOCKED_RECHECK_MS: 12 * 60 * 60 * 1000,
+    SKIP_RETRY_MS: 3 * 60 * 60 * 1000,
+    REJOIN_SENDERS_PER_ROUND: 2,
+    CHAT_CEILING: 490,
+    RUNTIME_SHORTLIST: 300,
+    HARSH_REST_MS: 30 * DAY_MS,
+});
+const EXPLORE_EXIT_BANS = 3;
+const V2_ANCHOR_MS = Date.UTC(2026, 10, 1);
+const V2_HALF_LIFE_MS = 7 * DAY_MS;
+const MAX_CONSECUTIVE_ERRORS = 3;
+const DELETE_RATIO_MIN_ATTEMPTED = 10;
+const DEFAULT_DELETE_RATIO_LIMIT = 0.3;
+exports.SUPPLY_INTEL_PROJECTION = Object.freeze({
+    channelId: 1,
+    'outcomes.attempted': 1,
+    'outcomes.deleted': 1,
+    'DMs.credited': 1,
+    'v2.n2': 1,
+    'v2.dl': 1,
+    'v2.hb': 1,
+    'safety.status': 1,
+    'safety.consecutiveErrors': 1,
+    'timestamps.lastPromotionAtMs': 1,
+});
+function positive(value) {
+    return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+}
+function asDouble(value) {
+    if (typeof value === 'number')
+        return Number.isNaN(value) ? 0 : value;
+    if (typeof value === 'boolean')
+        return value ? 1 : 0;
+    if (value instanceof Date)
+        return value.getTime();
+    if (typeof value === 'string' && value.trim() !== '' && value.trim() === value) {
+        const n = Number(value);
+        return Number.isNaN(n) ? 0 : n;
+    }
+    return 0;
+}
+function isBlockedIntel(doc, deleteRatioLimit) {
+    if (doc.safety?.status === 'blocked' || asDouble(doc.safety?.consecutiveErrors) >= MAX_CONSECUTIVE_ERRORS)
+        return true;
+    const attempted = asDouble(doc.outcomes?.attempted);
+    return attempted >= DELETE_RATIO_MIN_ATTEMPTED && asDouble(doc.outcomes?.deleted) / attempted > deleteRatioLimit;
+}
+function isExploreExitedDoc(doc) {
+    return positive(doc?.v2?.hb) >= EXPLORE_EXIT_BANS;
+}
+function v2DecayFactor(nowMs) {
+    return Math.pow(2, -(nowMs - V2_ANCHOR_MS) / V2_HALF_LIFE_MS);
+}
+function lowTryDeliveredCount(doc, nowMs) {
+    return Math.max(positive(doc?.outcomes?.attempted), positive(doc?.v2?.n2), positive(doc?.v2?.dl) * v2DecayFactor(nowMs));
+}
+function isLowTryDoc(doc, nowMs, deleteRatioLimit = DEFAULT_DELETE_RATIO_LIMIT) {
+    if (!doc)
+        return true;
+    if (isBlockedIntel(doc, deleteRatioLimit) || isExploreExitedDoc(doc))
+        return false;
+    return lowTryDeliveredCount(doc, nowMs) < exports.CHANNEL_SUPPLY.LOW_TRY_DELIVERED;
+}
+function isStrongIdleDoc(doc, nowMs, deleteRatioLimit = DEFAULT_DELETE_RATIO_LIMIT) {
+    if (!doc || isBlockedIntel(doc, deleteRatioLimit) || isExploreExitedDoc(doc))
+        return false;
+    const attempted = positive(doc.outcomes?.attempted);
+    if (attempted < exports.CHANNEL_SUPPLY.STRONG_MIN_RESOLVED)
+        return false;
+    if (positive(doc.DMs?.credited) / attempted < exports.CHANNEL_SUPPLY.STRONG_MIN_RATE)
+        return false;
+    return positive(doc.timestamps?.lastPromotionAtMs) < nowMs - exports.CHANNEL_SUPPLY.STRONG_IDLE_MS;
+}
+function supplyNeed(input) {
+    if (input.lowTry >= exports.CHANNEL_SUPPLY.MIN_LOW_TRY)
+        return { need: 0, reason: 'stocked' };
+    const remaining = Math.max(0, Math.floor(input.remainingToday));
+    if (remaining === 0)
+        return { need: 0, reason: 'daily_cap' };
+    const headroom = Math.max(0, exports.CHANNEL_SUPPLY.CHAT_CEILING - Math.max(0, input.chatCount || 0));
+    if (headroom === 0)
+        return { need: 0, reason: 'chat_ceiling' };
+    return { need: Math.min(exports.CHANNEL_SUPPLY.TARGET_LOW_TRY - input.lowTry, remaining, headroom), reason: null };
+}
+function timeMs(value) {
+    if (value === null || value === undefined || value === '')
+        return null;
+    const ms = value instanceof Date ? value.getTime() : new Date(value).getTime();
+    return Number.isFinite(ms) ? ms : null;
+}
+function joinHealthSkipReason(verdict, nowMs) {
+    const checkedMs = timeMs(verdict?.verdictAt) ?? timeMs(verdict?.spamCheckedAt);
+    if (verdict?.spamStatus === 'harsh' && checkedMs !== null && checkedMs > nowMs - exports.CHANNEL_SUPPLY.HARSH_REST_MS)
+        return 'harsh';
+    const untilMs = timeMs(verdict?.limitedUntil);
+    return untilMs !== null && untilMs > nowMs ? 'limited' : null;
+}
+const HEALTH_READ_MAX_TIME_MS = 3_000;
+function supplyMobileKey(mobile) {
+    return String(mobile ?? '').trim().replace(/^\+/, '');
+}
+const canonicalMobile = supplyMobileKey;
+async function readJoinHealthSkips(collection, mobiles, nowMs) {
+    if (!collection || typeof collection.find !== 'function')
+        throw new Error('no accountHealth handle');
+    const canon = [...new Set(mobiles.map(canonicalMobile).filter(Boolean))];
+    const skips = new Map();
+    if (canon.length === 0)
+        return skips;
+    const rows = await collection.find({ _id: { $in: canon.flatMap((m) => [m, `+${m}`]) } }, { projection: { spamStatus: 1, limitedUntil: 1, verdictAt: 1, spamCheckedAt: 1 }, maxTimeMS: HEALTH_READ_MAX_TIME_MS }).toArray();
+    for (const row of rows) {
+        const reason = joinHealthSkipReason(row, nowMs);
+        if (reason)
+            skips.set(canonicalMobile(row._id), reason);
+    }
+    return skips;
+}
+function saturatedRejoinIds(use) {
+    return [...use].filter(([, n]) => n >= exports.CHANNEL_SUPPLY.REJOIN_SENDERS_PER_ROUND).map(([id]) => id);
+}
+function claimRejoins(picked, use) {
+    const rejoins = [];
+    for (const channel of picked.channels.slice(0, picked.rejoin)) {
+        const id = String(channel.channelId);
+        const n = use.get(id) ?? 0;
+        if (n >= exports.CHANNEL_SUPPLY.REJOIN_SENDERS_PER_ROUND)
+            continue;
+        use.set(id, n + 1);
+        rejoins.push(channel);
+    }
+    const untried = picked.channels.slice(picked.rejoin);
+    return { channels: [...rejoins, ...untried], rejoin: rejoins.length, untried: untried.length };
+}
+function formatSupplyLine(kind, fields) {
+    const parts = Object.entries(fields).map(([key, value]) => `${key}=${key === 'mobile' ? (0, monitor_util_1.maskMobile)(value) : value}`);
+    return ['[channel-supply]', `kind=${kind}`, ...parts].join(' ');
+}
 
 
 /***/ },
@@ -56716,6 +57361,7 @@ exports.BUFFER_PROFILE = Object.freeze({
     maxNewClientsPerTrigger: 10,
     channelTarget: 350,
     excludePrimaryMobiles: true,
+    channelSupply: false,
     setAsRequiresClientId: true,
     terminalPhasesInWarmupRun: [warmup_phases_1.WarmupPhase.SESSION_ROTATED],
     setAs: Object.freeze({
@@ -56748,6 +57394,7 @@ exports.PROMOTE_PROFILE = Object.freeze({
     maxNewClientsPerTrigger: 10,
     channelTarget: 350,
     excludePrimaryMobiles: false,
+    channelSupply: true,
     setAsRequiresClientId: false,
     terminalPhasesInWarmupRun: [warmup_phases_1.WarmupPhase.SESSION_ROTATED],
     setAs: Object.freeze({
