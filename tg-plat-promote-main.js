@@ -4751,6 +4751,7 @@ class ConversionAttributionService {
                 return fromAllocation(stored, 'alloc');
         }
         const hit = new Map();
+        const apps = new Map();
         let src = 'none';
         if (clientId && typeof tracker.getClientSends === 'function') {
             // Accepted race (owner, 2026-11-27): a send whose history write lands after this read (it can
@@ -4760,20 +4761,23 @@ class ConversionAttributionService {
             src = 'redis';
             for (const channelId of channelIds) {
                 const verdict = dm2hVerdict(sends.get(channelId), dmAtMs);
-                if (verdict.dm2h)
-                    hit.set(channelId, verdict.arm);
+                if (!verdict.dm2h)
+                    continue;
+                hit.set(channelId, verdict.arm);
+                apps.set(channelId, verdict.apps);
             }
         }
         // Never store an empty set: a later lookup that finds channels must still be able to allocate.
         if (!canAllocate || channelIds.length === 0)
-            return { channels: channelIds, hit, src };
+            return { channels: channelIds, hit, apps, src };
         const allocation = {
             ch: channelIds,
             hit: Object.fromEntries([...hit].map(([id, arm]) => [id, arm ?? ''])),
+            apps: Object.fromEntries([...apps].map(([id, byApp]) => [id, Object.fromEntries(Object.entries(byApp).map(([app, arm]) => [app, arm ?? '']))])),
         };
         const held = await tracker.claimConversionAllocation(conversionId, allocation);
         if (held === allocation)
-            return { channels: channelIds, hit, src };
+            return { channels: channelIds, hit, apps, src };
         return fromAllocation(held, 'alloc');
     }
     /**
@@ -4904,7 +4908,7 @@ class ConversionAttributionService {
                         continue;
                     }
                     const verdict = gate && gate.hit.has(channelId)
-                        ? { dm2h: true, arm: gate.hit.get(channelId) ?? null, share }
+                        ? { dm2h: true, arm: gate.hit.get(channelId) ?? null, share, apps: gate.apps.get(channelId) ?? {} }
                         : { dm2h: false, arm: null };
                     await this.intelligenceService.recordDMConversion(channelId, normalizedWeight, kind, verdict);
                     const done = await this.markClaimDone(channelClaimId, token);
@@ -4986,18 +4990,29 @@ function fromAllocation(allocation, src) {
     const hit = new Map();
     for (const [id, arm] of Object.entries(allocation.hit))
         hit.set(id, (0,_selection_picker__WEBPACK_IMPORTED_MODULE_0__.isMessageArm)(arm) ? arm : null);
-    return { channels: allocation.ch, hit, src };
+    const apps = new Map();
+    for (const [id, byApp] of Object.entries(allocation.apps ?? {})) {
+        const own = {};
+        for (const [app, arm] of Object.entries(byApp)) {
+            if (app === 'promote' || app === 'tg-aut')
+                own[app] = (0,_selection_picker__WEBPACK_IMPORTED_MODULE_0__.isMessageArm)(arm) ? arm : null;
+        }
+        apps.set(id, own);
+    }
+    return { channels: allocation.ch, hit, apps, src };
 }
 /**
  * dm2h: some delivered send by this client at most 2 h BEFORE the DM (a send after the DM never earns
  * it; the DM's own second counts as before it, see DM_TIME_SLACK_MS). arm: the arm of the latest main send in that window.
  */
 function dm2hVerdict(send, dmAtMs) {
+    const apps = {};
     if (!send || !Array.isArray(send.sends))
-        return { dm2h: false, arm: null };
+        return { dm2h: false, arm: null, apps };
     let dm2h = false;
     let arm = null;
     let armAt = -1;
+    const appArmAt = {};
     for (const entry of send.sends) {
         const age = dmAtMs - entry.atMs;
         if (!(age >= -DM_TIME_SLACK_MS && age <= _selection_picker__WEBPACK_IMPORTED_MODULE_0__.DM2H_WINDOW_MS))
@@ -5007,8 +5022,18 @@ function dm2hVerdict(send, dmAtMs) {
             arm = entry.arm;
             armAt = entry.atMs;
         }
+        // Fix 6: the apps that sent in the window, each with the arm of its own latest main send.
+        const app = entry.app;
+        if (app !== 'promote' && app !== 'tg-aut')
+            continue;
+        if (!(app in apps))
+            apps[app] = null;
+        if (entry.arm && entry.atMs > (appArmAt[app] ?? -1)) {
+            apps[app] = entry.arm;
+            appArmAt[app] = entry.atMs;
+        }
     }
-    return { dm2h, arm };
+    return { dm2h, arm, apps };
 }
 function normalizeWeight(value) {
     if (!Number.isFinite(value) || value <= 0)
@@ -5261,6 +5286,9 @@ function readRecentDeleteBlockMode(env = process.env) {
 function ringPush(code) {
     return { 'v2.recent': { $each: [code], $slice: -_selection_picker__WEBPACK_IMPORTED_MODULE_7__.V2_RECENT_RING_SIZE } };
 }
+function appKey(app) {
+    return app === 'promote' || app === 'tg-aut' ? app : null;
+}
 /** A refusal that promotion_send records as 'banned' (outcome-recording.ts). */
 function isBanError(errorType) {
     return typeof errorType === 'string' && errorType.toUpperCase().includes('USER_BANNED_IN_CHANNEL');
@@ -5301,8 +5329,8 @@ class ChannelIntelligenceService {
         return (0,_channel_intelligence_schema__WEBPACK_IMPORTED_MODULE_0__.isChannelIntelligence)(doc) ? doc : null;
     }
     /**
-     * Scoring-only read: the fields picker scoring reads, never messagePool. Used by shadow measurement
-     * for channels the per-cycle cache does not hold.
+     * Scoring-only read: the fields picker scoring reads, never messagePool. Used by the tg-aut zero-DM
+     * leave sweep.
      */
     async batchGetScoring(channelIds) {
         const safeChannelIds = (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelIds)(channelIds);
@@ -5389,15 +5417,19 @@ class ChannelIntelligenceService {
     }
     // --- Upsert ---
     async ensureDoc(channelId) {
+        await this.ensureDocRead(channelId);
+    }
+    /** ensureDoc, returning the document it read or created (null for an invalid channel id). */
+    async ensureDocRead(channelId) {
         const safeChannelId = (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelId)(channelId);
         if (!safeChannelId)
-            return;
+            return null;
         const existing = await this.collection.findOne({ channelId: safeChannelId });
         if (existing) {
             if (!(0,_channel_intelligence_schema__WEBPACK_IMPORTED_MODULE_0__.isChannelIntelligence)(existing)) {
                 throw new Error(`Invalid channel intelligence document for channel ${safeChannelId}`);
             }
-            return;
+            return existing;
         }
         const now = Date.now();
         const defaults = {
@@ -5423,6 +5455,7 @@ class ChannelIntelligenceService {
         if (!(0,_channel_intelligence_schema__WEBPACK_IMPORTED_MODULE_0__.isChannelIntelligence)(inserted)) {
             throw new Error(`Unable to create channel intelligence document for channel ${safeChannelId}`);
         }
+        return inserted;
     }
     async insertPoolEntryIfAbsent(channelId, entry) {
         const safeChannelId = (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelId)(channelId);
@@ -5680,13 +5713,15 @@ class ChannelIntelligenceService {
         poolLog.warn('retry-exhausted', { chan: safeChannelId, path: 'sync-pool-states' });
     }
     // --- Outcome recording ---
-    async recordSuccess(channelId, isFollowup, arm = null) {
+    async recordSuccess(channelId, isFollowup, arm = null, source = {}) {
         const safeChannelId = (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelId)(channelId);
         if (!safeChannelId)
             return;
-        await this.ensureDoc(safeChannelId);
+        const before = await this.ensureDocRead(safeChannelId);
         const now = Date.now();
         const w = (0,_selection_picker__WEBPACK_IMPORTED_MODULE_7__.anchoredWeight)(now);
+        const app = appKey(source?.app);
+        const mainArm = !isFollowup && (0,_selection_picker__WEBPACK_IMPORTED_MODULE_7__.isMessageArm)(arm) ? arm : null;
         await this.collection.updateOne({ channelId: safeChannelId }, {
             $set: {
                 'timestamps.lastPromotionAtMs': now,
@@ -5703,10 +5738,33 @@ class ChannelIntelligenceService {
                     // n2: never decayed, so the DM score's switch to dm2h is sticky (selection/picker.ts).
                     'v2.n2': 1,
                     'v2.a2': w,
-                    ...(!isFollowup && (0,_selection_picker__WEBPACK_IMPORTED_MODULE_7__.isMessageArm)(arm) ? { [`v2.ad.${arm}`]: w } : {}),
+                    ...(mainArm ? { [`v2.ad.${mainArm}`]: w } : {}),
+                    // Fix 6: the same counters for the sending app.
+                    ...(app ? {
+                        [`v2.byApp.${app}.d2`]: w,
+                        [`v2.byApp.${app}.n2`]: 1,
+                        [`v2.byApp.${app}.a2`]: w,
+                        ...(mainArm ? { [`v2.byApp.${app}.ad.${mainArm}`]: w } : {}),
+                    } : {}),
                 },
             } : {}),
         });
+        if (!source?.gate)
+            await this.recordHealthyTry(safeChannelId, false, before);
+    }
+    /**
+     * Fix 5: count one of the channel's first EXPLORE_EXIT_TRIES tries (delivered or banned) by a healthy
+     * sender in v2.ht, and a ban among them in v2.hb. Never decayed. No write once the read doc shows the
+     * cap; the filter is the backstop for a race between two senders.
+     */
+    async recordHealthyTry(channelId, banned, before) {
+        if (!v2WritesOn())
+            return;
+        // Review item 3: the doc read by ensureDoc already shows the cap, so skip the write.
+        const ht = Number(before?.v2?.ht);
+        if (Number.isFinite(ht) && ht >= _selection_picker__WEBPACK_IMPORTED_MODULE_7__.EXPLORE_EXIT_TRIES)
+            return;
+        await this.collection.updateOne({ channelId, $or: [{ 'v2.ht': { $exists: false } }, { 'v2.ht': { $lt: _selection_picker__WEBPACK_IMPORTED_MODULE_7__.EXPLORE_EXIT_TRIES } }] }, { $inc: { 'v2.ht': 1, ...(banned ? { 'v2.hb': 1 } : {}) } });
     }
     /** Record a validated message survival independently of the bounded reusable-message pool. */
     async recordSurvival(channelId) {
@@ -5797,15 +5855,21 @@ class ChannelIntelligenceService {
         });
         poolLog.info('recent-delete-block', { chan: channelId, reason: decision.reason, days: Math.round(decision.holdMs / 86400000) });
     }
-    async recordFailure(channelId, errorType) {
+    async recordFailure(channelId, errorType, source = {}) {
         const safeChannelId = (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelId)(channelId);
         if (!safeChannelId)
             return;
-        await this.ensureDoc(safeChannelId);
+        const before = await this.ensureDocRead(safeChannelId);
         const now = Date.now();
         const safeErrorType = normalizeErrorType(errorType);
         const errorClass = (0,_pool__WEBPACK_IMPORTED_MODULE_3__.classifyPoolError)(safeErrorType);
         const accountOnly = errorClass === 'account';
+        const banned = isBanError(safeErrorType);
+        const app = appKey(source?.app);
+        // Fix 1 (2026-11-29): a ban by a ban-gated sender is the account's limit, not the channel's: no
+        // v2.fl / a2 / b2 (shared or per app), so neither score source reads it.
+        const chargeV2 = v2WritesOn() && !(banned && source?.gate);
+        const w = (0,_selection_picker__WEBPACK_IMPORTED_MODULE_7__.anchoredWeight)(now);
         poolLog.debug('skip-channel', {
             chan: safeChannelId,
             class: errorClass,
@@ -5821,20 +5885,22 @@ class ChannelIntelligenceService {
             // v2 `fl`: every refused attempt (banned + failed rows in promotion_send), account-level too.
             // DM score (2026-11-27): a2 counts the attempt; b2 counts bans only (USER_BANNED_IN_CHANNEL,
             // the promotion_send 'banned' outcome), which fl cannot tell apart from other refusals.
-            // Known (review M3, accepted for now): Telegram also returns USER_BANNED_IN_CHANNEL for an
-            // account-level limit, so b2 can charge a channel for the account's state; and a2 counts
-            // FLOOD_WAIT refusals as attempts. Both hit every channel a limited account tries alike.
-            ...((accountOnly && !v2WritesOn()) ? {} : {
+            // A ban by a ban-gated sender is not charged (fix 1, see chargeV2). a2 still counts
+            // FLOOD_WAIT refusals as attempts (review M3, accepted): they hit every channel alike.
+            ...((accountOnly && !chargeV2) ? {} : {
                 $inc: {
                     ...(accountOnly ? {} : { 'safety.consecutiveErrors': 1 }),
-                    ...(v2WritesOn() ? {
-                        'v2.fl': (0,_selection_picker__WEBPACK_IMPORTED_MODULE_7__.anchoredWeight)(now),
-                        'v2.a2': (0,_selection_picker__WEBPACK_IMPORTED_MODULE_7__.anchoredWeight)(now),
-                        ...(isBanError(safeErrorType) ? { 'v2.b2': (0,_selection_picker__WEBPACK_IMPORTED_MODULE_7__.anchoredWeight)(now) } : {}),
+                    ...(chargeV2 ? {
+                        'v2.fl': w,
+                        'v2.a2': w,
+                        ...(banned ? { 'v2.b2': w } : {}),
+                        ...(app ? { [`v2.byApp.${app}.a2`]: w, ...(banned ? { [`v2.byApp.${app}.b2`]: w } : {}) } : {}),
                     } : {}),
                 },
             }),
         });
+        if (banned && !source?.gate)
+            await this.recordHealthyTry(safeChannelId, true, before);
         if (!accountOnly) {
             await this.collection.updateOne({ channelId: safeChannelId, 'safety.consecutiveErrors': { $gte: 3 } }, { $set: { 'safety.status': 'blocked', 'safety.statusUpdatedAtMs': now } });
         }
@@ -5858,8 +5924,22 @@ class ChannelIntelligenceService {
         const share = typeof gate?.share === 'number' && Number.isFinite(gate.share) && gate.share > 0 ? Math.min(1, gate.share) : 1;
         await this.ensureDoc(safeChannelId);
         const now = Date.now();
+        // Fix 6: each app that delivered here within 2 h before the DM (gate.apps) gets the same m2 credit,
+        // and am.<arm> for the arm of its latest main send.
+        const appCredit = {};
+        if (v2WritesOn() && kind === 'dm' && gate?.dm2h === true && (0,_utils_guards__WEBPACK_IMPORTED_MODULE_6__.isRecord)(gate.apps)) {
+            for (const [rawApp, appArm] of Object.entries(gate.apps)) {
+                const app = appKey(rawApp);
+                if (!app)
+                    continue;
+                appCredit[`v2.byApp.${app}.m2`] = (0,_selection_picker__WEBPACK_IMPORTED_MODULE_7__.anchoredWeight)(now, weight * share);
+                if ((0,_selection_picker__WEBPACK_IMPORTED_MODULE_7__.isMessageArm)(appArm))
+                    appCredit[`v2.byApp.${app}.am.${appArm}`] = (0,_selection_picker__WEBPACK_IMPORTED_MODULE_7__.anchoredWeight)(now, weight * share);
+            }
+        }
         await this.collection.updateOne({ channelId: safeChannelId }, {
             $inc: {
+                ...appCredit,
                 'DMs.credited': weight,
                 // v2 keeps DMs and payments apart (DMs.credited mixes them): v2sf reads only `dm`.
                 ...(v2WritesOn() ? { [kind === 'payment' ? 'v2.pay' : 'v2.dm']: (0,_selection_picker__WEBPACK_IMPORTED_MODULE_7__.anchoredWeight)(now, weight) } : {}),
@@ -6533,7 +6613,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   CHANNEL_INTELLIGENCE_ROOT_FIELDS: () => (/* reexport safe */ _channel_intelligence__WEBPACK_IMPORTED_MODULE_1__.CHANNEL_INTELLIGENCE_ROOT_FIELDS),
 /* harmony export */   ChannelIntelligenceService: () => (/* reexport safe */ _channel_intelligence__WEBPACK_IMPORTED_MODULE_1__.ChannelIntelligenceService),
 /* harmony export */   ConversionAttributionService: () => (/* reexport safe */ _attribution__WEBPACK_IMPORTED_MODULE_0__.ConversionAttributionService),
-/* harmony export */   DEFAULT_PICKER_MODE: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.DEFAULT_PICKER_MODE),
+/* harmony export */   DM2H_APP_MIN_DELIVERED: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.DM2H_APP_MIN_DELIVERED),
 /* harmony export */   DM2H_MIN_DELIVERED: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.DM2H_MIN_DELIVERED),
 /* harmony export */   DM2H_WINDOW_MS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.DM2H_WINDOW_MS),
 /* harmony export */   DM_BAN_PRIOR_ATTEMPTS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.DM_BAN_PRIOR_ATTEMPTS),
@@ -6547,16 +6627,16 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   DM_LOW_TRY_DELIVERED: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.DM_LOW_TRY_DELIVERED),
 /* harmony export */   DM_SCORE_K: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.DM_SCORE_K),
 /* harmony export */   DM_SCORE_VERSION: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.DM_SCORE_VERSION),
+/* harmony export */   EXPLORE_EXIT_BANS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.EXPLORE_EXIT_BANS),
+/* harmony export */   EXPLORE_EXIT_TRIES: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.EXPLORE_EXIT_TRIES),
 /* harmony export */   MESSAGE_ARMS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.MESSAGE_ARMS),
 /* harmony export */   MESSAGE_SAFETY: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.MESSAGE_SAFETY),
 /* harmony export */   MESSAGE_SOURCES: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.MESSAGE_SOURCES),
-/* harmony export */   PICKER_SCORE_TIMEOUT_DEFAULT_MS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.PICKER_SCORE_TIMEOUT_DEFAULT_MS),
-/* harmony export */   PICK_MODE_CODES: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.PICK_MODE_CODES),
+/* harmony export */   PICK_MODE_DM: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.PICK_MODE_DM),
 /* harmony export */   POOL: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.POOL),
 /* harmony export */   PROMOTION_MESSAGE_STRATEGIES: () => (/* reexport safe */ _channel_intelligence__WEBPACK_IMPORTED_MODULE_1__.PROMOTION_MESSAGE_STRATEGIES),
 /* harmony export */   PROMOTION_VERIFICATION_TTL_SECONDS: () => (/* reexport safe */ _redis__WEBPACK_IMPORTED_MODULE_7__.PROMOTION_VERIFICATION_TTL_SECONDS),
 /* harmony export */   PROMO_LOG_DEBUG: () => (/* reexport safe */ _logging__WEBPACK_IMPORTED_MODULE_3__.PROMO_LOG_DEBUG),
-/* harmony export */   PROMO_PICKER_APP_MODE_KEYS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.PROMO_PICKER_APP_MODE_KEYS),
 /* harmony export */   PercentileEngine: () => (/* reexport safe */ _channel_intelligence__WEBPACK_IMPORTED_MODULE_1__.PercentileEngine),
 /* harmony export */   PromoLogger: () => (/* reexport safe */ _logging__WEBPACK_IMPORTED_MODULE_3__.PromoLogger),
 /* harmony export */   PromotionAccountContext: () => (/* reexport safe */ _runtime__WEBPACK_IMPORTED_MODULE_8__.PromotionAccountContext),
@@ -6580,15 +6660,14 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   V2_DEFAULT_MU: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.V2_DEFAULT_MU),
 /* harmony export */   V2_FAST_DELETE_MS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.V2_FAST_DELETE_MS),
 /* harmony export */   V2_HALF_LIFE_MS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.V2_HALF_LIFE_MS),
-/* harmony export */   V2_PRIOR_DELIVERIES: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.V2_PRIOR_DELIVERIES),
-/* harmony export */   V2_RECENT_MIN_RESOLVED: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.V2_RECENT_MIN_RESOLVED),
-/* harmony export */   V2_RECENT_PENALTY_ABOVE: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.V2_RECENT_PENALTY_ABOVE),
 /* harmony export */   V2_RECENT_RING_SIZE: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.V2_RECENT_RING_SIZE),
-/* harmony export */   V2_SCORE_VERSION: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.V2_SCORE_VERSION),
+/* harmony export */   ZERO_DM_LEAVE_MIN_DELIVERED: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.ZERO_DM_LEAVE_MIN_DELIVERED),
+/* harmony export */   ZERO_DM_LEAVE_QUIET_MS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.ZERO_DM_LEAVE_QUIET_MS),
 /* harmony export */   addPoolOutcomeTotals: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.addPoolOutcomeTotals),
 /* harmony export */   aggregateArmStats: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.aggregateArmStats),
 /* harmony export */   anchoredWeight: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.anchoredWeight),
 /* harmony export */   annotatePicks: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.annotatePicks),
+/* harmony export */   appCountersOf: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.appCountersOf),
 /* harmony export */   arm: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.arm),
 /* harmony export */   buildInsertIfAbsentUpdate: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.buildInsertIfAbsentUpdate),
 /* harmony export */   buildOutcomeUpdate: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.buildOutcomeUpdate),
@@ -6605,7 +6684,6 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   computeAccountHealth: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.computeAccountHealth),
 /* harmony export */   computeDmScore: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.computeDmScore),
 /* harmony export */   computePercentileRank: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.computePercentileRank),
-/* harmony export */   computeV2sf: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.computeV2sf),
 /* harmony export */   countPoolSurvivors: () => (/* reexport safe */ _policy__WEBPACK_IMPORTED_MODULE_5__.countPoolSurvivors),
 /* harmony export */   createPoolMessageIndex: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.createPoolMessageIndex),
 /* harmony export */   createPromotionRuntime: () => (/* reexport safe */ _runtime__WEBPACK_IMPORTED_MODULE_8__.createPromotionRuntime),
@@ -6617,12 +6695,10 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   dmExploreShareFor: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.dmExploreShareFor),
 /* harmony export */   dmFallbackScale: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.dmFallbackScale),
 /* harmony export */   dmScoreConfigFor: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.dmScoreConfigFor),
-/* harmony export */   dmScoreKFor: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.dmScoreKFor),
 /* harmony export */   dmScoreParts: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.dmScoreParts),
 /* harmony export */   evaluateDeletionPolicy: () => (/* reexport safe */ _policy__WEBPACK_IMPORTED_MODULE_5__.evaluateDeletionPolicy),
 /* harmony export */   evaluateFollowUpScheduling: () => (/* reexport safe */ _policy__WEBPACK_IMPORTED_MODULE_5__.evaluateFollowUpScheduling),
 /* harmony export */   evaluatePromotionChannelEligibility: () => (/* reexport safe */ _policy__WEBPACK_IMPORTED_MODULE_5__.evaluatePromotionChannelEligibility),
-/* harmony export */   explainChannelScore: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.explainChannelScore),
 /* harmony export */   failureRate: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.failureRate),
 /* harmony export */   flagOn: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.flagOn),
 /* harmony export */   fnv1a32: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.fnv1a32),
@@ -6632,11 +6708,13 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   hasV2Data: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.hasV2Data),
 /* harmony export */   isChannelIntelligence: () => (/* reexport safe */ _channel_intelligence__WEBPACK_IMPORTED_MODULE_1__.isChannelIntelligence),
 /* harmony export */   isDm2hSourced: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.isDm2hSourced),
+/* harmony export */   isExploreExited: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.isExploreExited),
 /* harmony export */   isLifetimeDeadChannel: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.isLifetimeDeadChannel),
 /* harmony export */   isMessageArm: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.isMessageArm),
 /* harmony export */   isMessageSource: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.isMessageSource),
 /* harmony export */   isPoolEntry: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.isPoolEntry),
 /* harmony export */   isPoolMessageIndex: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.isPoolMessageIndex),
+/* harmony export */   isZeroDmLeaveChannel: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.isZeroDmLeaveChannel),
 /* harmony export */   istDayOf: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.istDayOf),
 /* harmony export */   legacyChannelScore: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.legacyChannelScore),
 /* harmony export */   legacyChannelScoreV2Safety: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.legacyChannelScoreV2Safety),
@@ -6649,21 +6727,14 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   poolOutcomeTotals: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.poolOutcomeTotals),
 /* harmony export */   promotionErrorToken: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.promotionErrorToken),
 /* harmony export */   rawScore: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.rawScore),
-/* harmony export */   readPickerLogSample: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.readPickerLogSample),
-/* harmony export */   readPickerMode: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.readPickerMode),
 /* harmony export */   readPickerMu: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.readPickerMu),
-/* harmony export */   readPickerScoreTimeoutMs: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.readPickerScoreTimeoutMs),
 /* harmony export */   readPromotionFeatureFlags: () => (/* reexport safe */ _config__WEBPACK_IMPORTED_MODULE_2__.readPromotionFeatureFlags),
-/* harmony export */   resetPickerModeWarningsForTests: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.resetPickerModeWarningsForTests),
 /* harmony export */   resolveAccountDailyCap: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.resolveAccountDailyCap),
 /* harmony export */   scoreCandidates: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.scoreCandidates),
 /* harmony export */   selectPromotionChannels: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.selectPromotionChannels),
 /* harmony export */   selectPromotionMessageCandidates: () => (/* reexport safe */ _policy__WEBPACK_IMPORTED_MODULE_5__.selectPromotionMessageCandidates),
 /* harmony export */   shouldRetainPoolCandidate: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.shouldRetainPoolCandidate),
-/* harmony export */   shouldSample: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.shouldSample),
-/* harmony export */   summarizePickBatch: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.summarizePickBatch),
 /* harmony export */   survivalRate: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.survivalRate),
-/* harmony export */   v2ChannelScore: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.v2ChannelScore),
 /* harmony export */   v2CountersOf: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.v2CountersOf)
 /* harmony export */ });
 /* harmony import */ var _attribution__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ./attribution */ "../../packages/tg-channel-state/src/channel-message-promotions/attribution/index.ts");
@@ -7047,7 +7118,7 @@ function decideQuietReason(q) {
     // no_eligible_* rule below reports it, so P7 escalation still sees chanblocks and restrictions.
     if (q.cooldownRest === true && (q.pool?.mobileSide ?? 0) === 0)
         return 'cooldown';
-    const intelComplete = q.eligibleSource === 'intel' || q.eligibleSource === 'cache';
+    const intelComplete = q.eligibleSource === 'intel';
     if (intelComplete && q.pool && q.pool.eligible === 0 && q.pool.pool > 0) {
         const total = q.pool.channelSide + q.pool.mobileSide;
         return total > 0 && q.pool.mobileSide / total > 0.5 ? 'no_eligible_mobile' : 'no_eligible_channel';
@@ -7257,7 +7328,7 @@ function noteCycleQuiet(host, at, quiet, mainSent, pool, eligibleSource) {
         eligible: pool?.eligible ?? 0,
         mobileSide: pool?.mobileSide ?? 0,
         channelSide: pool?.channelSide ?? 0,
-        classified: !!pool && (eligibleSource === 'intel' || eligibleSource === 'cache'),
+        classified: !!pool && eligibleSource === 'intel',
         cooling: pool ? pool.skips.cooldown ?? 0 : undefined,
     };
     host.lastQuiet = record;
@@ -8581,7 +8652,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   recordSendHistory: () => (/* binding */ recordSendHistory),
 /* harmony export */   recordSuccess: () => (/* binding */ recordSuccess),
 /* harmony export */   resolveCandidateStrategy: () => (/* binding */ resolveCandidateStrategy),
-/* harmony export */   resolveQueuedPoolSource: () => (/* binding */ resolveQueuedPoolSource)
+/* harmony export */   resolveQueuedPoolSource: () => (/* binding */ resolveQueuedPoolSource),
+/* harmony export */   senderBanGate: () => (/* binding */ senderBanGate)
 /* harmony export */ });
 /* harmony import */ var _policy__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../../policy */ "../../packages/tg-channel-state/src/channel-message-promotions/policy/index.ts");
 /* harmony import */ var _pool__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../../pool */ "../../packages/tg-channel-state/src/channel-message-promotions/pool/index.ts");
@@ -8689,12 +8761,28 @@ async function recordSendHistory(host, channel, candidate, result, isFollowUp, d
     if (!host.options.attributionEnabled)
         return 'off';
     try {
-        await host.options.account.recordSend(channel.channelId, sentArm(candidate, result, isFollowUp), deliveredAtMs);
+        await host.options.account.recordSend(channel.channelId, sentArm(candidate, result, isFollowUp), deliveredAtMs, host.options.pickerApp ?? null);
         return 'ok';
     }
     catch (error) {
         host.log('warn', `Promotion attribution record failed after local success accounting; ${host.formatChannel(channel)} error=${host.normalizeError(error)}`);
         return 'fail';
+    }
+}
+/**
+ * Fix 1 (2026-11-29): the sender's ban state at this send (adapter.accountBanGate). Absent = healthy. A
+ * failing read is logged and treated as healthy, so the outcome is charged exactly as before the fix.
+ */
+async function senderBanGate(host) {
+    if (typeof host.adapter.accountBanGate !== 'function')
+        return null;
+    try {
+        const gate = await host.adapter.accountBanGate();
+        return gate === 'gated' || gate === 'ban_share' ? gate : null;
+    }
+    catch (error) {
+        host.log('warn', `picker kind=ban_gate_read_failed treated=healthy error=${host.normalizeError(error)}`);
+        return null;
     }
 }
 async function recordSuccess(host, channel, candidate, result, isFollowUp, percentiles, aggressive, 
@@ -8759,11 +8847,12 @@ early = null) {
     const pacingStatus = 'skipped';
     // The message arm of a main send, for the per-arm delivered counters.
     const arm = sentArm(candidate, result, isFollowUp);
-    // Mode dm: log the arm actually delivered (any lane: arm pick, prior, restricted, exhausted).
+    // Log the arm actually delivered (any lane: arm pick, prior, restricted, exhausted).
     if (!isFollowUp)
         host.noteArmSent(arm, candidate.armDecision?.arm ?? null, channel.channelId);
     try {
-        await host.options.account.recordSuccess(channel.channelId, isFollowUp, arm);
+        // A delivery is charged the same for every sender, so it reads no ban gate (review item 3).
+        await host.options.account.recordSuccess(channel.channelId, isFollowUp, arm, { app: host.options.pickerApp ?? null, gate: null });
     }
     catch (error) {
         intelligenceStatus = 'fail';
@@ -8817,7 +8906,13 @@ async function recordFailure(host, channel, candidate, result, isFollowUp, perce
     await host.recordChannelBlockOnFailure(channel, result);
     const pacingStatus = 'skipped';
     try {
-        await host.options.account.recordFailure(channel.channelId, errorMessage);
+        // Only a ban depends on the sender's gate state, so only a ban reads it (one Redis EVAL).
+        const banned = errorMessage.toUpperCase().includes('USER_BANNED_IN_CHANNEL');
+        const gate = banned ? await senderBanGate(host) : null;
+        if (gate) {
+            host.log('info', `picker kind=ban_not_charged reason=${gate} chan=${channel.channelId}`);
+        }
+        await host.options.account.recordFailure(channel.channelId, errorMessage, { app: host.options.pickerApp ?? null, gate });
     }
     catch (error) {
         intelligenceStatus = 'fail';
@@ -8999,51 +9094,29 @@ async function recordChannelBlockOnFailure(host, channel, result) {
 
 /***/ },
 
-/***/ "../../packages/tg-channel-state/src/channel-message-promotions/orchestrator/flow-runner/pick-shadow.ts"
-/*!**************************************************************************************************************!*\
-  !*** ../../packages/tg-channel-state/src/channel-message-promotions/orchestrator/flow-runner/pick-shadow.ts ***!
-  \**************************************************************************************************************/
+/***/ "../../packages/tg-channel-state/src/channel-message-promotions/orchestrator/flow-runner/pick-annotation.ts"
+/*!******************************************************************************************************************!*\
+  !*** ../../packages/tg-channel-state/src/channel-message-promotions/orchestrator/flow-runner/pick-annotation.ts ***!
+  \******************************************************************************************************************/
 (__unused_webpack_module, __webpack_exports__, __webpack_require__) {
 
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   formatPickSummary: () => (/* binding */ formatPickSummary),
-/* harmony export */   measurePickBatch: () => (/* binding */ measurePickBatch)
+/* harmony export */   annotatePickBatch: () => (/* binding */ annotatePickBatch)
 /* harmony export */ });
 /* harmony import */ var _selection_picker__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../../selection/picker */ "../../packages/tg-channel-state/src/channel-message-promotions/selection/picker.ts");
-// Picker measurement for one pick batch (docs/design/2026-11-15-promo-picker-phase1.md).
-//
-// Pure: scores every loaded candidate with the legacy score and v2sf, builds the per-send
-// annotation for the selected channels, and returns a bounded debug summary. It never changes
-// which channels were selected. Any throw is caught by the caller-facing wrapper so measurement
-// can never pause a cycle.
+// Per-send pick annotation for one pick batch: the promotion_send pick_* columns of each selected
+// channel (pick_mode 'd', DM score and rank, state, legacy scores). Pure; it never changes which
+// channels were selected, and a throw yields no annotations so it can never pause a cycle.
 
-function measurePickBatch(input) {
-    if (input.mode === 'legacy')
-        return { annotations: new Map(), summary: null };
+function annotatePickBatch(input) {
     try {
-        const scored = (0,_selection_picker__WEBPACK_IMPORTED_MODULE_0__.scoreCandidates)(input.candidateIds, input.docs, {
-            nowMs: input.nowMs,
-            mu: input.mu,
-            ...(input.dm !== undefined ? { dm: input.dm } : {}),
-        });
-        const annotations = (0,_selection_picker__WEBPACK_IMPORTED_MODULE_0__.annotatePicks)(input.selectedIds, scored, {
-            mode: input.mode,
-            reasonOf: input.reasonOf,
-            clientId: input.clientId,
-            nowMs: input.nowMs,
-        });
-        const summary = (0,_selection_picker__WEBPACK_IMPORTED_MODULE_0__.shouldSample)(input.logSample, input.random)
-            ? (0,_selection_picker__WEBPACK_IMPORTED_MODULE_0__.summarizePickBatch)(scored, input.selectedIds, { mode: input.mode })
-            : null;
-        return { annotations, summary };
+        const scored = (0,_selection_picker__WEBPACK_IMPORTED_MODULE_0__.scoreCandidates)(input.candidateIds, input.docs, { nowMs: input.nowMs, mu: input.mu, dm: input.dm });
+        return (0,_selection_picker__WEBPACK_IMPORTED_MODULE_0__.annotatePicks)(input.selectedIds, scored, { reasonOf: input.reasonOf, clientId: input.clientId, nowMs: input.nowMs });
     }
     catch {
-        return { annotations: new Map(), summary: null };
+        return new Map();
     }
-}
-function formatPickSummary(summary) {
-    return Object.entries(summary).map(([key, value]) => `${key}=${value}`).join('; ');
 }
 
 
@@ -9067,8 +9140,10 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _utils_channel_id__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ../../utils/channel-id */ "../../packages/tg-channel-state/src/channel-message-promotions/utils/channel-id.ts");
 /* harmony import */ var _eligibility__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ./eligibility */ "../../packages/tg-channel-state/src/channel-message-promotions/orchestrator/flow-runner/eligibility.ts");
 /* harmony import */ var _normalize__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ./normalize */ "../../packages/tg-channel-state/src/channel-message-promotions/orchestrator/flow-runner/normalize.ts");
-// PromotionFlowRunner: one cycle's channel selection (source order or ranked, legacy/shadow/v2/dm picker),
-// with the P0 pool classification and the P5 eligibility filter.
+/* harmony import */ var _outcome_recording__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ./outcome-recording */ "../../packages/tg-channel-state/src/channel-message-promotions/orchestrator/flow-runner/outcome-recording.ts");
+// PromotionFlowRunner: one cycle's channel selection (DM picker), with the P0 pool classification and
+// the P5 eligibility filter.
+
 
 
 
@@ -9100,15 +9175,7 @@ function v2Coverage(docs) {
     }
     return `${withV2}/${tried}`;
 }
-const SCORE_TIMEOUT = Symbol('picker-score-timeout');
-/** `work` or SCORE_TIMEOUT after `ms`, whichever is first. The timer never outlives the race; a late rejection is swallowed. */
-function raceTimeout(work, ms) {
-    let timer;
-    work.catch(() => undefined);
-    const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(SCORE_TIMEOUT), ms); });
-    return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
-}
-/** Mode dm refill: peek at most this many remainder channels per open slot. */
+/** Refill: peek at most this many remainder channels per open slot. */
 const REFILL_PEEK_FACTOR = 3;
 /**
  * Picks this cycle's channels. `loadedChannels` is the load before the own-channel drop (P0 counts
@@ -9124,267 +9191,276 @@ async function selectCycleChannels(host, loadedChannels, channels, stats, cycle)
         includeJitter: true,
     });
     const batchTarget = (0,_normalize__WEBPACK_IMPORTED_MODULE_6__.safeBatchTarget)(host.options.batchTarget, batchPolicy.limit);
-    let selectedChannels;
-    let selectionExploreDenied = 0;
-    let poolClass = null;
-    let eligibleSource = 'intel';
-    const pickerMode = (0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.readPickerMode)(process.env, host.options.pickerApp ?? null);
     const pickerMu = (0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.readPickerMu)();
     const pickNowMs = Date.now();
-    // P9: the flag field `safety` from this cycle's flag read (doc 6; parsed there, junk = outcomes).
-    // It moves only the legacy ranker: picker v2 ranks by v2sf, source_order ranks nothing.
-    const safetyV2 = host.promoFlags.safety === 'v2';
-    noteSafetyIgnored(host, !safetyV2 ? null
-        : pickerMode === 'v2' ? 'picker_v2'
-            : pickerMode === 'dm' ? 'picker_dm'
-                : host.options.channelSelectionMode === 'source_order' ? 'source_order' : null);
-    host.pickAnnotations = new Map();
-    // Mode dm only: per-arm DM stats from this cycle's docs, read by message planning (null = fixed arm weights).
-    host.armStats = null;
-    const dmMode = pickerMode === 'dm';
     const pickerApp = host.options.pickerApp ?? null;
-    if (host.options.channelSelectionMode === 'source_order' && pickerMode !== 'v2' && !dmMode) {
-        // The adapter has already applied its bounded membership policy (promote-clients uses
-        // participant-count descending plus a Fisher-Yates shuffle). Preserve that source order;
-        // only the mobile-specific Telegram block remains a preflight exclusion here.
-        let blockedChannelIds = new Set();
+    // P9: the flag field `safety` moved only the removed legacy ranker; the DM picker ignores it (logged once).
+    const safetyV2 = host.promoFlags.safety === 'v2';
+    noteSafetyIgnored(host, safetyV2 ? 'picker_dm' : null);
+    host.pickAnnotations = new Map();
+    // Per-arm DM stats from this cycle's docs, read by message planning (null = fixed arm weights).
+    host.armStats = null;
+    let intelligenceDocs = [];
+    try {
+        const loadedDocs = await host.adapter.getIntelligenceDocs(channels.map((channel) => channel.channelId));
+        intelligenceDocs = Array.isArray(loadedDocs) ? loadedDocs.filter(_channel_intelligence_channel_intelligence_schema__WEBPACK_IMPORTED_MODULE_0__.isChannelIntelligence) : [];
+    }
+    catch (error) {
+        host.log('warn', `Promotion intelligence docs batch load failed; pausing cycle safely; error=${host.normalizeError(error)}`);
+        return null;
+    }
+    let blockedChannelIds = new Set();
+    try {
+        blockedChannelIds = await host.options.account.blockedChannelsForMobile(channels.map((channel) => channel.channelId));
+    }
+    catch (error) {
+        host.log('warn', `Promotion per-mobile block lookup failed; pausing cycle safely; error=${host.normalizeError(error)}`);
+        return null;
+    }
+    // Fix 5 (2026-11-29): a ban-gated sender (gate tripped, or >= 50% of its last 20 sends banned) gets
+    // no explore picks: it sends its ranked lane and is never paused.
+    const banGate = await (0,_outcome_recording__WEBPACK_IMPORTED_MODULE_7__.senderBanGate)(host);
+    if (banGate)
+        host.log('info', `picker kind=explore_off reason=${banGate} app=${pickerApp ?? 'none'}`);
+    // k and base rate per app; fallback DMs scaled by this cycle's dm2h share (no extra read).
+    const dmFallback = (0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.dmFallbackScale)(intelligenceDocs, pickNowMs);
+    const dmConfig = (0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.dmScoreConfigFor)(pickerApp, dmFallback.scale);
+    const selectFrom = (candidates) => (0,_selection__WEBPACK_IMPORTED_MODULE_1__.selectPromotionChannels)({
+        channels: candidates,
+        intelligenceDocs,
+        batchTarget,
+        blockedChannelIds,
+        rankScore: (doc) => (0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.dmChannelScore)(doc, pickNowMs, dmConfig),
+        explorationShare: (0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.dmExploreShareFor)(pickerApp),
+        exploreBelowAttempted: _selection_picker__WEBPACK_IMPORTED_MODULE_2__.DM_LOW_TRY_DELIVERED,
+        // Low-try counts DELIVERED sends (resolved ones lag); explore slots are a long-run target.
+        isExploreCandidate: (doc) => (0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.dmDeliveredCount)(doc, pickNowMs) < _selection_picker__WEBPACK_IMPORTED_MODULE_2__.DM_LOW_TRY_DELIVERED,
+        probabilisticExploration: true,
+        exploreLane: banGate === null,
+    });
+    const rankInput = (0,_eligibility__WEBPACK_IMPORTED_MODULE_5__.eligibleOnly)(host, channels, blockedChannelIds, intelligenceDocs, cycle.nowMs);
+    // Lifetime-dead channels (>= 125 attempts, 0 DMs) leave the list. Dead channels are never sent, even
+    // when no live channel is eligible (P5 review H1).
+    const deadIds = new Set();
+    for (const doc of intelligenceDocs) {
+        const id = (0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.isLifetimeDeadChannel)(doc) ? (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelId)(doc.channelId) : null;
+        if (id)
+            deadIds.add(id);
+    }
+    // Fix 5: a low-try channel whose first healthy tries were mostly bans leaves the explore lane.
+    const exitedIds = new Set();
+    for (const doc of intelligenceDocs) {
+        const id = (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelId)(doc.channelId);
+        if (id && !deadIds.has(id) && (0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.isExploreExited)(doc) && (0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.dmDeliveredCount)(doc, pickNowMs) < _selection_picker__WEBPACK_IMPORTED_MODULE_2__.DM_LOW_TRY_DELIVERED)
+            exitedIds.add(id);
+    }
+    const exited = rankInput.filter((channel) => exitedIds.has((0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelId)(channel.channelId) ?? ''));
+    const live = rankInput.filter((channel) => {
+        const id = (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelId)(channel.channelId) ?? '';
+        return !deadIds.has(id) && !exitedIds.has(id);
+    });
+    const deadSkipped = rankInput.length - live.length - exited.length;
+    const exploreUsableFor = (sel) => banGate === null || sel.proven.length === 0;
+    /**
+     * The exploration budget, then the refill. Review L4: the slots the budget denies go to the next
+     * ranked candidates (proven in rank order, then the exploration lane), skipping any the budget also
+     * denies. The peek runs over the selected channels first, so the hour's allowance they already used
+     * is not offered again, and over at most REFILL_PEEK_FACTOR x the open slots of the remainder. Fix 5:
+     * a ban-gated sender refills from the explore lane only when its ranked lane is empty. Otherwise it
+     * may refill from low-try channels it already delivered to (proven pairs, review item 4), so the
+     * round is not empty; never from an unproven low-try channel.
+     */
+    const provenPairsAmong = async (candidates) => {
+        const lookup = host.optionalAccount().provenChannelsForMobile;
+        if (typeof lookup !== 'function' || candidates.length === 0)
+            return new Set();
         try {
-            blockedChannelIds = await host.options.account.blockedChannelsForMobile(channels.map((channel) => channel.channelId));
+            return await lookup.call(host.options.account, candidates.map((channel) => channel.channelId));
         }
         catch (error) {
-            host.log('warn', `Promotion per-mobile block lookup failed; pausing cycle safely; error=${host.normalizeError(error)}`);
-            return null;
+            host.log('warn', `picker kind=refill_pair_lookup_failed fallback=ranked_only app=${pickerApp ?? 'none'} error=${host.normalizeError(error)}`);
+            return new Set();
         }
-        // source_order loads no intel for selection. Reuse the engine's per-cycle cache (no read); without it,
-        // say so on the line (eligible_src) so safety/health exclusions are not read as absent.
-        let cachedDocs = [];
-        try {
-            const peek = host.adapter.peekCachedIntelligenceDocs?.(channels.map((channel) => channel.channelId)) ?? null;
-            if (peek && Array.isArray(peek.docs)) {
-                cachedDocs = peek.docs.filter(_channel_intelligence_channel_intelligence_schema__WEBPACK_IMPORTED_MODULE_0__.isChannelIntelligence);
-                eligibleSource = peek.missing > 0 ? 'cache_partial' : 'cache';
+    };
+    const budgetPass = async (sel) => {
+        const denied = await host.explorationDenied(sel.selected, false);
+        const picked = sel.selected.filter((channel) => !denied.has(channel.channelId));
+        let refills = 0;
+        if (picked.length < sel.selected.length) {
+            const need = sel.selected.length - picked.length;
+            const chosen = new Set(sel.selected.map((channel) => channel.channelId));
+            const window = (channels) => channels.filter((channel) => !chosen.has(channel.channelId)).slice(0, need * REFILL_PEEK_FACTOR);
+            let remainder;
+            let pairs = null;
+            if (exploreUsableFor(sel)) {
+                remainder = window([...sel.proven, ...sel.untested]);
             }
             else {
-                eligibleSource = 'no_intel';
+                // Proven pairs spend no exploration budget, so they sit outside the bounded ranked window
+                // and stay reachable when every ranked channel in it is denied (round 4 review).
+                const lowTry = sel.untested.filter((channel) => !chosen.has(channel.channelId));
+                const found = await provenPairsAmong(lowTry);
+                pairs = found;
+                remainder = [...window(sel.proven), ...lowTry.filter((channel) => found.has(channel.channelId))];
             }
-        }
-        catch {
-            eligibleSource = 'no_intel';
-        }
-        poolClass = (0,_eligibility__WEBPACK_IMPORTED_MODULE_5__.classifyPool)(host, loadedChannels, blockedChannelIds, cachedDocs, new Set(), cycle);
-        const unblocked = channels.filter((channel) => !blockedChannelIds.has(channel.channelId));
-        const sourceCandidates = (0,_eligibility__WEBPACK_IMPORTED_MODULE_5__.eligibleOnly)(host, unblocked, blockedChannelIds, cachedDocs, cycle.nowMs);
-        const exploreDenied = await host.explorationDenied(sourceCandidates, false);
-        selectionExploreDenied = exploreDenied.size;
-        selectedChannels = sourceCandidates
-            .filter((channel) => !exploreDenied.has(channel.channelId))
-            .slice(0, batchTarget);
-        if (pickerMode === 'shadow' && selectedChannels.length > 0) {
-            // Shadow only: score the same candidates for the record. A load failure skips measurement,
-            // never the cycle; the selection above is already final.
-            // Scoring fields only, from this cycle's cache plus a messagePool-free read of any missing
-            // channel. An adapter without getScoringDocs gets no measurement (never a full-doc batch).
-            // The read is bounded (PROMO_PICKER_SCORE_TIMEOUT_MS, default 1.5 s) so measurement can never
-            // delay the first send: on timeout this cycle goes unmeasured and the late read is ignored.
-            let shadowDocs = null;
-            try {
-                if (typeof host.adapter.getScoringDocs === 'function') {
-                    const timeoutMs = (0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.readPickerScoreTimeoutMs)();
-                    const loadedDocs = await raceTimeout(Promise.resolve(host.adapter.getScoringDocs(unblocked.map((channel) => channel.channelId))), timeoutMs);
-                    if (loadedDocs === SCORE_TIMEOUT) {
-                        if ((0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.shouldSample)((0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.readPickerLogSample)())) {
-                            host.log('info', `Promotion picker shadow docs load timed out; measurement skipped; timeoutMs=${timeoutMs}; candidates=${unblocked.length}`);
-                        }
-                    }
-                    else {
-                        shadowDocs = Array.isArray(loadedDocs) ? loadedDocs.filter((doc) => !!doc && typeof doc.channelId === 'string') : [];
-                    }
-                }
-            }
-            catch (error) {
-                host.log('debug', `Promotion picker shadow docs load failed; measurement skipped; error=${host.normalizeError(error)}`);
-            }
-            if (shadowDocs)
-                host.measurePicks(pickerMode, unblocked, selectedChannels, shadowDocs, () => 'o', pickNowMs, pickerMu);
-        }
-        host.log('info', [
-            'Promotion selection ready',
-            'mode=source_order',
-            `picker=${pickerMode}`,
-            // P9: only on safety=v2 runs, so default logs stay identical to HEAD (parity traces hash them).
-            ...(safetyV2 ? ['safety=v2'] : []),
-            `loaded=${channels.length}`,
-            `batchTarget=${batchTarget}`,
-            `selected=${selectedChannels.length}`,
-            `blocked=${blockedChannelIds.size}`,
-            `exploreDenied=${exploreDenied.size}`,
-            `eligible=${sourceCandidates.length}`,
-            `stats=${host.formatStats(stats)}`,
-        ].join('; '));
-    }
-    else {
-        let intelligenceDocs = [];
-        try {
-            const loadedDocs = await host.adapter.getIntelligenceDocs(channels.map((channel) => channel.channelId));
-            intelligenceDocs = Array.isArray(loadedDocs) ? loadedDocs.filter(_channel_intelligence_channel_intelligence_schema__WEBPACK_IMPORTED_MODULE_0__.isChannelIntelligence) : [];
-        }
-        catch (error) {
-            host.log('warn', `Promotion intelligence docs batch load failed; pausing cycle safely; error=${host.normalizeError(error)}`);
-            return null;
-        }
-        let blockedChannelIds = new Set();
-        try {
-            blockedChannelIds = await host.options.account.blockedChannelsForMobile(channels.map((channel) => channel.channelId));
-        }
-        catch (error) {
-            host.log('warn', `Promotion per-mobile block lookup failed; pausing cycle safely; error=${host.normalizeError(error)}`);
-            return null;
-        }
-        // Mode dm: k and base rate per app; fallback DMs scaled by this cycle's dm2h share (no extra read).
-        const dmFallback = dmMode ? (0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.dmFallbackScale)(intelligenceDocs, pickNowMs) : { scale: 1, dm2hDocs: 0 };
-        const dmConfig = (0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.dmScoreConfigFor)(pickerApp, dmFallback.scale);
-        const selectFrom = (candidates) => (0,_selection__WEBPACK_IMPORTED_MODULE_1__.selectPromotionChannels)({
-            channels: candidates,
-            intelligenceDocs,
-            batchTarget,
-            blockedChannelIds,
-            // P9: `safety=v2` moves the legacy ranker onto v2 counters; `outcomes` (default) keeps HEAD's default ranker.
-            ...(dmMode
-                ? {
-                    // Mode dm: DM score, fixed per-app explore share, low-try = fewer than 5 resolved sends.
-                    rankScore: (doc) => (0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.dmChannelScore)(doc, pickNowMs, dmConfig),
-                    explorationShare: (0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.dmExploreShareFor)(pickerApp),
-                    exploreBelowAttempted: _selection_picker__WEBPACK_IMPORTED_MODULE_2__.DM_LOW_TRY_DELIVERED,
-                    // Low-try counts DELIVERED sends (resolved ones lag); explore slots are a long-run target.
-                    isExploreCandidate: (doc) => (0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.dmDeliveredCount)(doc, pickNowMs) < _selection_picker__WEBPACK_IMPORTED_MODULE_2__.DM_LOW_TRY_DELIVERED,
-                    probabilisticExploration: true,
-                }
-                : pickerMode === 'v2'
-                    ? { rankScore: (doc) => (0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.v2ChannelScore)(doc, pickNowMs, pickerMu) }
-                    : safetyV2 ? { rankScore: (doc) => (0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.legacyChannelScoreV2Safety)(doc, pickNowMs) } : {}),
-        });
-        const rankInput = (0,_eligibility__WEBPACK_IMPORTED_MODULE_5__.eligibleOnly)(host, channels, blockedChannelIds, intelligenceDocs, cycle.nowMs);
-        let selection;
-        let excludedDeadIds = new Set();
-        let deadSkipped = 0;
-        if (pickerMode === 'v2' || dmMode) {
-            // v2 only: lifetime-dead channels (>= 125 attempts, 0 DMs) leave the list. Shadow measurement
-            // below still scores them (candidates come from `channels`). Dead channels are never sent, even
-            // when no live channel is eligible (P5 review H1).
-            const deadIds = new Set();
-            for (const doc of intelligenceDocs) {
-                const id = (0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.isLifetimeDeadChannel)(doc) ? (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelId)(doc.channelId) : null;
-                if (id)
-                    deadIds.add(id);
-            }
-            const live = rankInput.filter((channel) => !deadIds.has((0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelId)(channel.channelId) ?? ''));
-            const dead = rankInput.length - live.length;
-            deadSkipped = dead;
-            selection = selectFrom(live);
-            const eligible = selection.proven.length + selection.untested.length;
-            if (dead > 0 && eligible === 0) {
-                // P5 review H1: the live pool is empty because it is cooling (or otherwise ineligible), not
-                // because the list ran dry; sending to dead channels is never the answer.
-                excludedDeadIds = deadIds;
-                host.log('info', dmMode
-                    ? `picker kind=dead_skip mode=dm skipped=${dead} eligible=0 note=no_live_channel`
-                    : `Promotion v2 dead-channel skip; skipped=${dead}; dead=${dead}; eligible=0; no live channel eligible, dead channels not sent`);
-            }
-            else if (dead > 0) {
-                excludedDeadIds = deadIds;
-                host.log('info', dmMode
-                    ? `picker kind=dead_skip mode=dm skipped=${dead} eligible=${eligible}`
-                    : `Promotion v2 dead-channel skip; skipped=${dead}; dead=${dead}; eligible=${eligible}`);
-            }
-        }
-        else {
-            selection = selectFrom(rankInput);
-        }
-        poolClass = (0,_eligibility__WEBPACK_IMPORTED_MODULE_5__.classifyPool)(host, loadedChannels, blockedChannelIds, intelligenceDocs, excludedDeadIds, cycle);
-        const selectionDiagnostics = host.describeSelection(selection, intelligenceDocs);
-        const exploreDenied = await host.explorationDenied(selection.selected, false);
-        selectionExploreDenied = exploreDenied.size;
-        selectedChannels = selection.selected.filter((channel) => !exploreDenied.has(channel.channelId));
-        let refilled = 0;
-        if (dmMode && selectedChannels.length < selection.selected.length) {
-            // Review L4: refill the slots the exploration budget denied from the next ranked candidates
-            // (proven in rank order, then the exploration lane), skipping any the budget also denies.
-            // The peek runs over the selected channels first, so the hour's allowance they already used is
-            // not offered again, and over at most REFILL_PEEK_FACTOR x the open slots of the remainder.
-            const need = selection.selected.length - selectedChannels.length;
-            const chosen = new Set(selection.selected.map((channel) => channel.channelId));
-            const remainder = [...selection.proven, ...selection.untested]
-                .filter((channel) => !chosen.has(channel.channelId))
-                .slice(0, need * REFILL_PEEK_FACTOR);
             const remainderDenied = remainder.length > 0
-                ? await host.explorationDenied([...selection.selected, ...remainder], false)
+                ? await host.explorationDenied([...sel.selected, ...remainder], false)
                 : new Set();
             for (const channel of remainder) {
-                if (selectedChannels.length >= selection.selected.length)
+                if (picked.length >= sel.selected.length)
                     break;
                 if (remainderDenied.has(channel.channelId))
                     continue;
-                selectedChannels.push(channel);
-                refilled += 1;
+                picked.push(channel);
+                refills += 1;
+            }
+            const pairRefills = pairs ? picked.filter((channel) => pairs.has(channel.channelId)) : [];
+            if (pairRefills.length > 0) {
+                const ids = pairRefills.map((channel) => (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelId)(channel.channelId) ?? channel.channelId).join(',');
+                host.log('info', `picker kind=refill_proven_pair reason=${banGate} app=${pickerApp ?? 'none'} added=${pairRefills.length} chans=${ids}`);
             }
         }
-        const provenIds = new Set(selection.proven.map((channel) => (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelId)(channel.channelId) ?? ''));
-        if (pickerMode !== 'legacy' && selectedChannels.length > 0) {
-            const v2 = pickerMode === 'v2';
-            const unblockedCandidates = channels.filter((channel) => !blockedChannelIds.has(channel.channelId));
-            host.measurePicks(pickerMode, unblockedCandidates, selectedChannels, intelligenceDocs, (channelId) => (provenIds.has(channelId)
-                ? (dmMode ? 'm' : v2 ? 'v' : 'r')
-                : (dmMode ? 'n' : v2 ? 'x' : 'e')), pickNowMs, pickerMu, dmMode ? dmConfig : undefined);
+        return { denied, picked, refills };
+    };
+    let selection = selectFrom(live);
+    let pass = await budgetPass(selection);
+    if (exited.length > 0) {
+        const shown = exited.slice(0, 10).map((channel) => (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelId)(channel.channelId) ?? channel.channelId).join(',');
+        const more = exited.length > 10 ? ',...' : '';
+        if (pass.picked.length === 0) {
+            // Never pause: with no other sendable channel (none eligible, or the budget denied them all),
+            // the exited channels are still offered.
+            selection = selectFrom([...live, ...exited]);
+            pass = await budgetPass(selection);
+            host.log('info', `picker kind=explore_exit_kept reason=no_other_channel app=${pickerApp ?? 'none'} kept=${exited.length} chans=${shown}${more}`);
         }
-        if (dmMode) {
-            host.armStats = (0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.aggregateArmStats)(intelligenceDocs, pickNowMs, pickerMu);
-            logDmPicks(host, selectedChannels, intelligenceDocs, provenIds, {
-                nowMs: pickNowMs,
-                config: dmConfig,
-                dm2hDocs: dmFallback.dm2hDocs,
-                exploreDenied: exploreDenied.size,
-                refilled,
-                mu: pickerMu,
-                app: pickerApp ?? 'none',
-                candidates: rankInput.length,
-                dead: deadSkipped,
-                explorePct: selectedChannels.length > 0
-                    ? selectedChannels.filter((channel) => !provenIds.has((0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelId)(channel.channelId) ?? '')).length / selectedChannels.length
-                    : 0,
-            });
-        }
-        host.log('info', [
-            'Promotion selection ready',
-            'mode=ranked',
-            `picker=${pickerMode}`,
-            // P9: only on safety=v2 runs (default logs stay identical to HEAD). v2cov = docs with v2 data / docs with attempts.
-            ...(safetyV2 ? ['safety=v2', `v2cov=${v2Coverage(intelligenceDocs)}`] : []),
-            `loaded=${channels.length}`,
-            `intelDocs=${intelligenceDocs.length}`,
-            `batchTarget=${batchTarget}`,
-            `policyLimit=${batchPolicy.limit}`,
-            `selected=${selectedChannels.length}`,
-            `proven=${selection.proven.length}`,
-            `untested=${selection.untested.length}`,
-            `skipped=${selection.skipped.length}`,
-            `skipBreakdown=${selectionDiagnostics.skipBreakdown}`,
-            `explorePct=${selection.explorePercent.toFixed(2)}`,
-            `blocked=${blockedChannelIds.size}`,
-            `exploreDenied=${exploreDenied.size}`,
-            `eligible=${rankInput.length}`,
-            `stats=${host.formatStats(stats)}`,
-        ].join('; '));
-        if (selectionDiagnostics.selectedSample !== 'none') {
-            host.log('debug', `Promotion selected channel sample; ${selectionDiagnostics.selectedSample}`);
-        }
-        if (selectionDiagnostics.skippedSample !== 'none') {
-            host.log('debug', `Promotion skipped channel sample; ${selectionDiagnostics.skippedSample}`);
+        else {
+            host.log('info', `picker kind=explore_exit app=${pickerApp ?? 'none'} skipped=${exited.length} chans=${shown}${more}`);
         }
     }
-    return { selectedChannels, selectionExploreDenied, poolClass, eligibleSource };
+    const eligible = selection.proven.length + selection.untested.length;
+    if (deadSkipped > 0) {
+        // P5 review H1: an empty live pool is cooling (or otherwise ineligible), not dry; sending to dead
+        // channels is never the answer.
+        host.log('info', `picker kind=dead_skip mode=dm skipped=${deadSkipped} eligible=${eligible}${eligible === 0 ? ' note=no_live_channel' : ''}`);
+    }
+    const poolClass = (0,_eligibility__WEBPACK_IMPORTED_MODULE_5__.classifyPool)(host, loadedChannels, blockedChannelIds, intelligenceDocs, deadSkipped > 0 ? deadIds : new Set(), cycle);
+    const selectionDiagnostics = host.describeSelection(selection, intelligenceDocs);
+    const exploreDenied = pass.denied;
+    const refilled = pass.refills;
+    let selectedChannels = pass.picked;
+    if (banGate === 'gated' && eligible > 0) {
+        // Also on an empty batch: the probe searches the whole eligible lane (fix 2).
+        const scoreById = new Map();
+        for (const doc of intelligenceDocs) {
+            const id = (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelId)(doc.channelId);
+            if (id && !scoreById.has(id))
+                scoreById.set(id, (0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.dmChannelScore)(doc, pickNowMs, dmConfig));
+        }
+        const emptyScore = (0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.dmChannelScore)(null, pickNowMs, dmConfig);
+        const scoreOf = (channel) => scoreById.get((0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelId)(channel.channelId) ?? '') ?? emptyScore;
+        selectedChannels = await probeFirst(host, selectedChannels, selection, scoreOf);
+    }
+    const provenIds = new Set(selection.proven.map((channel) => (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelId)(channel.channelId) ?? ''));
+    if (selectedChannels.length > 0) {
+        const unblockedCandidates = channels.filter((channel) => !blockedChannelIds.has(channel.channelId));
+        host.measurePicks(unblockedCandidates, selectedChannels, intelligenceDocs, (channelId) => (provenIds.has(channelId) ? 'm' : 'n'), pickNowMs, pickerMu, dmConfig);
+    }
+    host.armStats = (0,_selection_picker__WEBPACK_IMPORTED_MODULE_2__.aggregateArmStats)(intelligenceDocs, pickNowMs, pickerMu, pickerApp);
+    logDmPicks(host, selectedChannels, intelligenceDocs, provenIds, {
+        nowMs: pickNowMs,
+        config: dmConfig,
+        dm2hDocs: dmFallback.dm2hDocs,
+        exploreDenied: exploreDenied.size,
+        refilled,
+        mu: pickerMu,
+        app: pickerApp ?? 'none',
+        candidates: rankInput.length,
+        dead: deadSkipped,
+        explorePct: selectedChannels.length > 0
+            ? selectedChannels.filter((channel) => !provenIds.has((0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelId)(channel.channelId) ?? '')).length / selectedChannels.length
+            : 0,
+    });
+    host.log('info', [
+        'Promotion selection ready',
+        'mode=ranked',
+        'picker=dm',
+        // P9: only on safety=v2 runs. v2cov = docs with v2 data / docs with attempts.
+        ...(safetyV2 ? ['safety=v2', `v2cov=${v2Coverage(intelligenceDocs)}`] : []),
+        `loaded=${channels.length}`,
+        `intelDocs=${intelligenceDocs.length}`,
+        `batchTarget=${batchTarget}`,
+        `policyLimit=${batchPolicy.limit}`,
+        `selected=${selectedChannels.length}`,
+        `proven=${selection.proven.length}`,
+        `untested=${selection.untested.length}`,
+        `skipped=${selection.skipped.length}`,
+        `skipBreakdown=${selectionDiagnostics.skipBreakdown}`,
+        `explorePct=${selection.explorePercent.toFixed(2)}`,
+        `blocked=${blockedChannelIds.size}`,
+        `exploreDenied=${exploreDenied.size}`,
+        `eligible=${rankInput.length}`,
+        `stats=${host.formatStats(stats)}`,
+    ].join('; '));
+    if (selectionDiagnostics.selectedSample !== 'none') {
+        host.log('debug', `Promotion selected channel sample; ${selectionDiagnostics.selectedSample}`);
+    }
+    if (selectionDiagnostics.skippedSample !== 'none') {
+        host.log('debug', `Promotion skipped channel sample; ${selectionDiagnostics.skippedSample}`);
+    }
+    return { selectedChannels, selectionExploreDenied: exploreDenied.size, poolClass, eligibleSource: 'intel' };
 }
 /**
- * Mode dm decision log: one info `picker kind=batch` line per cycle (the owner's "every decision logs"
+ * Fix 2 (2026-11-29): with the ban-rate gate tripped only the first send of the round goes out (the
+ * probe). Put a low-value channel first: the lowest DM score among the pairs this mobile delivered to
+ * before (proven pairs), else the lowest DM score in the eligible lane. The lane is the ranked lane
+ * (the explore lane only when the ranked lane is empty, as fix 5 allows), not only this batch. A
+ * non-proven target must pass the exploration budget, checked in probe order (lowest score first; a
+ * peek spends nothing). An empty batch gets the target alone. The probe interval is unchanged.
+ */
+async function probeFirst(host, selected, selection, scoreOf) {
+    const lane = selection.proven.length > 0 ? selection.proven : selection.untested;
+    const seen = new Set();
+    const candidates = [];
+    for (const channel of [...selected, ...lane]) {
+        const id = (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelId)(channel.channelId);
+        if (!id || seen.has(id))
+            continue;
+        seen.add(id);
+        candidates.push(channel);
+    }
+    // Lowest DM score first; ties by channel id, so the order is stable.
+    const ascending = candidates
+        .map((channel) => ({ channel, score: scoreOf(channel), id: (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelId)(channel.channelId) ?? '' }))
+        .sort((a, b) => (a.score - b.score) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+        .map((entry) => entry.channel);
+    let proven = new Set();
+    const lookup = host.optionalAccount().provenChannelsForMobile;
+    if (typeof lookup === 'function' && ascending.length > 0) {
+        try {
+            proven = await lookup.call(host.options.account, ascending.map((channel) => channel.channelId));
+        }
+        catch (error) {
+            host.log('warn', `picker kind=probe_target_lookup_failed fallback=lowest error=${host.normalizeError(error)}`);
+        }
+    }
+    let target = ascending.find((channel) => proven.has((0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelId)(channel.channelId) ?? '')) ?? null;
+    let src = 'proven';
+    if (!target && ascending.length > 0) {
+        src = 'lowest';
+        const budgetDenied = await host.explorationDenied(ascending, false);
+        target = ascending.find((channel) => !budgetDenied.has(channel.channelId)) ?? null;
+    }
+    if (!target) {
+        host.log('info', 'picker kind=probe_target src=none reason=explore_denied');
+        return selected;
+    }
+    host.log('info', `picker kind=probe_target src=${src} chan=${(0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelId)(target.channelId) ?? target.channelId}`);
+    const rest = selected.filter((channel) => channel !== target);
+    return [target, ...rest].slice(0, Math.max(selected.length, 1));
+}
+/**
+ * DM picker decision log: one info `picker kind=batch` line per cycle (the owner's "every decision logs"
  * rule) and one debug `picker kind=pick` line per selected channel (score, source, explore lane,
  * state). Never throws.
  */
@@ -10236,7 +10312,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */ });
 /* harmony import */ var _channel_intelligence_channel_intelligence_schema__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../channel-intelligence/channel-intelligence-schema */ "../../packages/tg-channel-state/src/channel-message-promotions/channel-intelligence/channel-intelligence-schema.ts");
 /* harmony import */ var _selection_picker__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../selection/picker */ "../../packages/tg-channel-state/src/channel-message-promotions/selection/picker.ts");
-/* harmony import */ var _flow_runner_pick_shadow__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ./flow-runner/pick-shadow */ "../../packages/tg-channel-state/src/channel-message-promotions/orchestrator/flow-runner/pick-shadow.ts");
+/* harmony import */ var _flow_runner_pick_annotation__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ./flow-runner/pick-annotation */ "../../packages/tg-channel-state/src/channel-message-promotions/orchestrator/flow-runner/pick-annotation.ts");
 /* harmony import */ var _utils_channel_id__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ../utils/channel-id */ "../../packages/tg-channel-state/src/channel-message-promotions/utils/channel-id.ts");
 /* harmony import */ var _policy__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ../policy */ "../../packages/tg-channel-state/src/channel-message-promotions/policy/index.ts");
 /* harmony import */ var _tg_core_utils_spam_limit__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @tg/core/utils/spam-limit */ "../../packages/tg-core/src/utils/spam-limit.ts");
@@ -10309,11 +10385,11 @@ class PromotionFlowRunner {
         this.loopRunningKey = null;
         this.markerErrorLogAt = Number.NEGATIVE_INFINITY;
         this.markerErrorSuppressed = 0;
-        /** This cycle's pick annotations by channelId (shadow/v2 measurement; empty in legacy). */
+        /** This cycle's pick annotations by channelId (promotion_send pick_* columns). */
         this.pickAnnotations = new Map();
-        /** Picker mode dm: this cycle's per-arm DM stats (selection-pass); null = fixed arm weights. */
+        /** This cycle's per-arm DM stats (selection-pass); null = fixed arm weights. */
         this.armStats = null;
-        /** Mode dm: this cycle's arm decisions, logged once per cycle as `arm kind=batch`. */
+        /** This cycle's arm decisions, logged once per cycle as `arm kind=batch`. */
         this.armTally = emptyArmTally();
         /** P0 measurement. Logs only, never writes state. */
         // fu_sent and sends_1h live in this runner instance: both start again at 0 on every runner restart.
@@ -10616,19 +10692,17 @@ class PromotionFlowRunner {
             deadCheckGap = 'read_error';
             this.log('warn', `Promotion intelligence doc load failed; using cold-start strategy; ${this.formatChannel(channel)} error=${this.normalizeError(error)}`);
         }
-        // Mode dm: the lifetime-dead rule again at send time, on the doc just read, so a channel that
-        // died after selection (or after its follow-up was queued) is not sent. Other modes unchanged.
-        // Fails OPEN when the doc cannot be read: selection already dropped channels dead in the cycle
-        // read, and a Mongo blip must not stop every send. Logged at the decision.
-        if ((0,_selection_picker__WEBPACK_IMPORTED_MODULE_1__.readPickerMode)(process.env, this.options.pickerApp ?? null) === 'dm') {
-            const chan = (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_3__.normalizeChannelId)(channel.channelId) ?? channel.channelId;
-            if (doc && (0,_selection_picker__WEBPACK_IMPORTED_MODULE_1__.isLifetimeDeadChannel)(doc)) {
-                this.log('info', (0,_flow_runner_eligibility__WEBPACK_IMPORTED_MODULE_14__.promoSkipLine)('dead', chan, this.options.account.mobile, isFollowUp));
-                return 'skipped';
-            }
-            if (deadCheckGap) {
-                this.log('warn', `promo-flow kind=dead_check_unavailable channel=${chan} mobile=****${String(this.options.account.mobile ?? '').slice(-4)} stage=${isFollowUp ? 'followup' : 'main'} cause=${deadCheckGap} action=send`);
-            }
+        // The lifetime-dead rule again at send time, on the doc just read, so a channel that died after
+        // selection (or after its follow-up was queued) is not sent. Fails OPEN when the doc cannot be
+        // read: selection already dropped channels dead in the cycle read, and a Mongo blip must not stop
+        // every send. Logged at the decision.
+        const chan = (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_3__.normalizeChannelId)(channel.channelId) ?? channel.channelId;
+        if (doc && (0,_selection_picker__WEBPACK_IMPORTED_MODULE_1__.isLifetimeDeadChannel)(doc)) {
+            this.log('info', (0,_flow_runner_eligibility__WEBPACK_IMPORTED_MODULE_14__.promoSkipLine)('dead', chan, this.options.account.mobile, isFollowUp));
+            return 'skipped';
+        }
+        if (deadCheckGap) {
+            this.log('warn', `promo-flow kind=dead_check_unavailable channel=${chan} mobile=****${String(this.options.account.mobile ?? '').slice(-4)} stage=${isFollowUp ? 'followup' : 'main'} cause=${deadCheckGap} action=send`);
         }
         const mergedChannel = (0,_flow_runner_normalize__WEBPACK_IMPORTED_MODULE_11__.mergePromotionHealthSignals)(channel, doc);
         const planningChannel = mergedChannel;
@@ -10653,7 +10727,7 @@ class PromotionFlowRunner {
             legacyAvailable: (availableMessageIds?.length ?? 0) > 0,
             ...(percentiles ? { percentiles } : {}),
             nowMs: Date.now(),
-            // Picker mode dm: arm chosen by DMs per delivered send in this channel's state (main sends only).
+            // Arm chosen by DMs per delivered send in this channel's state (main sends only).
             ...(this.armStats && !isFollowUp ? { armContext: { stats: this.armStats, state: (0,_selection_picker__WEBPACK_IMPORTED_MODULE_1__.classifyChannelState)(doc) } } : {}),
         };
         const candidates = (0,_policy__WEBPACK_IMPORTED_MODULE_4__.selectPromotionMessageCandidates)(messagePolicyInput);
@@ -10978,28 +11052,18 @@ class PromotionFlowRunner {
     pickAnnotationFor(channelId, isFollowUp) {
         return isFollowUp ? null : this.pickAnnotations.get((0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_3__.normalizeChannelId)(channelId) ?? '') ?? null;
     }
-    /** Measure one pick batch and emit the sampled debug line. Never throws. */
-    measurePicks(mode, candidates, selected, docs, reasonOf, nowMs, mu, dm) {
-        try {
-            const result = (0,_flow_runner_pick_shadow__WEBPACK_IMPORTED_MODULE_2__.measurePickBatch)({
-                mode,
-                candidateIds: candidates.map((channel) => channel.channelId),
-                selectedIds: selected.map((channel) => channel.channelId),
-                docs,
-                reasonOf,
-                clientId: this.options.account.clientId ?? null,
-                nowMs,
-                mu,
-                ...(dm !== undefined ? { dm } : {}),
-                logSample: (0,_selection_picker__WEBPACK_IMPORTED_MODULE_1__.readPickerLogSample)(),
-            });
-            this.pickAnnotations = result.annotations;
-            if (result.summary)
-                this.log('debug', `Promotion pick batch; ${(0,_flow_runner_pick_shadow__WEBPACK_IMPORTED_MODULE_2__.formatPickSummary)(result.summary)}`);
-        }
-        catch {
-            this.pickAnnotations = new Map();
-        }
+    /** The promotion_send pick_* annotation of each selected channel. Never throws. */
+    measurePicks(candidates, selected, docs, reasonOf, nowMs, mu, dm) {
+        this.pickAnnotations = (0,_flow_runner_pick_annotation__WEBPACK_IMPORTED_MODULE_2__.annotatePickBatch)({
+            candidateIds: candidates.map((channel) => channel.channelId),
+            selectedIds: selected.map((channel) => channel.channelId),
+            docs,
+            reasonOf,
+            clientId: this.options.account.clientId ?? null,
+            nowMs,
+            mu,
+            dm,
+        });
     }
     /** Account members that older contexts and test stubs may lack (every caller feature-detects). */
     optionalAccount() {
@@ -11071,8 +11135,8 @@ class PromotionFlowRunner {
         }
         await (0,_flow_runner_follow_up__WEBPACK_IMPORTED_MODULE_13__.sleepWithFollowUps)(hostOf(this), (0,_flow_runner_normalize__WEBPACK_IMPORTED_MODULE_11__.safeDelayMs)(ms, 0), declare);
     }
-    /** Mode dm: one info line per cycle with the arm decisions (per-send lines are debug). */
-    /** Mode dm: the arm a main send actually delivered with, against the planned arm pick (if any). */
+    /** One info line per cycle with the arm decisions (per-send lines are debug). */
+    /** The arm a main send actually delivered with, against the planned arm pick (if any). */
     noteArmSent(sent, planned, channelId) {
         if (!this.armStats)
             return;
@@ -12253,22 +12317,27 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   ARM_MIN_DELIVERED: () => (/* binding */ ARM_MIN_DELIVERED),
 /* harmony export */   armProbabilities: () => (/* binding */ armProbabilities),
 /* harmony export */   armTableFor: () => (/* binding */ armTableFor),
+/* harmony export */   armsSeparate: () => (/* binding */ armsSeparate),
 /* harmony export */   chooseArm: () => (/* binding */ chooseArm),
 /* harmony export */   flooredPrior: () => (/* binding */ flooredPrior),
 /* harmony export */   pickArm: () => (/* binding */ pickArm)
 /* harmony export */ });
 /* harmony import */ var _selection_picker__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../selection/picker */ "../../packages/tg-channel-state/src/channel-message-promotions/selection/picker.ts");
 /**
- * DM-based message-arm choice (picker mode dm, 2026-11-27).
+ * DM-based message-arm choice (2026-11-27).
  *
  * Arms: legacy / custom / ai. Each arm's DMs-per-delivered is Beta(dm + 1, delivered - dm + 1)
  * (dm = DMs within 2 h of that arm's main send on the same channel by the same client; v2.am / v2.ad,
  * decayed). The arm probability is probability matching (Thompson): the share of ARM_DRAWS posterior
  * draws each arm wins, then mixed with a floor so every available arm keeps at least ARM_FLOOR:
  *     p(arm) = floor + (1 - floor * n) * wins(arm) / draws
- * Data source, logged as src=: the channel's state (classifyChannelState) when that state holds at
- * least ARM_MIN_DELIVERED delivered across arms, else the global sum, else `prior` (the caller keeps
- * its fixed weights). Draws use a small PRNG seeded from one call of the caller's random, so a
+ * Data source, logged as src=, first that applies (fix 6, 2026-11-29):
+ *   app_state   the sending app's table for the channel's state (classifyChannelState): enough data
+ *               (ARM_MIN_DELIVERED delivered across arms) and the arms separate (armsSeparate)
+ *   app_global  the sending app's global table: enough data
+ *   state       the shared state table: enough data (unchanged from before fix 6)
+ *   global      the shared global table: enough data
+ *   prior       none: the caller keeps its fixed weights. Draws use a small PRNG seeded from one call of the caller's random, so a
  * stubbed random stays deterministic and the loop always ends.
  */
 
@@ -12283,12 +12352,39 @@ const ARM_MIN_DELIVERED = 30;
  * ARM_MIN_DELIVERED: delivered sends of an arm that cannot be sent here are not evidence for this pick.
  */
 function armTableFor(stats, state, available = _selection_picker__WEBPACK_IMPORTED_MODULE_0__.MESSAGE_ARMS) {
+    const enough = (table) => !!table && totalDelivered(table, available) >= ARM_MIN_DELIVERED;
+    const app = stats.app ?? null;
+    const appState = app?.byState[state];
+    if (enough(appState) && armsSeparate(appState, available))
+        return { table: appState, src: 'app_state' };
+    if (app && enough(app.global))
+        return { table: app.global, src: 'app_global' };
     const own = stats.byState[state];
-    if (own && totalDelivered(own, available) >= ARM_MIN_DELIVERED)
+    if (enough(own))
         return { table: own, src: 'state' };
-    if (totalDelivered(stats.global, available) >= ARM_MIN_DELIVERED)
+    if (enough(stats.global))
         return { table: stats.global, src: 'global' };
     return null;
+}
+/**
+ * Fix 6: true when the best and worst available arm (posterior mean of Beta(m + 1, d - m + 1)) differ by
+ * more than 2 standard deviations of that difference. Applied to the per-app state table only: one whose
+ * arms do not separate holds no more than noise, so the app's global table is used instead. Only arms with delivered
+ * sends count (an unsent arm's flat prior is no evidence); fewer than 2 such arms: false.
+ */
+function armsSeparate(table, available = _selection_picker__WEBPACK_IMPORTED_MODULE_0__.MESSAGE_ARMS) {
+    const posts = _selection_picker__WEBPACK_IMPORTED_MODULE_0__.MESSAGE_ARMS.filter((arm) => available.includes(arm) && table[arm].d > 0).map((arm) => {
+        const d = Math.max(0, table[arm].d);
+        const m = Math.min(d, Math.max(0, table[arm].m));
+        const mean = (m + 1) / (d + 2);
+        return { mean, variance: (mean * (1 - mean)) / (d + 3) };
+    });
+    if (posts.length < 2)
+        return false;
+    posts.sort((a, b) => b.mean - a.mean);
+    const best = posts[0];
+    const worst = posts[posts.length - 1];
+    return best.mean - worst.mean > 2 * Math.sqrt(best.variance + worst.variance);
 }
 /**
  * Prior (not enough arm data): mix the given shares with the ARM_FLOOR so every available arm keeps
@@ -12519,7 +12615,7 @@ function pickRandomSurvivor(messagePool, random) {
     return chosen ? buildPoolCandidate(chosen) : null;
 }
 /**
- * Picker mode dm, PROVEN channel: choose the arm among the arms that have a survivor (DM-based, 10%
+ * PROVEN channel: choose the arm among the arms that have a survivor (DM-based, 10%
  * floor; message-arm.ts), then a random survivor of that arm. Without enough arm data the arm is
  * the random survivor's own (src prior, p = that arm's share of survivors).
  */
@@ -12649,7 +12745,7 @@ function buildSeedLadder(opts) {
     if (available.length === 0) {
         return buildRestrictedCandidates(availableMessageIds, random);
     }
-    // Pick the leading source. Picker mode dm: by DMs per delivered send among the sources still
+    // Pick the leading source: by DMs per delivered send among the sources still
     // under their cap (10% floor); without enough arm data, the fixed weights below (src prior).
     // Every other mode: by weight (renormalized over available sources).
     let lead;
@@ -13765,6 +13861,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   BAN_RATE_GATE_PROBE_INTERVAL_MS: () => (/* binding */ BAN_RATE_GATE_PROBE_INTERVAL_MS),
 /* harmony export */   BAN_RATE_GATE_THRESHOLD: () => (/* binding */ BAN_RATE_GATE_THRESHOLD),
 /* harmony export */   BAN_RATE_GATE_WINDOW: () => (/* binding */ BAN_RATE_GATE_WINDOW),
+/* harmony export */   BAN_SHARE_NOT_CHARGED: () => (/* binding */ BAN_SHARE_NOT_CHARGED),
 /* harmony export */   BasePromotionEngine: () => (/* binding */ BasePromotionEngine),
 /* harmony export */   PROMOTE_RESTART_RECENT_MS: () => (/* reexport safe */ _tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_11__.PROMOTE_RESTART_RECENT_MS),
 /* harmony export */   PROMOTION_MESSAGE_CHECK_DELAY_MS: () => (/* binding */ PROMOTION_MESSAGE_CHECK_DELAY_MS),
@@ -13860,6 +13957,8 @@ const BAN_RATE_GATE_RECHECK_MS = 60000;
  * the send, so each slot now really sends; the wider gap keeps fleet probe volume near its old level.
  */
 const BAN_RATE_GATE_PROBE_INTERVAL_MS = 10 * 60000;
+/** Fix 1 (2026-11-29): a ban by a sender with at least this share of a full window banned is the account's fault. */
+const BAN_SHARE_NOT_CHARGED = 0.5;
 /** True when `failed` (permanent bans) of the last `total` sends is at or above the gate (needs a full window). */
 function banRateGateTrips(outcomes) {
     if (!outcomes || outcomes.total < BAN_RATE_GATE_WINDOW)
@@ -14147,6 +14246,20 @@ class BasePromotionEngine {
             return true;
         return now - (gate.probeAt ?? gate.trippedAt ?? now) < BAN_RATE_GATE_PROBE_INTERVAL_MS;
     }
+    /**
+     * Fix 1 (2026-11-29): the sender's ban state, so a ban it causes is not charged to the channel. 'gated' when
+     * the ban-rate gate is tripped (in memory, no read); 'ban_share' when the last BAN_RATE_GATE_WINDOW sends are a
+     * full window with >= BAN_SHARE_NOT_CHARGED banned; null otherwise (also when the store is unavailable). A read
+     * error is thrown: the runner (senderBanGate) logs `picker kind=ban_gate_read_failed` and charges as before.
+     */
+    async accountBanGate() {
+        if (this.banRateGate?.tripped)
+            return 'gated';
+        const outcomes = await this.readRecentSendOutcomes(BAN_RATE_GATE_WINDOW);
+        if (!outcomes || outcomes.total < BAN_RATE_GATE_WINDOW)
+            return null;
+        return outcomes.failed / outcomes.total >= BAN_SHARE_NOT_CHARGED - 1e-9 ? 'ban_share' : null;
+    }
     /** Current ban-rate gate (service health reads it to request the swap). */
     getBanRateGateState() {
         return this.banRateGate ? { ...this.banRateGate } : null;
@@ -14248,33 +14361,6 @@ class BasePromotionEngine {
             out.push(...(typeof intelligence.batchGetForSelection === 'function'
                 ? await intelligence.batchGetForSelection(missing)
                 : await this.getIntelligenceDocsForRunner(missing)));
-        }
-        return out;
-    }
-    /**
-     * Picker shadow measurement: reuse the docs warmIntelligenceCache loaded this cycle; read only the
-     * missing ones, with a projection that leaves out messagePool. Never a second full-doc batch.
-     */
-    async getScoringDocsForRunner(channelIds) {
-        const cache = this.intelligenceDocCache;
-        const out = [];
-        const missing = [];
-        for (const raw of channelIds) {
-            const id = this.normalizeChannelId(raw);
-            if (!id)
-                continue;
-            if (cache && cache.has(id)) {
-                const doc = cache.get(id);
-                if (doc)
-                    out.push(doc);
-            }
-            else {
-                missing.push(id);
-            }
-        }
-        if (missing.length > 0) {
-            const account = this.promotionContext ?? this.refreshPromotionContext();
-            out.push(...(await account.intelligence.batchGetScoring(missing)));
         }
         return out;
     }
@@ -14414,15 +14500,7 @@ class BasePromotionEngine {
     followUpRoom(_reserve) {
         return true;
     }
-    /**
-     * Channel ordering is an application policy. tg-aut keeps intelligence-ranked
-     * selection; promote-clients deliberately preserves its participant-count
-     * source order after its own shortlist/shuffle.
-     */
-    getChannelSelectionMode() {
-        return 'ranked';
-    }
-    /** Which app this engine runs in: picks TGAUT_/PROMOTE_PROMO_PICKER_MODE. Each app overrides it. */
+    /** Which app this engine runs in (per-app DM score config, counters and flags). Each app overrides it. */
     getPromoPickerApp() {
         return null;
     }
@@ -14747,32 +14825,11 @@ class BasePromotionEngine {
             getSpamStatus: () => this.getSpamStatus(),
             isBanRateGateTripped: () => this.banRateGate?.tripped === true,
             sendGateHolds: (isFollowUp) => this.banRateGateHolds(isFollowUp),
+            accountBanGate: () => this.accountBanGate(),
             followUpRoom: (reserve) => this.followUpRoom(reserve),
-            // Reporting only: reads the cache loadChannelsForRunner warmed this cycle; never reads or writes.
-            peekCachedIntelligenceDocs: (channelIds) => {
-                const cache = this.intelligenceDocCache;
-                if (!cache)
-                    return null;
-                const docs = [];
-                let missing = 0;
-                for (const raw of channelIds) {
-                    const id = this.normalizeChannelId(raw);
-                    if (!id)
-                        continue;
-                    if (!cache.has(id)) {
-                        missing += 1;
-                        continue;
-                    }
-                    const doc = cache.get(id);
-                    if (doc)
-                        docs.push(doc);
-                }
-                return { docs, missing };
-            },
             loadChannels: () => this.loadChannelsForRunner(),
             getChannel: (channelId) => this.getChannelForRunner(channelId),
             getIntelligenceDocs: (channelIds) => this.getSelectionIntelligenceDocsForRunner(channelIds),
-            getScoringDocs: (channelIds) => this.getScoringDocsForRunner(channelIds),
             getIntelligenceDoc: (channelId) => this.getIntelligenceDocForRunner(channelId),
             shouldContinue: async (context) => {
                 if (!(await this.banRateGateAllows(Date.now(), { followUp: context?.followUp !== undefined })))
@@ -14835,7 +14892,6 @@ class BasePromotionEngine {
             account,
             scoringEnabled: extras.runnerOptions.scoringEnabled,
             attributionEnabled,
-            channelSelectionMode: this.getChannelSelectionMode(),
             pickerApp: this.getPromoPickerApp(),
             batchTarget: this.MAX_CHANNELS_CACHE,
             messageCheckDelayMs: this.MESSAGE_CHECK_DELAY,
@@ -16522,6 +16578,14 @@ class RedisAccountExploration {
             return new Set();
         }
     }
+    /** Fix 2: of these channels, the ones this mobile has delivered to (proven pairs). One MGET. Throws on a read error. */
+    async provenChannels(mobile, channelIds) {
+        const safeMobile = (0,_redis_utils__WEBPACK_IMPORTED_MODULE_2__.normalizeKeyPart)(mobile);
+        if (!safeMobile)
+            return new Set();
+        const ids = Array.from(new Set(channelIds.map((id) => (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_0__.normalizeChannelId)(id)).filter((id) => !!id)));
+        return this.provenFlags(safeMobile, ids);
+    }
     pairKeys(mobile, channelId) {
         const safeMobile = (0,_redis_utils__WEBPACK_IMPORTED_MODULE_2__.normalizeKeyPart)(mobile);
         const safeChannelId = (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_0__.normalizeChannelId)(channelId);
@@ -17303,7 +17367,7 @@ const ROUTE_PENDING_TTL_SECONDS = 20 * 60;
 /**
  * Per client + channel delivered-send history for the DM score's 2 h gate (2026-11-27):
  *   promote:dm2hs:<clientId>:<channelId>  = sorted set, score = delivery time (ms), member =
- *                                           "<ms>:<arm or ->:<mobile>"
+ *                                           "<ms>:<arm or ->:<mobile>[:<app>]" (app from 2026-11-29, fix 6)
  * Trimmed by TIME (entries older than 26 h go on every write), so newer sends never push out the
  * send that earned a DM; CLIENT_SEND_HISTORY is only a hard memory bound (a promote mobile sends a
  * channel at most about twice an hour, so 26 h of one client is far below it). TTL 26 h: routed DMs
@@ -17341,7 +17405,7 @@ class RedisPromotionTracker {
      * Record a successful promotion send.
      * Keyed by MOBILE NUMBER for accurate attribution.
      */
-    async recordSend(channelId, mobile, clientId, arm = null, deliveredAtMs = null) {
+    async recordSend(channelId, mobile, clientId, arm = null, deliveredAtMs = null, app = null) {
         const safeChannelId = (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_1__.normalizeChannelId)(channelId);
         const safeMobile = (0,_redis_utils__WEBPACK_IMPORTED_MODULE_3__.normalizeKeyPart)(mobile);
         const safeClientId = (0,_redis_utils__WEBPACK_IMPORTED_MODULE_3__.normalizeKeyPart)(clientId);
@@ -17371,7 +17435,8 @@ class RedisPromotionTracker {
         // the attribution keys above and simply has no dm2h history (the gate then credits no dm2h).
         if (typeof pipeline.zadd === 'function' && typeof pipeline.zremrangebyscore === 'function' && typeof pipeline.zremrangebyrank === 'function') {
             const sendKey = clientSendKey(safeClientId, safeChannelId);
-            pipeline.zadd(sendKey, timestamp, `${timestamp}:${(0,_selection_picker__WEBPACK_IMPORTED_MODULE_4__.isMessageArm)(arm) ? arm : '-'}:${safeMobile}`);
+            const appPart = app === 'promote' || app === 'tg-aut' ? `:${app}` : '';
+            pipeline.zadd(sendKey, timestamp, `${timestamp}:${(0,_selection_picker__WEBPACK_IMPORTED_MODULE_4__.isMessageArm)(arm) ? arm : '-'}:${safeMobile}${appPart}`);
             pipeline.zremrangebyscore(sendKey, '-inf', timestamp - CLIENT_SEND_TTL_SECONDS * 1000);
             pipeline.zremrangebyrank(sendKey, 0, -(CLIENT_SEND_HISTORY + 1));
             pipeline.expire(sendKey, CLIENT_SEND_TTL_SECONDS);
@@ -17414,11 +17479,11 @@ class RedisPromotionTracker {
             const members = normalizeRedisList(Array.isArray(row) ? row[1] : row);
             const sends = [];
             for (const raw of members) {
-                const [msRaw = '', armRaw = ''] = raw.split(':');
+                const [msRaw = '', armRaw = '', , appRaw = ''] = raw.split(':');
                 const atMs = parsePositiveMs(msRaw);
                 if (atMs === null)
                     continue;
-                sends.push({ atMs, arm: (0,_selection_picker__WEBPACK_IMPORTED_MODULE_4__.isMessageArm)(armRaw) ? armRaw : null });
+                sends.push({ atMs, arm: (0,_selection_picker__WEBPACK_IMPORTED_MODULE_4__.isMessageArm)(armRaw) ? armRaw : null, app: appRaw === 'promote' || appRaw === 'tg-aut' ? appRaw : null });
             }
             sends.sort((a, b) => b.atMs - a.atMs);
             if (sends.length > 0)
@@ -17626,7 +17691,20 @@ function parseConversionAllocation(raw) {
                 hit[id] = (0,_selection_picker__WEBPACK_IMPORTED_MODULE_4__.isMessageArm)(arm) ? arm : '';
         }
     }
-    return { ch, hit };
+    if (!(0,_utils_guards__WEBPACK_IMPORTED_MODULE_2__.isRecord)(value['apps']))
+        return { ch, hit };
+    const apps = {};
+    for (const [id, byApp] of Object.entries(value['apps'])) {
+        if (!(id in hit) || !(0,_utils_guards__WEBPACK_IMPORTED_MODULE_2__.isRecord)(byApp))
+            continue;
+        const own = {};
+        for (const [app, arm] of Object.entries(byApp)) {
+            if (app === 'promote' || app === 'tg-aut')
+                own[app] = (0,_selection_picker__WEBPACK_IMPORTED_MODULE_4__.isMessageArm)(arm) ? arm : '';
+        }
+        apps[id] = own;
+    }
+    return { ch, hit, apps };
 }
 function parsePositiveMs(value) {
     if (typeof value !== 'string' || value.trim() === '')
@@ -18021,10 +18099,10 @@ class PromotionAccountContext {
         return this.runtime.intelligence;
     }
     /** Delivered send for attribution. `arm` (main sends only) lets a DM within 2 h credit that message arm. */
-    async recordSend(channelId, arm = null, deliveredAtMs = null) {
+    async recordSend(channelId, arm = null, deliveredAtMs = null, app = null) {
         const safeChannelId = (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_12__.normalizeChannelId)(channelId);
         if (this.runtime.tracker && safeChannelId) {
-            await this.runtime.tracker.recordSend(safeChannelId, this.mobile, this.clientId, arm, deliveredAtMs);
+            await this.runtime.tracker.recordSend(safeChannelId, this.mobile, this.clientId, arm, deliveredAtMs, app);
         }
     }
     /** Permanently block a channel for THIS mobile (write/send forbidden, private, invalid). */
@@ -18057,7 +18135,16 @@ class PromotionAccountContext {
             return new Set();
         return this.runtime.exploration.deniedChannels(this.mobile, channelIds, options).catch((error) => { logger.warn(`exploration.deniedChannels failed for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_15__.maskMobile)(this.mobile)}; failing open`, error); return new Set(); });
     }
-    async recordSuccess(channelId, isFollowup, arm = null) {
+    /**
+     * Fix 2: of these channels, the ones THIS mobile has delivered to before (proven pairs). Empty when
+     * the exploration store is off; a read error is the caller's (it falls back to the lowest-ranked).
+     */
+    async provenChannelsForMobile(channelIds) {
+        if (!this.runtime.exploration)
+            return new Set();
+        return this.runtime.exploration.provenChannels(this.mobile, channelIds);
+    }
+    async recordSuccess(channelId, isFollowup, arm = null, source = {}) {
         const safeChannelId = (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_12__.normalizeChannelId)(channelId);
         if (!safeChannelId)
             return;
@@ -18070,7 +18157,7 @@ class PromotionAccountContext {
         if (this.runtime.exploration) {
             await this.runtime.exploration.recordDelivery(this.mobile, safeChannelId).catch((error) => { logger.warn(`exploration.recordDelivery failed for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_15__.maskMobile)(this.mobile)}/${safeChannelId}`, error); });
         }
-        await this.runtime.intelligence.recordSuccess(safeChannelId, isFollowup, arm);
+        await this.runtime.intelligence.recordSuccess(safeChannelId, isFollowup, arm, source);
         if (this.runtime.accountHealth) {
             await this.runtime.accountHealth.recordLanded(this.mobile);
         }
@@ -18084,11 +18171,11 @@ class PromotionAccountContext {
             await this.runtime.accountHealth.recordDeleted(this.mobile);
         }
     }
-    async recordFailure(channelId, errorType) {
+    async recordFailure(channelId, errorType, source = {}) {
         const safeChannelId = (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_12__.normalizeChannelId)(channelId);
         if (!safeChannelId)
             return;
-        await this.runtime.intelligence.recordFailure(safeChannelId, errorType);
+        await this.runtime.intelligence.recordFailure(safeChannelId, errorType, source);
         if (this.runtime.accountHealth && (0,_pool_error_classification__WEBPACK_IMPORTED_MODULE_3__.classifyPoolError)(errorType) === 'account') {
             // Health + send-cap are keyed PER-MOBILE, not per-clientId: each mobile is a separate Telegram
             // account with its own spam limits, so mobiles under one clientId must not share/contaminate
@@ -18440,7 +18527,7 @@ __webpack_require__.r(__webpack_exports__);
 const PROMOTION_EXPLORATION_SHARE = 0.20;
 function selectPromotionChannels(options) {
     const safeOptions = (0,_utils_guards__WEBPACK_IMPORTED_MODULE_2__.isRecord)(options) ? options : {};
-    const { channels: inputChannels, intelligenceDocs: inputIntelligenceDocs, batchTarget: inputBatchTarget = 0, blockedChannelIds: inputBlockedChannelIds = null, random = Math.random, rankScore = conversionSafetyPriorityScore, explorationShare: inputExplorationShare, exploreBelowAttempted: inputExploreBelowAttempted, isExploreCandidate: inputIsExploreCandidate, probabilisticExploration = false, } = safeOptions;
+    const { channels: inputChannels, intelligenceDocs: inputIntelligenceDocs, batchTarget: inputBatchTarget = 0, blockedChannelIds: inputBlockedChannelIds = null, random = Math.random, rankScore = conversionSafetyPriorityScore, explorationShare: inputExplorationShare, exploreBelowAttempted: inputExploreBelowAttempted, isExploreCandidate: inputIsExploreCandidate, probabilisticExploration = false, exploreLane = true, } = safeOptions;
     const explorationShare = typeof inputExplorationShare === 'number' && Number.isFinite(inputExplorationShare)
         && inputExplorationShare > 0 && inputExplorationShare < 1
         ? inputExplorationShare
@@ -18577,7 +18664,8 @@ function selectPromotionChannels(options) {
     });
     // Cap against sendable channels (proven plus untested), not the raw pre-filter count, so a mobile
     // with many blocked channels still gets a full batch of postable ones.
-    const batchTarget = Math.min(safeBatchTarget, proven.length + untested.length);
+    const exploreUsable = exploreLane !== false || proven.length === 0;
+    const batchTarget = Math.min(safeBatchTarget, proven.length + (exploreUsable ? untested.length : 0));
     // Reserve 20% of normal-sized batches for exploration. This preserves the
     // high-conversion/high-safety majority while ensuring cold channels are not
     // permanently trimmed before they can collect evidence. Tiny batches (<5)
@@ -18596,7 +18684,7 @@ function selectPromotionChannels(options) {
             provenIds.add(channelId);
         selected.push(channel);
     };
-    const explorationTarget = untested.length === 0
+    const explorationTarget = untested.length === 0 || exploreLane === false
         ? 0
         : probabilisticExploration
             ? randomRound(batchTarget * explorationShare, random)
@@ -18635,8 +18723,9 @@ function selectPromotionChannels(options) {
     // lane rather than returning a short batch.
     for (const channel of proven)
         pushUnique(channel, true);
-    for (const channel of untested)
-        pushUnique(channel, false);
+    if (exploreUsable)
+        for (const channel of untested)
+            pushUnique(channel, false);
     // Diagnostics: effective explore share (unexplored actually selected / batch).
     const untestedSelected = selected.length - provenIds.size;
     const explorePercent = selected.length > 0 ? untestedSelected / selected.length : 0;
@@ -18724,7 +18813,7 @@ function safeNonNegative(value) {
 
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   DEFAULT_PICKER_MODE: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.DEFAULT_PICKER_MODE),
+/* harmony export */   DM2H_APP_MIN_DELIVERED: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.DM2H_APP_MIN_DELIVERED),
 /* harmony export */   DM2H_MIN_DELIVERED: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.DM2H_MIN_DELIVERED),
 /* harmony export */   DM2H_WINDOW_MS: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.DM2H_WINDOW_MS),
 /* harmony export */   DM_BAN_PRIOR_ATTEMPTS: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.DM_BAN_PRIOR_ATTEMPTS),
@@ -18738,57 +18827,48 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   DM_LOW_TRY_DELIVERED: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.DM_LOW_TRY_DELIVERED),
 /* harmony export */   DM_SCORE_K: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.DM_SCORE_K),
 /* harmony export */   DM_SCORE_VERSION: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.DM_SCORE_VERSION),
+/* harmony export */   EXPLORE_EXIT_BANS: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.EXPLORE_EXIT_BANS),
+/* harmony export */   EXPLORE_EXIT_TRIES: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.EXPLORE_EXIT_TRIES),
 /* harmony export */   MESSAGE_ARMS: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.MESSAGE_ARMS),
-/* harmony export */   PICKER_SCORE_TIMEOUT_DEFAULT_MS: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.PICKER_SCORE_TIMEOUT_DEFAULT_MS),
-/* harmony export */   PICK_MODE_CODES: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.PICK_MODE_CODES),
-/* harmony export */   PROMO_PICKER_APP_MODE_KEYS: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.PROMO_PICKER_APP_MODE_KEYS),
+/* harmony export */   PICK_MODE_DM: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.PICK_MODE_DM),
 /* harmony export */   SWITCHBACK_SALT: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.SWITCHBACK_SALT),
 /* harmony export */   V2_ANCHOR_MS: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.V2_ANCHOR_MS),
 /* harmony export */   V2_DEAD_MIN_ATTEMPTED: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.V2_DEAD_MIN_ATTEMPTED),
 /* harmony export */   V2_DEFAULT_MU: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.V2_DEFAULT_MU),
 /* harmony export */   V2_FAST_DELETE_MS: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.V2_FAST_DELETE_MS),
 /* harmony export */   V2_HALF_LIFE_MS: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.V2_HALF_LIFE_MS),
-/* harmony export */   V2_PRIOR_DELIVERIES: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.V2_PRIOR_DELIVERIES),
-/* harmony export */   V2_RECENT_MIN_RESOLVED: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.V2_RECENT_MIN_RESOLVED),
-/* harmony export */   V2_RECENT_PENALTY_ABOVE: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.V2_RECENT_PENALTY_ABOVE),
 /* harmony export */   V2_RECENT_RING_SIZE: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.V2_RECENT_RING_SIZE),
-/* harmony export */   V2_SCORE_VERSION: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.V2_SCORE_VERSION),
+/* harmony export */   ZERO_DM_LEAVE_MIN_DELIVERED: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.ZERO_DM_LEAVE_MIN_DELIVERED),
+/* harmony export */   ZERO_DM_LEAVE_QUIET_MS: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.ZERO_DM_LEAVE_QUIET_MS),
 /* harmony export */   aggregateArmStats: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.aggregateArmStats),
 /* harmony export */   anchoredWeight: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.anchoredWeight),
 /* harmony export */   annotatePicks: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.annotatePicks),
+/* harmony export */   appCountersOf: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.appCountersOf),
 /* harmony export */   arm: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.arm),
 /* harmony export */   classifyChannelState: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.classifyChannelState),
 /* harmony export */   computeDmScore: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.computeDmScore),
-/* harmony export */   computeV2sf: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.computeV2sf),
 /* harmony export */   decayAnchored: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.decayAnchored),
 /* harmony export */   dmChannelScore: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.dmChannelScore),
 /* harmony export */   dmDeliveredCount: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.dmDeliveredCount),
 /* harmony export */   dmExploreShareFor: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.dmExploreShareFor),
 /* harmony export */   dmFallbackScale: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.dmFallbackScale),
 /* harmony export */   dmScoreConfigFor: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.dmScoreConfigFor),
-/* harmony export */   dmScoreKFor: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.dmScoreKFor),
 /* harmony export */   dmScoreParts: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.dmScoreParts),
-/* harmony export */   explainChannelScore: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.explainChannelScore),
 /* harmony export */   flagOn: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.flagOn),
 /* harmony export */   fnv1a32: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.fnv1a32),
 /* harmony export */   hasV2Data: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.hasV2Data),
 /* harmony export */   isDm2hSourced: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.isDm2hSourced),
+/* harmony export */   isExploreExited: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.isExploreExited),
 /* harmony export */   isLifetimeDeadChannel: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.isLifetimeDeadChannel),
 /* harmony export */   isMessageArm: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.isMessageArm),
+/* harmony export */   isZeroDmLeaveChannel: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.isZeroDmLeaveChannel),
 /* harmony export */   istDayOf: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.istDayOf),
 /* harmony export */   legacyChannelScore: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.legacyChannelScore),
 /* harmony export */   legacyChannelScoreV2Safety: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.legacyChannelScoreV2Safety),
 /* harmony export */   normalizeRing: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.normalizeRing),
-/* harmony export */   readPickerLogSample: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.readPickerLogSample),
-/* harmony export */   readPickerMode: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.readPickerMode),
 /* harmony export */   readPickerMu: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.readPickerMu),
-/* harmony export */   readPickerScoreTimeoutMs: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.readPickerScoreTimeoutMs),
-/* harmony export */   resetPickerModeWarningsForTests: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.resetPickerModeWarningsForTests),
 /* harmony export */   scoreCandidates: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.scoreCandidates),
 /* harmony export */   selectPromotionChannels: () => (/* reexport safe */ _channel_selection__WEBPACK_IMPORTED_MODULE_0__.selectPromotionChannels),
-/* harmony export */   shouldSample: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.shouldSample),
-/* harmony export */   summarizePickBatch: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.summarizePickBatch),
-/* harmony export */   v2ChannelScore: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.v2ChannelScore),
 /* harmony export */   v2CountersOf: () => (/* reexport safe */ _picker__WEBPACK_IMPORTED_MODULE_1__.v2CountersOf)
 /* harmony export */ });
 /* harmony import */ var _channel_selection__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ./channel-selection */ "../../packages/tg-channel-state/src/channel-message-promotions/selection/channel-selection.ts");
@@ -18807,7 +18887,7 @@ __webpack_require__.r(__webpack_exports__);
 
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   DEFAULT_PICKER_MODE: () => (/* binding */ DEFAULT_PICKER_MODE),
+/* harmony export */   DM2H_APP_MIN_DELIVERED: () => (/* binding */ DM2H_APP_MIN_DELIVERED),
 /* harmony export */   DM2H_MIN_DELIVERED: () => (/* binding */ DM2H_MIN_DELIVERED),
 /* harmony export */   DM2H_WINDOW_MS: () => (/* binding */ DM2H_WINDOW_MS),
 /* harmony export */   DM_BAN_PRIOR_ATTEMPTS: () => (/* binding */ DM_BAN_PRIOR_ATTEMPTS),
@@ -18821,80 +18901,63 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   DM_LOW_TRY_DELIVERED: () => (/* binding */ DM_LOW_TRY_DELIVERED),
 /* harmony export */   DM_SCORE_K: () => (/* binding */ DM_SCORE_K),
 /* harmony export */   DM_SCORE_VERSION: () => (/* binding */ DM_SCORE_VERSION),
+/* harmony export */   EXPLORE_EXIT_BANS: () => (/* binding */ EXPLORE_EXIT_BANS),
+/* harmony export */   EXPLORE_EXIT_TRIES: () => (/* binding */ EXPLORE_EXIT_TRIES),
 /* harmony export */   MESSAGE_ARMS: () => (/* binding */ MESSAGE_ARMS),
-/* harmony export */   PICKER_SCORE_TIMEOUT_DEFAULT_MS: () => (/* binding */ PICKER_SCORE_TIMEOUT_DEFAULT_MS),
-/* harmony export */   PICK_MODE_CODES: () => (/* binding */ PICK_MODE_CODES),
-/* harmony export */   PROMO_PICKER_APP_MODE_KEYS: () => (/* binding */ PROMO_PICKER_APP_MODE_KEYS),
+/* harmony export */   PICK_MODE_DM: () => (/* binding */ PICK_MODE_DM),
 /* harmony export */   SWITCHBACK_SALT: () => (/* binding */ SWITCHBACK_SALT),
-/* harmony export */   V2_ANCHOR_MS: () => (/* reexport safe */ _tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.V2_ANCHOR_MS),
-/* harmony export */   V2_DEAD_MIN_ATTEMPTED: () => (/* reexport safe */ _tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.V2_DEAD_MIN_ATTEMPTED),
+/* harmony export */   V2_ANCHOR_MS: () => (/* reexport safe */ _tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.V2_ANCHOR_MS),
+/* harmony export */   V2_DEAD_MIN_ATTEMPTED: () => (/* reexport safe */ _tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.V2_DEAD_MIN_ATTEMPTED),
 /* harmony export */   V2_DEFAULT_MU: () => (/* binding */ V2_DEFAULT_MU),
 /* harmony export */   V2_FAST_DELETE_MS: () => (/* binding */ V2_FAST_DELETE_MS),
-/* harmony export */   V2_HALF_LIFE_MS: () => (/* reexport safe */ _tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.V2_HALF_LIFE_MS),
-/* harmony export */   V2_PRIOR_DELIVERIES: () => (/* binding */ V2_PRIOR_DELIVERIES),
-/* harmony export */   V2_RECENT_MIN_RESOLVED: () => (/* binding */ V2_RECENT_MIN_RESOLVED),
-/* harmony export */   V2_RECENT_PENALTY_ABOVE: () => (/* binding */ V2_RECENT_PENALTY_ABOVE),
+/* harmony export */   V2_HALF_LIFE_MS: () => (/* reexport safe */ _tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.V2_HALF_LIFE_MS),
 /* harmony export */   V2_RECENT_RING_SIZE: () => (/* binding */ V2_RECENT_RING_SIZE),
-/* harmony export */   V2_SCORE_VERSION: () => (/* binding */ V2_SCORE_VERSION),
+/* harmony export */   ZERO_DM_LEAVE_MIN_DELIVERED: () => (/* binding */ ZERO_DM_LEAVE_MIN_DELIVERED),
+/* harmony export */   ZERO_DM_LEAVE_QUIET_MS: () => (/* binding */ ZERO_DM_LEAVE_QUIET_MS),
 /* harmony export */   aggregateArmStats: () => (/* binding */ aggregateArmStats),
-/* harmony export */   anchoredWeight: () => (/* reexport safe */ _tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.anchoredWeight),
+/* harmony export */   anchoredWeight: () => (/* reexport safe */ _tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.anchoredWeight),
 /* harmony export */   annotatePicks: () => (/* binding */ annotatePicks),
+/* harmony export */   appCountersOf: () => (/* binding */ appCountersOf),
 /* harmony export */   arm: () => (/* binding */ arm),
 /* harmony export */   classifyChannelState: () => (/* binding */ classifyChannelState),
 /* harmony export */   computeDmScore: () => (/* binding */ computeDmScore),
-/* harmony export */   computeV2sf: () => (/* binding */ computeV2sf),
-/* harmony export */   decayAnchored: () => (/* reexport safe */ _tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.decayAnchored),
+/* harmony export */   decayAnchored: () => (/* reexport safe */ _tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.decayAnchored),
 /* harmony export */   dmChannelScore: () => (/* binding */ dmChannelScore),
 /* harmony export */   dmDeliveredCount: () => (/* binding */ dmDeliveredCount),
 /* harmony export */   dmExploreShareFor: () => (/* binding */ dmExploreShareFor),
 /* harmony export */   dmFallbackScale: () => (/* binding */ dmFallbackScale),
 /* harmony export */   dmScoreConfigFor: () => (/* binding */ dmScoreConfigFor),
-/* harmony export */   dmScoreKFor: () => (/* binding */ dmScoreKFor),
 /* harmony export */   dmScoreParts: () => (/* binding */ dmScoreParts),
-/* harmony export */   explainChannelScore: () => (/* binding */ explainChannelScore),
 /* harmony export */   flagOn: () => (/* binding */ flagOn),
-/* harmony export */   fnv1a32: () => (/* reexport safe */ _tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.fnv1a32),
+/* harmony export */   fnv1a32: () => (/* reexport safe */ _tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.fnv1a32),
 /* harmony export */   hasV2Data: () => (/* binding */ hasV2Data),
 /* harmony export */   isDm2hSourced: () => (/* binding */ isDm2hSourced),
+/* harmony export */   isExploreExited: () => (/* binding */ isExploreExited),
 /* harmony export */   isLifetimeDeadChannel: () => (/* binding */ isLifetimeDeadChannel),
 /* harmony export */   isMessageArm: () => (/* binding */ isMessageArm),
+/* harmony export */   isZeroDmLeaveChannel: () => (/* binding */ isZeroDmLeaveChannel),
 /* harmony export */   istDayOf: () => (/* binding */ istDayOf),
 /* harmony export */   legacyChannelScore: () => (/* binding */ legacyChannelScore),
 /* harmony export */   legacyChannelScoreV2Safety: () => (/* binding */ legacyChannelScoreV2Safety),
 /* harmony export */   normalizeRing: () => (/* binding */ normalizeRing),
-/* harmony export */   readPickerLogSample: () => (/* binding */ readPickerLogSample),
-/* harmony export */   readPickerMode: () => (/* binding */ readPickerMode),
 /* harmony export */   readPickerMu: () => (/* binding */ readPickerMu),
-/* harmony export */   readPickerScoreTimeoutMs: () => (/* binding */ readPickerScoreTimeoutMs),
-/* harmony export */   resetPickerModeWarningsForTests: () => (/* binding */ resetPickerModeWarningsForTests),
 /* harmony export */   scoreCandidates: () => (/* binding */ scoreCandidates),
-/* harmony export */   shouldSample: () => (/* binding */ shouldSample),
-/* harmony export */   summarizePickBatch: () => (/* binding */ summarizePickBatch),
-/* harmony export */   v2ChannelScore: () => (/* binding */ v2ChannelScore),
 /* harmony export */   v2CountersOf: () => (/* binding */ v2CountersOf)
 /* harmony export */ });
 /* harmony import */ var _utils_channel_id__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../utils/channel-id */ "../../packages/tg-channel-state/src/channel-message-promotions/utils/channel-id.ts");
 /* harmony import */ var _utils_guards__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../../utils/guards */ "../../packages/tg-channel-state/src/utils/guards.ts");
-/* harmony import */ var _logging_promo_logger__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../logging/promo-logger */ "../../packages/tg-channel-state/src/channel-message-promotions/logging/promo-logger.ts");
-/* harmony import */ var _tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! @tg/core/utils/experiment-arm */ "../../packages/tg-core/src/utils/experiment-arm.ts");
-
+/* harmony import */ var _tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! @tg/core/utils/experiment-arm */ "../../packages/tg-core/src/utils/experiment-arm.ts");
 
 
 
 // One hash and one decay for the picker, reaction signals and the reaction holdout (@tg/core).
 
-/** The picker mode when no env key holds a valid value (2026-11-27: dm, owner go). */
-const DEFAULT_PICKER_MODE = 'dm';
-/** Stored on promotion_send.pick_mode. */
-const PICK_MODE_CODES = Object.freeze({ legacy: 'l', shadow: 's', v2: 'v', dm: 'd' });
+/** Stored on promotion_send.pick_mode for every pick (the DM picker). */
+const PICK_MODE_DM = 'd';
 /** 2 (2026-11-17): a lifetime-dead channel (isLifetimeDeadChannel) scores 0. 1: plain v2sf. */
-const V2_SCORE_VERSION = 2;
-const V2_PRIOR_DELIVERIES = 20;
 /** Fleet DMs per delivered, decayed, measured 2026-11-01..15: 0.1115 / 0.1155 / 0.1412. */
 const V2_DEFAULT_MU = 0.12;
 const V2_RECENT_RING_SIZE = 10;
-const V2_RECENT_MIN_RESOLVED = 5;
-const V2_RECENT_PENALTY_ABOVE = 0.6;
 /** Ring codes: s survived, d deleted, f fast-deleted (< 60 s), g gone (entity not found / access lost). */
 const V2_FAST_DELETE_MS = 60000;
 const SWITCHBACK_SALT = 'picker-switchback-2026-11';
@@ -18902,32 +18965,15 @@ const MESSAGE_ARMS = Object.freeze(['legacy', 'custom', 'ai']);
 function isMessageArm(value) {
     return value === 'legacy' || value === 'custom' || value === 'ai';
 }
-// ── pure math ────────────────────────────────────────────────────────────────────────────────
-/** Exact backtest formula. Pure; inputs are the decayed counters. */
-function computeV2sf(c, mu = V2_DEFAULT_MU) {
-    const dl = finiteNonNegative(c.dl);
-    const del = finiteNonNegative(c.del);
-    const fl = finiteNonNegative(c.fl);
-    const dm = finiteNonNegative(c.dm);
-    const safeMu = Number.isFinite(mu) && mu >= 0 ? mu : V2_DEFAULT_MU;
-    const rateRaw = (dm + V2_PRIOR_DELIVERIES * safeMu) / (dl + V2_PRIOR_DELIVERIES);
-    const resolved = finiteNonNegative(c.recentResolved);
-    const recentDeleteShare = resolved >= V2_RECENT_MIN_RESOLVED ? finiteNonNegative(c.recentDeleted) / resolved : 0;
-    const recentPenalty = recentDeleteShare > V2_RECENT_PENALTY_ABOVE ? 1 - Math.min(1, recentDeleteShare) : 1;
-    const rate = rateRaw * recentPenalty;
-    const survival = (Math.max(0, dl - del) + 1) / (dl + 2);
-    const failShare = (fl + 0.5) / (fl + dl + 5);
-    return { mu: safeMu, rateRaw, recentDeleteShare, recentPenalty, rate, survival, failShare, score: rate * survival * (1 - failShare) };
-}
 /** Counters for a doc at `nowMs`; zeros for a missing doc or a doc without the v2 group. */
 function v2CountersOf(doc, nowMs) {
     const v2 = (0,_utils_guards__WEBPACK_IMPORTED_MODULE_1__.isRecord)(doc?.v2) ? doc.v2 : {};
     const ring = normalizeRing(v2.recent);
     return {
-        dl: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.decayAnchored)(v2.dl, nowMs),
-        del: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.decayAnchored)(v2.del, nowMs),
-        fl: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.decayAnchored)(v2.fl, nowMs),
-        dm: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.decayAnchored)(v2.dm, nowMs),
+        dl: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.decayAnchored)(v2.dl, nowMs),
+        del: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.decayAnchored)(v2.del, nowMs),
+        fl: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.decayAnchored)(v2.fl, nowMs),
+        dm: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.decayAnchored)(v2.dm, nowMs),
         recentResolved: ring.filter((c) => c !== 'g').length,
         recentDeleted: ring.filter((c) => c === 'd' || c === 'f').length,
     };
@@ -18937,7 +18983,7 @@ function normalizeRing(value) {
         return [];
     return value.filter((c) => c === 's' || c === 'd' || c === 'f' || c === 'g').slice(-V2_RECENT_RING_SIZE);
 }
-/** Today's shared ranker score (channel-selection.ts). Exported so shadow rows carry the same number. */
+/** The old shared ranker score (channel-selection default). Recorded on promotion_send rows (pick_score_legacy). */
 function legacyChannelScore(doc) {
     const attempted = finiteNonNegative(doc.outcomes?.attempted);
     const survived = finiteNonNegative(doc.outcomes?.survived);
@@ -18955,7 +19001,7 @@ function legacyChannelScore(doc) {
  * formula. Same shape as legacyChannelScore (conversion x safety^2):
  *   safety = v2 survival term / (1 + consecutiveErrors); fl stays out (v2 has failShare)
  *   conversion = min(1, (dm + 1) / (dl + 10))
- * A lifetime-dead channel (isLifetimeDeadChannel, owned by the picker session) scores 0, as in v2ScoreOf:
+ * A lifetime-dead channel (isLifetimeDeadChannel, owned by the picker session) scores 0, as in the DM score:
  * decayed counters forget its volume, so without the rule it would outrank channels with no v2 data.
  * Caveat: v2.del includes gone deletions (entity_not_found, access_lost).
  */
@@ -18979,32 +19025,23 @@ function hasV2Data(doc) {
 function isLifetimeDeadChannel(doc) {
     if (!doc)
         return false;
-    return finiteNonNegative(doc.outcomes?.attempted) >= _tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.V2_DEAD_MIN_ATTEMPTED && finiteNonNegative(doc.DMs?.credited) <= 0;
+    return finiteNonNegative(doc.outcomes?.attempted) >= _tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.V2_DEAD_MIN_ATTEMPTED && finiteNonNegative(doc.DMs?.credited) <= 0;
 }
-/**
- * Score version 2: the v2sf formula, or 0 for a lifetime-dead channel. Every v2 score goes through
- * here (v2ChannelScore, scoreCandidates, explainChannelScore), so shadow pick_score_v2 / pick_rank_v2
- * mirror what real v2 would rank. score_version 2 on promotion_send separates these rows from v1
- * (plain v2sf). components.score keeps the raw formula.
- */
-function v2ScoreOf(doc, components) {
-    return isLifetimeDeadChannel(doc) ? 0 : components.score;
-}
-function v2ChannelScore(doc, nowMs, mu = V2_DEFAULT_MU) {
-    return v2ScoreOf(doc, computeV2sf(v2CountersOf(doc, nowMs), mu));
-}
-// ── DM score (mode `dm`, 2026-11-27) ─────────────────────────────────────────────────────────
+// ── DM score (2026-11-27) ─────────────────────────────────────────────────────────────────
 //
 //   score   = (dm + k x base) / (delivered + k) x (1 - banRate)^2
 //   banRate = (bans + 1) / (attempts + 5)
 //
 // base is the app's DMs-per-send base rate (replay "current" policy: promote 0.045, tg-aut 0.138), so a
 // channel with no data scores the base rate, not 1/k (1/10 was 2x the promote base and put every
-// unknown channel ahead of measured ones). k is fixed per app (promote 10, tg-aut 20); no env key.
+// unknown channel ahead of measured ones). k is 20 for both apps (DM_SCORE_K); no env key.
 // Replay (built on 4 days, judged on the next 3): DMs/send promote 0.0447 -> 0.0717 (k=10), tg-aut
 // 0.138 -> 0.191 (k=20), bans 2.6% / 19.9% (v2 raised tg-aut bans to 21.6%). Counters are
 // anchored-decayed (7-day half-life).
 // Sources, per channel, logged as src=:
+//   dm2h_app      v2.byApp.<sending app>.m2 / d2 / b2 / a2, once that app's own n2 reaches
+//                 DM2H_APP_MIN_DELIVERED (fix 6, 2026-11-29). Before that the shared dm2h counters below,
+//                 so a channel keeps its shared evidence (and rank) until the app has 30 sends of its own.
 //   dm2h          v2.m2 / v2.d2 / v2.b2 / v2.a2. Sticky: once the never-decayed delivery count v2.n2
 //                 reaches DM2H_MIN_DELIVERED the channel stays on dm2h (decay can not flip it back).
 //   fallback_v2   v2.dm x fallbackScale / v2.dl
@@ -19016,9 +19053,9 @@ function v2ChannelScore(doc, nowMs, mu = V2_DEFAULT_MU) {
 // Fallback ban term: real bans (b2 / a2) once a2 >= DM_FALLBACK_BAN_MIN_ATTEMPTS. Before that,
 // fallback_v2 uses fl / (dl + fl) (fl also counts non-ban refusals, so it overstates bans) and
 // fallback_life has no ban data (bans 0).
-// b2 counts USER_BANNED_IN_CHANNEL, which Telegram also returns for an account-level limit (the
-// account, not the channel, is the cause); a2 counts FLOOD_WAIT refusals as attempts. Accepted for
-// now (review M3, 2026-11-27): both apply to every channel the limited account tries alike.
+// b2 counts USER_BANNED_IN_CHANNEL, which Telegram also returns for an account-level limit. A ban by a
+// ban-gated sender (gate tripped, or >= 50% of its last 20 sends banned) is not written to fl / a2 /
+// b2 at all (fix 1, 2026-11-29). a2 still counts FLOOD_WAIT refusals as attempts (review M3, accepted).
 /**
  * k (prior delivered sends) per app: 20 for both. tg-aut: replay winner (lowest ban). promote: raised
  * from 10 (review 2026-11-27): the replay's DMs/send was flat over k 2-20, and k=20 damps a lucky
@@ -19027,8 +19064,8 @@ function v2ChannelScore(doc, nowMs, mu = V2_DEFAULT_MU) {
 const DM_SCORE_K = Object.freeze({ promote: 20, 'tg-aut': 20 });
 /** Base DMs per delivered send per app (replay, current policy): the prior a channel with no data scores. */
 const DM_BASE_RATE = Object.freeze({ promote: 0.045, 'tg-aut': 0.138 });
-/** Explore share of a batch per app (was PROMOTION_EXPLORATION_SHARE 0.20 for every mode). */
-const DM_EXPLORE_SHARE = Object.freeze({ promote: 0.10, 'tg-aut': 0.05 });
+/** Explore share of a batch per app: 20% on both (owner, 2026-11-29; was promote 0.10, tg-aut 0.05). */
+const DM_EXPLORE_SHARE = Object.freeze({ promote: 0.20, 'tg-aut': 0.20 });
 /** A channel with fewer DELIVERED sends (dmDeliveredCount) than this is low-try: exploration lane in dm mode. */
 const DM_LOW_TRY_DELIVERED = 5;
 /** The fallback scale is used only once the dm2h docs hold this much v2.dn (DMs since this build)... */
@@ -19039,6 +19076,8 @@ const DM_FALLBACK_SCALE_MIN_DOCS = 10;
 const DM2H_WINDOW_MS = 2 * 3600000;
 /** Never-decayed deliveries (v2.n2) at which a channel moves to dm2h for good. */
 const DM2H_MIN_DELIVERED = 5;
+/** Fix 6: per-app n2 needed before the per-app counters replace the shared dm2h counters. */
+const DM2H_APP_MIN_DELIVERED = 30;
 const DM_BAN_PRIOR_BANS = 1;
 const DM_BAN_PRIOR_ATTEMPTS = 5;
 /** Lower clamp of the fallback DM scale. */
@@ -19071,6 +19110,14 @@ function computeDmScore(input, config) {
 function isDm2hSourced(doc) {
     return (0,_utils_guards__WEBPACK_IMPORTED_MODULE_1__.isRecord)(doc?.v2) && finiteNonNegative(doc.v2.n2) >= DM2H_MIN_DELIVERED;
 }
+/** Fix 6: this app's v2.byApp counters, or null when the doc has none. */
+function appCountersOf(doc, app) {
+    if (app !== 'promote' && app !== 'tg-aut')
+        return null;
+    const byApp = (0,_utils_guards__WEBPACK_IMPORTED_MODULE_1__.isRecord)(doc?.v2) && (0,_utils_guards__WEBPACK_IMPORTED_MODULE_1__.isRecord)(doc.v2.byApp) ? doc.v2.byApp : null;
+    const own = byApp ? byApp[app] : null;
+    return (0,_utils_guards__WEBPACK_IMPORTED_MODULE_1__.isRecord)(own) ? own : null;
+}
 /**
  * Inputs and source for one channel at `nowMs`, then the score. Missing doc = fallback_life with zeros.
  */
@@ -19080,19 +19127,24 @@ function dmScoreParts(doc, nowMs, config) {
     let src;
     let input;
     let scale = 1;
-    if (isDm2hSourced(doc)) {
+    const own = appCountersOf(doc, config?.app);
+    if (own && finiteNonNegative(own.n2) >= DM2H_APP_MIN_DELIVERED) {
+        src = 'dm2h_app';
+        input = { dm: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.decayAnchored)(own.m2, nowMs), delivered: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.decayAnchored)(own.d2, nowMs), bans: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.decayAnchored)(own.b2, nowMs), attempts: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.decayAnchored)(own.a2, nowMs) };
+    }
+    else if (isDm2hSourced(doc)) {
         src = 'dm2h';
-        input = { dm: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.decayAnchored)(v2.m2, nowMs), delivered: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.decayAnchored)(v2.d2, nowMs), bans: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.decayAnchored)(v2.b2, nowMs), attempts: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.decayAnchored)(v2.a2, nowMs) };
+        input = { dm: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.decayAnchored)(v2.m2, nowMs), delivered: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.decayAnchored)(v2.d2, nowMs), bans: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.decayAnchored)(v2.b2, nowMs), attempts: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.decayAnchored)(v2.a2, nowMs) };
     }
     else {
         scale = cfg.fallbackScale;
-        const a2 = (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.decayAnchored)(v2.a2, nowMs);
-        const realBans = a2 >= DM_FALLBACK_BAN_MIN_ATTEMPTS ? { bans: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.decayAnchored)(v2.b2, nowMs), attempts: a2 } : null;
+        const a2 = (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.decayAnchored)(v2.a2, nowMs);
+        const realBans = a2 >= DM_FALLBACK_BAN_MIN_ATTEMPTS ? { bans: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.decayAnchored)(v2.b2, nowMs), attempts: a2 } : null;
         if (hasV2Data(doc)) {
             src = 'fallback_v2';
-            const dl = (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.decayAnchored)(v2.dl, nowMs);
-            const fl = (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.decayAnchored)(v2.fl, nowMs);
-            input = { dm: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.decayAnchored)(v2.dm, nowMs) * scale, delivered: dl, ...(realBans ?? { bans: fl, attempts: dl + fl }) };
+            const dl = (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.decayAnchored)(v2.dl, nowMs);
+            const fl = (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.decayAnchored)(v2.fl, nowMs);
+            input = { dm: (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.decayAnchored)(v2.dm, nowMs) * scale, delivered: dl, ...(realBans ?? { bans: fl, attempts: dl + fl }) };
         }
         else {
             src = 'fallback_life';
@@ -19124,8 +19176,8 @@ function dmFallbackScale(docs, nowMs) {
         if (!isDm2hSourced(doc))
             continue;
         dm2hDocs += 1;
-        m2 += (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.decayAnchored)(doc.v2.m2, nowMs);
-        dn += (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.decayAnchored)(doc.v2.dn, nowMs);
+        m2 += (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.decayAnchored)(doc.v2.m2, nowMs);
+        dn += (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.decayAnchored)(doc.v2.dn, nowMs);
     }
     // BOTH thresholds must be met before the scale moves (owner review 2026-11-27).
     if (dn <= 0 || dn < DM_FALLBACK_SCALE_MIN_DN || dm2hDocs < DM_FALLBACK_SCALE_MIN_DOCS)
@@ -19139,52 +19191,94 @@ function dmFallbackScale(docs, nowMs) {
  */
 function dmDeliveredCount(doc, nowMs) {
     const v2 = (0,_utils_guards__WEBPACK_IMPORTED_MODULE_1__.isRecord)(doc?.v2) ? doc.v2 : {};
-    return Math.max(finiteNonNegative(doc?.outcomes?.attempted), finiteNonNegative(v2.n2), (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.decayAnchored)(v2.dl, nowMs));
+    return Math.max(finiteNonNegative(doc?.outcomes?.attempted), finiteNonNegative(v2.n2), (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.decayAnchored)(v2.dl, nowMs));
 }
-/** DM score k for an app; an unknown app gets the tg-aut (stricter) value. */
-function dmScoreKFor(app) {
-    return app === 'promote' ? DM_SCORE_K.promote : DM_SCORE_K['tg-aut'];
-}
-/** k and base rate for an app; an unknown app gets the tg-aut values. */
+/** k, base rate and app (per-app counters) for an app; an unknown app gets the tg-aut values and no per-app counters. */
 function dmScoreConfigFor(app, fallbackScale = 1) {
     const key = app === 'promote' ? 'promote' : 'tg-aut';
-    return { k: DM_SCORE_K[key], base: DM_BASE_RATE[key], fallbackScale };
+    return { k: DM_SCORE_K[key], base: DM_BASE_RATE[key], fallbackScale, app: app === 'promote' || app === 'tg-aut' ? app : null };
 }
 /** Explore share for an app; an unknown app gets the tg-aut (smaller) value. */
 function dmExploreShareFor(app) {
     return app === 'promote' ? DM_EXPLORE_SHARE.promote : DM_EXPLORE_SHARE['tg-aut'];
 }
+// ── explore exit (fix 5, 2026-11-29) ─────────────────────────────────────────────────────────
+/** Healthy-sender tries (delivered or banned) counted per channel in v2.ht / v2.hb. */
+const EXPLORE_EXIT_TRIES = 5;
+/** Bans among those first tries at which the channel leaves the explore lane. */
+const EXPLORE_EXIT_BANS = 3;
+/**
+ * True when the channel's first EXPLORE_EXIT_TRIES tries by healthy senders (no ban gate) produced at
+ * least EXPLORE_EXIT_BANS bans (v2.hb, counted only inside those tries). The selection skips it.
+ */
+function isExploreExited(doc) {
+    return (0,_utils_guards__WEBPACK_IMPORTED_MODULE_1__.isRecord)(doc?.v2) && finiteNonNegative(doc.v2.hb) >= EXPLORE_EXIT_BANS;
+}
+// ── zero-DM leave rule (2026-11-29) ──────────────────────────────────────────────────────────
+/** Delivered sends (dmDeliveredCount) a channel needs before it can be judged zero-DM. */
+const ZERO_DM_LEAVE_MIN_DELIVERED = 30;
+/** A channel with any DM newer than this (DMs.updatedAtMs) is never left. */
+const ZERO_DM_LEAVE_QUIET_MS = 14 * 24 * 3600000;
+/**
+ * A channel to leave: at least ZERO_DM_LEAVE_MIN_DELIVERED delivered sends (dmDeliveredCount: max of
+ * outcomes.attempted, v2.n2, decayed v2.dl), no dm2h DM (v2.m2 and every v2.byApp.<app>.m2 are 0), no
+ * lifetime DM (DMs.credited, v2.dm, v2.dn, v2.pay are 0) and no DM in the last ZERO_DM_LEAVE_QUIET_MS
+ * (DMs.updatedAtMs). Pure; the caller never leaves own or initSetup channels.
+ */
+function isZeroDmLeaveChannel(doc, nowMs) {
+    if (!doc)
+        return false;
+    if (dmDeliveredCount(doc, nowMs) < ZERO_DM_LEAVE_MIN_DELIVERED)
+        return false;
+    if (finiteNonNegative(doc.DMs?.credited) > 0)
+        return false;
+    const updatedAtMs = finiteNonNegative(doc.DMs?.updatedAtMs);
+    if (updatedAtMs > 0 && nowMs - updatedAtMs < ZERO_DM_LEAVE_QUIET_MS)
+        return false;
+    const v2 = (0,_utils_guards__WEBPACK_IMPORTED_MODULE_1__.isRecord)(doc.v2) ? doc.v2 : {};
+    if ([v2.m2, v2.dm, v2.dn, v2.pay].some((value) => finiteNonNegative(value) > 0))
+        return false;
+    const byApp = (0,_utils_guards__WEBPACK_IMPORTED_MODULE_1__.isRecord)(v2.byApp) ? v2.byApp : {};
+    return !Object.values(byApp).some((counts) => (0,_utils_guards__WEBPACK_IMPORTED_MODULE_1__.isRecord)(counts) && finiteNonNegative(counts.m2) > 0);
+}
 function emptyArmTable() {
     return { legacy: { d: 0, m: 0 }, custom: { d: 0, m: 0 }, ai: { d: 0, m: 0 } };
 }
+function addArmCounts(tables, state, counts, nowMs) {
+    const ad = (0,_utils_guards__WEBPACK_IMPORTED_MODULE_1__.isRecord)(counts.ad) ? counts.ad : null;
+    if (!ad)
+        return;
+    const am = (0,_utils_guards__WEBPACK_IMPORTED_MODULE_1__.isRecord)(counts.am) ? counts.am : {};
+    const table = tables.byState[state] ?? (tables.byState[state] = emptyArmTable());
+    for (const a of MESSAGE_ARMS) {
+        const d = (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.decayAnchored)(ad[a], nowMs);
+        const m = Math.min(d, (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.decayAnchored)(am[a], nowMs));
+        if (d <= 0)
+            continue;
+        tables.global[a].d += d;
+        tables.global[a].m += m;
+        table[a].d += d;
+        table[a].m += m;
+    }
+}
 /**
  * Per-arm delivered and dm2h sums over this cycle's docs (v2.ad / v2.am, decayed), globally and per
- * channel state. Pure; uses docs the selection already loaded, so it costs no read.
+ * channel state; with `app`, also from v2.byApp.<app>.ad / am (fix 6). Pure; uses docs the selection
+ * already loaded, so it costs no read.
  */
-function aggregateArmStats(docs, nowMs, mu = V2_DEFAULT_MU) {
-    const global = emptyArmTable();
-    const byState = {};
+function aggregateArmStats(docs, nowMs, mu = V2_DEFAULT_MU, app = null) {
+    const shared = { global: emptyArmTable(), byState: {} };
+    const own = app === 'promote' || app === 'tg-aut' ? { global: emptyArmTable(), byState: {} } : null;
     for (const doc of docs) {
         if (!doc || !(0,_utils_guards__WEBPACK_IMPORTED_MODULE_1__.isRecord)(doc.v2))
             continue;
-        const ad = (0,_utils_guards__WEBPACK_IMPORTED_MODULE_1__.isRecord)(doc.v2.ad) ? doc.v2.ad : null;
-        if (!ad)
-            continue;
-        const am = (0,_utils_guards__WEBPACK_IMPORTED_MODULE_1__.isRecord)(doc.v2.am) ? doc.v2.am : {};
         const state = classifyChannelState(doc, mu);
-        const table = byState[state] ?? (byState[state] = emptyArmTable());
-        for (const a of MESSAGE_ARMS) {
-            const d = (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.decayAnchored)(ad[a], nowMs);
-            const m = Math.min(d, (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.decayAnchored)(am[a], nowMs));
-            if (d <= 0)
-                continue;
-            global[a].d += d;
-            global[a].m += m;
-            table[a].d += d;
-            table[a].m += m;
-        }
+        addArmCounts(shared, state, doc.v2, nowMs);
+        const counts = own ? appCountersOf(doc, app) : null;
+        if (own && counts)
+            addArmCounts(own, state, counts, nowMs);
     }
-    return { global, byState };
+    return { ...shared, app: own };
 }
 function classifyChannelState(doc, mu = V2_DEFAULT_MU) {
     if (!doc)
@@ -19217,49 +19311,11 @@ function arm(clientId, istDay, salt = SWITCHBACK_SALT) {
     const day = typeof istDay === 'string' ? istDay.trim() : '';
     if (!id || !/^\d{4}-\d{2}-\d{2}$/.test(day))
         return null;
-    return (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_3__.fnv1a32)(`${salt}:${id}:${day}`) % 10000 < 5000 ? 'v' : 'c';
+    return (0,_tg_core_utils_experiment_arm__WEBPACK_IMPORTED_MODULE_2__.fnv1a32)(`${salt}:${id}:${day}`) % 10000 < 5000 ? 'v' : 'c';
 }
 /** IST calendar day (YYYY-MM-DD) of an instant. */
 function istDayOf(nowMs) {
     return new Date(nowMs + 5.5 * 3600000).toISOString().slice(0, 10);
-}
-/**
- * Per-app picker keys. Both apps load the same Mongo configuration into env, so a per-app key is
- * the only way to switch one app alone.
- */
-const PROMO_PICKER_APP_MODE_KEYS = Object.freeze({
-    'tg-aut': 'TGAUT_PROMO_PICKER_MODE',
-    promote: 'PROMOTE_PROMO_PICKER_MODE',
-});
-function parsePickerMode(value) {
-    const raw = (value ?? '').trim().toLowerCase();
-    return raw === 'legacy' || raw === 'shadow' || raw === 'v2' || raw === 'dm' ? raw : null;
-}
-const pickerLog = new _logging_promo_logger__WEBPACK_IMPORTED_MODULE_2__.PromoLogger('picker');
-/** App keys already warned about in this process (read per cycle, so warn once, not every cycle). */
-const warnedInvalidAppKeys = new Set();
-function resetPickerModeWarningsForTests() {
-    warnedInvalidAppKeys.clear();
-}
-/**
- * Picker mode: legacy | shadow | v2 | dm. Read per cycle. The app key (TGAUT_PROMO_PICKER_MODE or
- * PROMOTE_PROMO_PICKER_MODE) wins when it holds a valid value; else PROMO_PICKER_MODE; else dm
- * (DEFAULT_PICKER_MODE, 2026-11-27). Setting "shadow" on either key is the rollback.
- * A non-empty invalid app value falls back the same way and warns once per process per key.
- */
-function readPickerMode(env = process.env, app = null, options = {}) {
-    const appKey = app ? PROMO_PICKER_APP_MODE_KEYS[app] : undefined;
-    const appValue = appKey ? env[appKey] : undefined;
-    const appMode = parsePickerMode(appValue);
-    if (appKey && !appMode && (appValue ?? '').trim() !== '' && !warnedInvalidAppKeys.has(appKey)) {
-        warnedInvalidAppKeys.add(appKey);
-        const message = `${appKey}=${JSON.stringify(appValue)} is not legacy|shadow|v2|dm; using PROMO_PICKER_MODE or ${DEFAULT_PICKER_MODE}`;
-        if (options.warn)
-            options.warn(message);
-        else
-            pickerLog.warn('invalid-app-picker-mode', { key: appKey, value: appValue });
-    }
-    return appMode ?? parsePickerMode(env.PROMO_PICKER_MODE) ?? DEFAULT_PICKER_MODE;
 }
 /** PROMO_PICKER_V2_MU overrides the fleet prior; invalid values fall back to V2_DEFAULT_MU. */
 function readPickerMu(env = process.env) {
@@ -19272,7 +19328,7 @@ function flagOn(env, key) {
     return !(raw === '0' || raw === 'false' || raw === 'no' || raw === 'off');
 }
 /**
- * Scores every candidate (shadow and v2). rankV2 is 1-based over the given candidates, ties broken
+ * Scores every candidate with the DM score. rankDm is 1-based over the given candidates, ties broken
  * by channelId so the rank is deterministic.
  */
 function scoreCandidates(channelIds, docs, options) {
@@ -19291,143 +19347,42 @@ function scoreCandidates(channelIds, docs, options) {
             continue;
         seen.add(channelId);
         const doc = docById.get(channelId) ?? null;
-        const counters = v2CountersOf(doc, options.nowMs);
-        const components = computeV2sf(counters, mu);
         rows.push({
             channelId,
             state: classifyChannelState(doc, mu),
             scoreLegacy: doc ? legacyChannelScore(doc) : null,
             scoreLegacyV2Safety: doc ? legacyChannelScoreV2Safety(doc, options.nowMs) : null,
-            scoreV2: v2ScoreOf(doc, components),
-            rankV2: 0,
-            components,
-            counters,
-            ...(options.dm !== undefined ? { dm: dmScoreParts(doc, options.nowMs, options.dm) } : {}),
+            dm: dmScoreParts(doc, options.nowMs, options.dm),
+            rankDm: 0,
         });
     }
     const byId = (a, b) => (a.channelId < b.channelId ? -1 : a.channelId > b.channelId ? 1 : 0);
-    const order = [...rows].sort((a, b) => (b.scoreV2 - a.scoreV2) || byId(a, b));
-    order.forEach((row, index) => { row.rankV2 = index + 1; });
-    if (options.dm !== undefined) {
-        const dmOrder = [...rows].sort((a, b) => ((b.dm?.score ?? 0) - (a.dm?.score ?? 0)) || byId(a, b));
-        dmOrder.forEach((row, index) => { row.rankDm = index + 1; });
-    }
+    const dmOrder = [...rows].sort((a, b) => (b.dm.score - a.dm.score) || byId(a, b));
+    dmOrder.forEach((row, index) => { row.rankDm = index + 1; });
     return new Map(rows.map((row) => [row.channelId, row]));
 }
-/** Annotations for the selected channels. Legacy mode returns an empty map (nothing new recorded). */
+/** Annotations for the selected channels: pick_score_v2 / pick_rank_v2 carry the DM score and rank. */
 function annotatePicks(selectedIds, scored, options) {
     const out = new Map();
-    if (options.mode === 'legacy')
-        return out;
     const pickArm = arm(options.clientId ?? '', istDayOf(options.nowMs));
     for (const raw of selectedIds) {
         const channelId = (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_0__.normalizeChannelId)(raw);
         if (!channelId)
             continue;
         const s = scored.get(channelId);
-        // Mode dm: pick_score_v2 / pick_rank_v2 carry the DM score and rank, marked by score_version 3
-        // (no new promotion_send column; pick_mode 'd' fits the existing text column).
-        const dm = options.mode === 'dm';
         out.set(channelId, {
-            mode: PICK_MODE_CODES[options.mode],
+            mode: PICK_MODE_DM,
             reason: options.reasonOf(channelId),
             scoreLegacy: s?.scoreLegacy ?? null,
             scoreLegacyV2Safety: s?.scoreLegacyV2Safety ?? null,
-            scoreV2: s ? (dm ? (s.dm?.score ?? null) : s.scoreV2) : null,
-            rankV2: s ? (dm ? (s.rankDm ?? null) : s.rankV2) : null,
+            scoreV2: s ? s.dm.score : null,
+            rankV2: s ? s.rankDm : null,
             state: s?.state ?? 'u',
-            scoreVersion: dm ? DM_SCORE_VERSION : V2_SCORE_VERSION,
+            scoreVersion: DM_SCORE_VERSION,
             arm: pickArm,
         });
     }
     return out;
-}
-/**
- * One bounded summary of a pick batch: counts by state, mode, how many selected channels sit in the
- * v2 top half, and the top-N (default 5) by v2 with components. Fields stay short.
- */
-function summarizePickBatch(scored, selectedIds, options) {
-    const states = {};
-    for (const row of scored.values())
-        states[row.state] = (states[row.state] ?? 0) + 1;
-    const half = Math.ceil(scored.size / 2);
-    const selected = selectedIds.map((id) => scored.get((0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_0__.normalizeChannelId)(id) ?? '')).filter((r) => !!r);
-    const inTopHalf = selected.filter((r) => r.rankV2 <= half).length;
-    const top = [...scored.values()].sort((a, b) => a.rankV2 - b.rankV2).slice(0, Math.max(0, options.topN ?? 5));
-    return {
-        mode: options.mode,
-        candidates: scored.size,
-        selected: selectedIds.length,
-        states: Object.entries(states).sort().map(([k, v]) => `${k}:${v}`).join(','),
-        selInV2TopHalf: inTopHalf,
-        top: top.map((r) => `${r.channelId}:${r.state}:v2=${fmt(r.scoreV2)}:rate=${fmt(r.components.rate)}:surv=${fmt(r.components.survival)}:fs=${fmt(r.components.failShare)}:leg=${r.scoreLegacy === null ? '-' : fmt(r.scoreLegacy)}`).join('|'),
-    };
-}
-/** Deterministic sampler for the debug summary: sample in [0, 1]. */
-function shouldSample(rate, random = Math.random) {
-    if (!(rate > 0))
-        return false;
-    if (rate >= 1)
-        return true;
-    try {
-        return random() < rate;
-    }
-    catch {
-        return false;
-    }
-}
-/**
- * PROMO_PICKER_SCORE_TIMEOUT_MS (default 1500, range 1..60000): the longest the shadow scoring-doc
- * read may hold a source_order cycle before its first send. On timeout that cycle has no measurement.
- */
-const PICKER_SCORE_TIMEOUT_DEFAULT_MS = 1500;
-function readPickerScoreTimeoutMs(env = process.env) {
-    const raw = env.PROMO_PICKER_SCORE_TIMEOUT_MS;
-    const n = raw === undefined || raw.trim() === '' ? NaN : Number(raw);
-    return Number.isFinite(n) && n >= 1 && n <= 60000 ? Math.floor(n) : PICKER_SCORE_TIMEOUT_DEFAULT_MS;
-}
-/** PROMO_PICKER_LOG_SAMPLE: share of pick batches that log a summary (default 0.1). */
-function readPickerLogSample(env = process.env) {
-    const n = Number(env.PROMO_PICKER_LOG_SAMPLE);
-    return Number.isFinite(n) && n >= 0 && n <= 1 ? n : 0.1;
-}
-/**
- * Inputs -> components -> score for one channel, for a script or endpoint
- * (how-to: docs/design/2026-11-15-promo-picker-phase1.md, "Debug"). Pure: the caller loads the doc.
- */
-function explainChannelScore(doc, options = {}) {
-    const nowMs = options.nowMs ?? Date.now();
-    const mu = options.mu ?? readPickerMu();
-    const counters = v2CountersOf(doc, nowMs);
-    const components = computeV2sf(counters, mu);
-    return {
-        channelId: doc?.channelId ?? options.channelId ?? '',
-        nowMs,
-        scoreVersion: V2_SCORE_VERSION,
-        mode: options.mode ?? readPickerMode(),
-        inputs: {
-            hasDoc: !!doc,
-            outcomes: {
-                attempted: finiteNonNegative(doc?.outcomes?.attempted),
-                survived: finiteNonNegative(doc?.outcomes?.survived),
-                deleted: finiteNonNegative(doc?.outcomes?.deleted),
-            },
-            dmsCredited: finiteNonNegative(doc?.DMs?.credited),
-            consecutiveErrors: finiteNonNegative(doc?.safety?.consecutiveErrors),
-            safetyStatus: typeof doc?.safety?.status === 'string' ? doc.safety.status : null,
-            v2Raw: (0,_utils_guards__WEBPACK_IMPORTED_MODULE_1__.isRecord)(doc?.v2) ? { ...doc.v2 } : null,
-        },
-        counters,
-        components,
-        state: classifyChannelState(doc, mu),
-        scoreLegacy: doc ? legacyChannelScore(doc) : null,
-        scoreLegacyV2Safety: doc ? legacyChannelScoreV2Safety(doc, nowMs) : null,
-        scoreV2: v2ScoreOf(doc, components),
-        dm: dmScoreParts(doc, nowMs, options.dm ?? dmScoreConfigFor('tg-aut')),
-    };
-}
-function fmt(n) {
-    return Number.isFinite(n) ? n.toFixed(4) : 'NaN';
 }
 function finiteNonNegative(value) {
     return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
@@ -20340,6 +20295,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   BAN_RATE_GATE_PROBE_INTERVAL_MS: () => (/* reexport safe */ _channel_message_promotions_promotion_engine_BasePromotionEngine__WEBPACK_IMPORTED_MODULE_1__.BAN_RATE_GATE_PROBE_INTERVAL_MS),
 /* harmony export */   BAN_RATE_GATE_THRESHOLD: () => (/* reexport safe */ _channel_message_promotions_promotion_engine_BasePromotionEngine__WEBPACK_IMPORTED_MODULE_1__.BAN_RATE_GATE_THRESHOLD),
 /* harmony export */   BAN_RATE_GATE_WINDOW: () => (/* reexport safe */ _channel_message_promotions_promotion_engine_BasePromotionEngine__WEBPACK_IMPORTED_MODULE_1__.BAN_RATE_GATE_WINDOW),
+/* harmony export */   BAN_SHARE_NOT_CHARGED: () => (/* reexport safe */ _channel_message_promotions_promotion_engine_BasePromotionEngine__WEBPACK_IMPORTED_MODULE_1__.BAN_SHARE_NOT_CHARGED),
 /* harmony export */   BasePromotionEngine: () => (/* reexport safe */ _channel_message_promotions_promotion_engine_BasePromotionEngine__WEBPACK_IMPORTED_MODULE_1__.BasePromotionEngine),
 /* harmony export */   CHANNEL_INTELLIGENCE_INDEX_DEFINITIONS: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.CHANNEL_INTELLIGENCE_INDEX_DEFINITIONS),
 /* harmony export */   CHANNEL_INTELLIGENCE_ROOT_FIELDS: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.CHANNEL_INTELLIGENCE_ROOT_FIELDS),
@@ -20354,7 +20310,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   DEFAULT_CHANNEL_PROBE_COOLDOWN_DAYS: () => (/* reexport safe */ _channel_state__WEBPACK_IMPORTED_MODULE_6__.DEFAULT_CHANNEL_PROBE_COOLDOWN_DAYS),
 /* harmony export */   DEFAULT_CHANNEL_PROBE_MIN_SUCCESS: () => (/* reexport safe */ _channel_state__WEBPACK_IMPORTED_MODULE_6__.DEFAULT_CHANNEL_PROBE_MIN_SUCCESS),
 /* harmony export */   DEFAULT_CHANNEL_PROBE_MIN_SUCCESS_RATE_PERCENT: () => (/* reexport safe */ _channel_state__WEBPACK_IMPORTED_MODULE_6__.DEFAULT_CHANNEL_PROBE_MIN_SUCCESS_RATE_PERCENT),
-/* harmony export */   DEFAULT_PICKER_MODE: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.DEFAULT_PICKER_MODE),
+/* harmony export */   DM2H_APP_MIN_DELIVERED: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.DM2H_APP_MIN_DELIVERED),
 /* harmony export */   DM2H_MIN_DELIVERED: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.DM2H_MIN_DELIVERED),
 /* harmony export */   DM2H_WINDOW_MS: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.DM2H_WINDOW_MS),
 /* harmony export */   DM_BAN_PRIOR_ATTEMPTS: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.DM_BAN_PRIOR_ATTEMPTS),
@@ -20369,12 +20325,13 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   DM_SCORE_K: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.DM_SCORE_K),
 /* harmony export */   DM_SCORE_VERSION: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.DM_SCORE_VERSION),
 /* harmony export */   DelayCalculator: () => (/* reexport safe */ _channel_message_promotions_promotion_runtime_helpers_delay_calculator__WEBPACK_IMPORTED_MODULE_4__.DelayCalculator),
+/* harmony export */   EXPLORE_EXIT_BANS: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.EXPLORE_EXIT_BANS),
+/* harmony export */   EXPLORE_EXIT_TRIES: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.EXPLORE_EXIT_TRIES),
 /* harmony export */   MESSAGE_ARMS: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.MESSAGE_ARMS),
 /* harmony export */   MESSAGE_SAFETY: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.MESSAGE_SAFETY),
 /* harmony export */   MESSAGE_SOURCES: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.MESSAGE_SOURCES),
 /* harmony export */   PARTICIPANTS_COUNT_RECHECK_DAYS: () => (/* reexport safe */ _channel_state__WEBPACK_IMPORTED_MODULE_6__.PARTICIPANTS_COUNT_RECHECK_DAYS),
-/* harmony export */   PICKER_SCORE_TIMEOUT_DEFAULT_MS: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.PICKER_SCORE_TIMEOUT_DEFAULT_MS),
-/* harmony export */   PICK_MODE_CODES: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.PICK_MODE_CODES),
+/* harmony export */   PICK_MODE_DM: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.PICK_MODE_DM),
 /* harmony export */   POOL: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.POOL),
 /* harmony export */   PROMOTE_RESTART_RECENT_MS: () => (/* reexport safe */ _channel_message_promotions_promotion_engine_BasePromotionEngine__WEBPACK_IMPORTED_MODULE_1__.PROMOTE_RESTART_RECENT_MS),
 /* harmony export */   PROMOTION_LIMITS: () => (/* reexport safe */ _channel_message_promotions_promotion_message_helpers__WEBPACK_IMPORTED_MODULE_5__.PROMOTION_LIMITS),
@@ -20382,7 +20339,6 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   PROMOTION_MESSAGE_STRATEGIES: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.PROMOTION_MESSAGE_STRATEGIES),
 /* harmony export */   PROMOTION_VERIFICATION_TTL_SECONDS: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.PROMOTION_VERIFICATION_TTL_SECONDS),
 /* harmony export */   PROMO_LOG_DEBUG: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.PROMO_LOG_DEBUG),
-/* harmony export */   PROMO_PICKER_APP_MODE_KEYS: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.PROMO_PICKER_APP_MODE_KEYS),
 /* harmony export */   PercentileEngine: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.PercentileEngine),
 /* harmony export */   PromoLogger: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.PromoLogger),
 /* harmony export */   PromotionAccountContext: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.PromotionAccountContext),
@@ -20406,15 +20362,14 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   V2_DEFAULT_MU: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.V2_DEFAULT_MU),
 /* harmony export */   V2_FAST_DELETE_MS: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.V2_FAST_DELETE_MS),
 /* harmony export */   V2_HALF_LIFE_MS: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.V2_HALF_LIFE_MS),
-/* harmony export */   V2_PRIOR_DELIVERIES: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.V2_PRIOR_DELIVERIES),
-/* harmony export */   V2_RECENT_MIN_RESOLVED: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.V2_RECENT_MIN_RESOLVED),
-/* harmony export */   V2_RECENT_PENALTY_ABOVE: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.V2_RECENT_PENALTY_ABOVE),
 /* harmony export */   V2_RECENT_RING_SIZE: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.V2_RECENT_RING_SIZE),
-/* harmony export */   V2_SCORE_VERSION: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.V2_SCORE_VERSION),
+/* harmony export */   ZERO_DM_LEAVE_MIN_DELIVERED: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.ZERO_DM_LEAVE_MIN_DELIVERED),
+/* harmony export */   ZERO_DM_LEAVE_QUIET_MS: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.ZERO_DM_LEAVE_QUIET_MS),
 /* harmony export */   addPoolOutcomeTotals: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.addPoolOutcomeTotals),
 /* harmony export */   aggregateArmStats: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.aggregateArmStats),
 /* harmony export */   anchoredWeight: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.anchoredWeight),
 /* harmony export */   annotatePicks: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.annotatePicks),
+/* harmony export */   appCountersOf: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.appCountersOf),
 /* harmony export */   arm: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.arm),
 /* harmony export */   banRateGateTrips: () => (/* reexport safe */ _channel_message_promotions_promotion_engine_BasePromotionEngine__WEBPACK_IMPORTED_MODULE_1__.banRateGateTrips),
 /* harmony export */   buildInsertIfAbsentUpdate: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.buildInsertIfAbsentUpdate),
@@ -20435,7 +20390,6 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   computeDmScore: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.computeDmScore),
 /* harmony export */   computeLiveCanSendMsgs: () => (/* reexport safe */ _channel_state__WEBPACK_IMPORTED_MODULE_6__.computeLiveCanSendMsgs),
 /* harmony export */   computePercentileRank: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.computePercentileRank),
-/* harmony export */   computeV2sf: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.computeV2sf),
 /* harmony export */   countPoolSurvivors: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.countPoolSurvivors),
 /* harmony export */   createPoolMessageIndex: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.createPoolMessageIndex),
 /* harmony export */   createPromotionRuntime: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.createPromotionRuntime),
@@ -20450,7 +20404,6 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   dmExploreShareFor: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.dmExploreShareFor),
 /* harmony export */   dmFallbackScale: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.dmFallbackScale),
 /* harmony export */   dmScoreConfigFor: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.dmScoreConfigFor),
-/* harmony export */   dmScoreKFor: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.dmScoreKFor),
 /* harmony export */   dmScoreParts: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.dmScoreParts),
 /* harmony export */   evaluateChannelPromotionHealth: () => (/* reexport safe */ _channel_state__WEBPACK_IMPORTED_MODULE_6__.evaluateChannelPromotionHealth),
 /* harmony export */   evaluateChannelSendability: () => (/* reexport safe */ _channel_state__WEBPACK_IMPORTED_MODULE_6__.evaluateChannelSendability),
@@ -20458,7 +20411,6 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   evaluateFollowUpScheduling: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.evaluateFollowUpScheduling),
 /* harmony export */   evaluatePromotionChannelEligibility: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.evaluatePromotionChannelEligibility),
 /* harmony export */   excludeScamFakeChannels: () => (/* reexport safe */ _channel_message_promotions_promotion_engine_shared_engine_ops__WEBPACK_IMPORTED_MODULE_2__.excludeScamFakeChannels),
-/* harmony export */   explainChannelScore: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.explainChannelScore),
 /* harmony export */   failureRate: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.failureRate),
 /* harmony export */   flagOn: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.flagOn),
 /* harmony export */   fnv1a32: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.fnv1a32),
@@ -20481,6 +20433,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   hydrateChannelDocument: () => (/* reexport safe */ _channel_state_hydrate_channel_document__WEBPACK_IMPORTED_MODULE_7__.hydrateChannelDocument),
 /* harmony export */   isChannelIntelligence: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.isChannelIntelligence),
 /* harmony export */   isDm2hSourced: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.isDm2hSourced),
+/* harmony export */   isExploreExited: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.isExploreExited),
 /* harmony export */   isLifetimeDeadChannel: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.isLifetimeDeadChannel),
 /* harmony export */   isLimitReached: () => (/* reexport safe */ _channel_message_promotions_promotion_message_helpers__WEBPACK_IMPORTED_MODULE_5__.isLimitReached),
 /* harmony export */   isMessageArm: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.isMessageArm),
@@ -20488,6 +20441,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   isPaidUserLimitReached: () => (/* reexport safe */ _channel_message_promotions_promotion_message_helpers__WEBPACK_IMPORTED_MODULE_5__.isPaidUserLimitReached),
 /* harmony export */   isPoolEntry: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.isPoolEntry),
 /* harmony export */   isPoolMessageIndex: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.isPoolMessageIndex),
+/* harmony export */   isZeroDmLeaveChannel: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.isZeroDmLeaveChannel),
 /* harmony export */   istDayOf: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.istDayOf),
 /* harmony export */   legacyChannelScore: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.legacyChannelScore),
 /* harmony export */   legacyChannelScoreV2Safety: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.legacyChannelScoreV2Safety),
@@ -20507,12 +20461,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   processChannelDialog: () => (/* reexport safe */ _channel_message_promotions_promotion_message_helpers__WEBPACK_IMPORTED_MODULE_5__.processChannelDialog),
 /* harmony export */   promotionErrorToken: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.promotionErrorToken),
 /* harmony export */   rawScore: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.rawScore),
-/* harmony export */   readPickerLogSample: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.readPickerLogSample),
-/* harmony export */   readPickerMode: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.readPickerMode),
 /* harmony export */   readPickerMu: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.readPickerMu),
-/* harmony export */   readPickerScoreTimeoutMs: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.readPickerScoreTimeoutMs),
 /* harmony export */   readPromotionFeatureFlags: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.readPromotionFeatureFlags),
-/* harmony export */   resetPickerModeWarningsForTests: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.resetPickerModeWarningsForTests),
 /* harmony export */   resetPromoteRestartStateForTests: () => (/* reexport safe */ _channel_message_promotions_promotion_engine_BasePromotionEngine__WEBPACK_IMPORTED_MODULE_1__.resetPromoteRestartStateForTests),
 /* harmony export */   resolveAccountDailyCap: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.resolveAccountDailyCap),
 /* harmony export */   resolveChannelHydrationNeed: () => (/* reexport safe */ _channel_state__WEBPACK_IMPORTED_MODULE_6__.resolveChannelHydrationNeed),
@@ -20524,12 +20474,9 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   shouldMatch: () => (/* reexport safe */ _channel_message_promotions_promotion_message_helpers__WEBPACK_IMPORTED_MODULE_5__.shouldMatch),
 /* harmony export */   shouldNotMatch: () => (/* reexport safe */ _channel_message_promotions_promotion_message_helpers__WEBPACK_IMPORTED_MODULE_5__.shouldNotMatch),
 /* harmony export */   shouldRetainPoolCandidate: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.shouldRetainPoolCandidate),
-/* harmony export */   shouldSample: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.shouldSample),
 /* harmony export */   shouldStampPromoteStatsOnBoot: () => (/* reexport safe */ _channel_message_promotions_promotion_engine_BasePromotionEngine__WEBPACK_IMPORTED_MODULE_1__.shouldStampPromoteStatsOnBoot),
-/* harmony export */   summarizePickBatch: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.summarizePickBatch),
 /* harmony export */   survivalRate: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.survivalRate),
 /* harmony export */   toLiveChannelObservation: () => (/* reexport safe */ _channel_state__WEBPACK_IMPORTED_MODULE_6__.toLiveChannelObservation),
-/* harmony export */   v2ChannelScore: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.v2ChannelScore),
 /* harmony export */   v2CountersOf: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.v2CountersOf)
 /* harmony export */ });
 /* harmony import */ var _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ./channel-message-promotions */ "../../packages/tg-channel-state/src/channel-message-promotions/index.ts");
@@ -55403,8 +55350,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "7b440a55c76b9f4085206ce568feebfcb6a14728" : 0;
-    const builtAt =  true ? "2026-11-27T16:17:28.385Z" : 0;
+    const sha =  true ? "8024ddf948717189141e9f0a3582162123c74951" : 0;
+    const builtAt =  true ? "2026-11-29T14:26:36.688Z" : 0;
     return { sha, builtAt };
 }
 
@@ -58920,22 +58867,13 @@ class PromotionEngine extends _tg_channel_state__WEBPACK_IMPORTED_MODULE_17__.Ba
     adapterShouldContinue() {
         return this.promotionActive;
     }
-    /**
-     * Promote clients deliberately optimise the joined-channel working set for
-     * reach: the largest sendable dialogs enter a 300-channel shortlist and
-     * are shuffled each cycle. The shared runner preserves that order while
-     * still enforcing per-mobile blocks and final live safety checks.
-     */
-    getChannelSelectionMode() {
-        return 'source_order';
-    }
-    /** PROMOTE_PROMO_PICKER_MODE switches the picker for promote alone. */
+    /** This engine's app: per-app DM score config, counters and flags. */
     getPromoPickerApp() {
         return 'promote';
     }
     /**
      * loadChannelsForRunner warms intelligenceDocCache over these candidates just before the runner
-     * selects, so the v2 ranked read reuses it instead of a second full batchGet.
+     * selects, so the ranked read reuses it instead of a second full batchGet.
      */
     runnerIntelligenceFromCycleCache() {
         return true;
