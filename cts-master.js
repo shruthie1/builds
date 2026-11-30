@@ -14176,7 +14176,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.connectionManager = exports.CLIENT_BUSY_OTHER_SESSION = void 0;
+exports.connectionManager = exports.CLIENT_BUSY_OTHER_SESSION = exports.POOL_KEY_DEFAULT_CONNECT_REFUSED = void 0;
 exports.unregisterClient = unregisterClient;
 const TelegramManager_1 = __importDefault(__webpack_require__(/*! ../TelegramManager */ "./src/components/Telegram/TelegramManager.ts"));
 const parseError_1 = __webpack_require__(/*! ../../../utils/parseError */ "./src/utils/parseError.ts");
@@ -14187,6 +14187,7 @@ const Helpers_1 = __webpack_require__(/*! telegram/Helpers */ "telegram/Helpers"
 const utils_1 = __webpack_require__(/*! ../../../utils */ "./src/utils/index.ts");
 const channel_category_enum_1 = __webpack_require__(/*! ../../bots/channel-category.enum */ "./src/components/bots/channel-category.enum.ts");
 const isPermanentError_1 = __importDefault(__webpack_require__(/*! ../../../utils/isPermanentError */ "./src/utils/isPermanentError.ts"));
+exports.POOL_KEY_DEFAULT_CONNECT_REFUSED = 'POOL_KEY_DEFAULT_CONNECT_REFUSED';
 exports.CLIENT_BUSY_OTHER_SESSION = 'CLIENT_BUSY_OTHER_SESSION';
 class ConnectionManager {
     constructor() {
@@ -14317,6 +14318,11 @@ class ConnectionManager {
             }
             session = user.session;
             sessionMobile = user.mobile;
+            const verdict = await this.usersService.defaultConnectVerdict(mobile, session);
+            if (!verdict.allow) {
+                this.logger.warn(mobile, `Default connect refused: the users session is the pool key and it is held (${verdict.why})`);
+                throw new Error(`${exports.POOL_KEY_DEFAULT_CONNECT_REFUSED}: pool key of ${mobile.slice(-4).padStart(8, '*')} is held (${verdict.why})`);
+            }
             this.lastSessionUse.set(mobile, { session, at: Date.now() });
         }
         const telegramManager = new TelegramManager_1.default(session, sessionMobile);
@@ -54759,13 +54765,13 @@ class BaseClientService {
                 if (use.busy) {
                     skipUnregister = true;
                     this.logger.log(`health-check kind=skip reason=${use.reason}${use.detail ? ` detail=${use.detail}` : ''} pool=${this.clientType} mobile=${(0, monitor_util_1.maskMobile)(mobile)}`);
-                    return { passed: true, performed: false, reason: `busy:${use.reason}` };
+                    return { passed: false, performed: false, reason: `busy:${use.reason}` };
                 }
                 lease = await this.acquirePoolLease(mobile);
                 if (!lease.ok) {
                     skipUnregister = true;
                     this.logger.log(`health-check kind=skip reason=cms_lease_${lease.reason}${lease.detail ? ` detail=${lease.detail}` : ''} pool=${this.clientType} mobile=${(0, monitor_util_1.maskMobile)(mobile)}`);
-                    return { passed: true, performed: false, reason: `busy:cms_lease_${lease.reason}` };
+                    return { passed: false, performed: false, reason: `busy:cms_lease_${lease.reason}` };
                 }
                 lease.lease?.onLost(() => connection_manager_1.connectionManager.unregisterClient(mobile));
             }
@@ -54795,11 +54801,11 @@ class BaseClientService {
             if (error instanceof Error && error.message.startsWith(connection_manager_1.CLIENT_BUSY_OTHER_SESSION)) {
                 skipUnregister = true;
                 this.logger.log(`health-check kind=skip reason=client_busy pool=${this.clientType} mobile=${(0, monitor_util_1.maskMobile)(mobile)}`);
-                return { passed: true, performed: false, reason: 'client_busy' };
+                return { passed: false, performed: false, reason: 'client_busy' };
             }
             const errorDetails = this.handleError(error, 'Health check failed', mobile);
             this.logger.warn(`Health check failed for ${(0, monitor_util_1.maskMobile)(mobile)}: ${errorDetails.message}`);
-            const permanent = (0, isPermanentError_1.default)(errorDetails);
+            const permanent = (0, isPermanentError_1.default)(errorDetails) && !(0, session_retire_guard_1.isDuplicateKeyCollision)(String(errorDetails.message ?? ''));
             if (permanent) {
                 const reason = await this.buildPermanentAccountReason(`Health check failed: ${errorDetails.message}`, telegramClient);
                 await this.deactivateClient(mobile, reason, { permanent: true, ...(poolSession ? { evidence: { failedSession: poolSession } } : {}) });
@@ -56457,13 +56463,9 @@ class BaseClientService {
     }
     async resolveRotationBackupSession(mobile, activeSession, user, activeClient) {
         const existingBackup = user.session?.trim() || null;
-        let source = null;
         const expiredRow = user.expired === true;
         if (expiredRow) {
-            if (!activeClient)
-                return { backupSession: null, reusedExisting: false };
             this.logger.warn(`users-session kind=backup_expired mobile=${(0, monitor_util_1.maskMobile)(mobile)}: every users row expired; creating a fresh backup on the pool client`);
-            source = activeClient;
         }
         if (!expiredRow && existingBackup && existingBackup !== activeSession) {
             let backupSessionIsLive = false;
@@ -56481,15 +56483,17 @@ class BaseClientService {
                 return { backupSession: existingBackup, reusedExisting: true };
             }
             this.logger.warn(`Existing backup session is not valid for ${(0, monitor_util_1.maskMobile)(mobile)}; creating a fresh backup`);
-            source = activeClient ?? null;
         }
+        if (!activeClient)
+            return { backupSession: null, reusedExisting: false };
+        const source = activeClient;
         this.logger.log(`Creating fresh backup session for ${(0, monitor_util_1.maskMobile)(mobile)}`);
         let backupSession;
         try {
             backupSession = await this.createDistinctSessionString(mobile, [activeSession, existingBackup], 2, 'rotate_session', source);
         }
         catch (error) {
-            throw (0, session_retire_guard_1.withFailedSession)(error, source ? exports.NEW_LOGIN_SESSION : existingBackup ?? activeSession);
+            throw (0, session_retire_guard_1.withFailedSession)(error, exports.NEW_LOGIN_SESSION);
         }
         if (!backupSession) {
             return { backupSession: null, reusedExisting: false };
@@ -56841,7 +56845,7 @@ class BaseClientService {
                 continue;
             }
             const poolDetails = poolError ? (0, parseError_1.parseError)(poolError, `healSession:${(0, monitor_util_1.maskMobile)(mobile)}`, false) : null;
-            if (!poolDetails || !(0, isPermanentError_1.default)(poolDetails)) {
+            if (!poolDetails || !(0, isPermanentError_1.default)(poolDetails) || (0, session_retire_guard_1.isDuplicateKeyCollision)(poolDetails.message)) {
                 const why = poolDetails?.message || 'pool check returned no client (transient or wrong account)';
                 this.logger.warn(`[HealSessions] ${(0, monitor_util_1.maskMobile)(mobile)}: pool check not permanent (${why.split('\n')[0].slice(0, 120)}) — skipped`);
                 results.errors.push({ mobile, error: why, action: 'skipped (pool check not permanent)' });
@@ -57209,13 +57213,20 @@ exports.ClientHelperUtils = ClientHelperUtils;
 
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.CMS_LEASE_HOLDER = exports.CMS_LEASE_RENEW_MS = exports.CMS_LEASE_TTL_MS = void 0;
+exports.CMS_LEASE_HOLDER = exports.LIVE_HOLDER_RECENT_EXPR = exports.LIVE_RECENT_RENEW_MS = exports.CMS_LEASE_RENEW_MS = exports.CMS_LEASE_TTL_MS = void 0;
 exports.acquireCmsPoolLease = acquireCmsPoolLease;
 const os_1 = __webpack_require__(/*! os */ "os");
 const crypto_1 = __webpack_require__(/*! crypto */ "crypto");
 const parked_session_guard_1 = __webpack_require__(/*! ../clients/parked-session-guard */ "./src/components/clients/parked-session-guard.ts");
 exports.CMS_LEASE_TTL_MS = 2 * 60 * 1000;
 exports.CMS_LEASE_RENEW_MS = 60 * 1000;
+exports.LIVE_RECENT_RENEW_MS = 30 * 60 * 1000;
+exports.LIVE_HOLDER_RECENT_EXPR = {
+    $and: [
+        { $eq: ['$holder.kind', 'live'] },
+        { $gt: [{ $ifNull: ['$renewedAt', new Date(0)] }, { $subtract: ['$$NOW', exports.LIVE_RECENT_RENEW_MS] }] },
+    ],
+};
 const DAY_MS = 24 * 60 * 60 * 1000;
 const FLOOD_KEEP_MS = 7 * DAY_MS;
 const EPOCH = new Date(0);
@@ -57276,7 +57287,7 @@ async function acquireCmsPoolLease(db, mobile, opts = {}) {
             if (!isDuplicateKeyError(error))
                 throw error;
         }
-        const before = await withDeadline(coll.findOneAndUpdate({ _id: id, $or: [{ holder: null }, { $expr: { $lte: ['$until', '$$NOW'] } }] }, [
+        const before = await withDeadline(coll.findOneAndUpdate({ _id: id, $or: [{ holder: null }, { $expr: { $and: [{ $lte: ['$until', '$$NOW'] }, { $not: [exports.LIVE_HOLDER_RECENT_EXPR] }] } }] }, [
             {
                 $set: {
                     fence: { $add: [{ $ifNull: ['$fence', 0] }, 1] },
@@ -58420,6 +58431,7 @@ function poolClientDeleteLine(pool, kind, mobile, reason) {
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.checkPoolSessionInUse = checkPoolSessionInUse;
 const parked_session_guard_1 = __webpack_require__(/*! ../clients/parked-session-guard */ "./src/components/clients/parked-session-guard.ts");
+const cms_pool_lease_1 = __webpack_require__(/*! ./cms-pool-lease */ "./src/components/shared/cms-pool-lease.ts");
 async function checkPoolSessionInUse(db, mobile, poolDoc) {
     if (poolDoc?.inUse === true)
         return { busy: true, reason: 'in_use' };
@@ -58433,7 +58445,7 @@ async function checkPoolSessionInUse(db, mobile, poolDoc) {
     let timer;
     try {
         const lease = await Promise.race([
-            db.collection('accountLeases').findOne({ _id: { $in: forms }, holder: { $ne: null }, $expr: { $gt: ['$until', '$$NOW'] } }, { projection: { 'holder.kind': 1 }, maxTimeMS: parked_session_guard_1.PARKED_GUARD_OP_MAX_TIME_MS }),
+            db.collection('accountLeases').findOne({ _id: { $in: forms }, holder: { $ne: null }, $expr: { $or: [{ $gt: ['$until', '$$NOW'] }, cms_pool_lease_1.LIVE_HOLDER_RECENT_EXPR] } }, { projection: { 'holder.kind': 1 }, maxTimeMS: parked_session_guard_1.PARKED_GUARD_OP_MAX_TIME_MS }),
             new Promise((_, reject) => {
                 timer = setTimeout(() => reject(new Error('lease read timed out')), parked_session_guard_1.PARKED_GUARD_DEADLINE_MS);
                 timer.unref?.();
@@ -58473,6 +58485,7 @@ exports.isAccountWideReason = isAccountWideReason;
 exports.isSessionScopedReason = isSessionScopedReason;
 exports.sessionKey = sessionKey;
 exports.sameSessionKey = sameSessionKey;
+exports.isDuplicateKeyCollision = isDuplicateKeyCollision;
 exports.decidePoolRetire = decidePoolRetire;
 exports.withFailedSession = withFailedSession;
 exports.failedSessionOf = failedSessionOf;
@@ -58538,11 +58551,16 @@ function sameSessionKey(a, b) {
     const ka = sessionKey(a);
     return ka !== null && ka === sessionKey(b);
 }
+function isDuplicateKeyCollision(reason) {
+    return typeof reason === 'string' && containsToken(reason, 'AUTH_KEY_DUPLICATED') && !isAccountWideReason(reason);
+}
 function decidePoolRetire(input) {
     if (input.evidence?.operator)
         return { allow: true, why: 'operator' };
     if (isAccountWideReason(input.reason))
         return { allow: true, why: 'not_session_scoped' };
+    if (isDuplicateKeyCollision(input.reason))
+        return { allow: false, why: 'auth_key_duplicated' };
     const scoped = isSessionScopedReason(input.reason);
     if (!scoped && input.evidence?.accountWide)
         return { allow: true, why: 'account_wide_verdict' };
@@ -64328,6 +64346,7 @@ const buffer_client_service_1 = __webpack_require__(/*! ../buffer-clients/buffer
 const promote_client_service_1 = __webpack_require__(/*! ../promote-clients/promote-client.service */ "./src/components/promote-clients/promote-client.service.ts");
 const rich_message_1 = __webpack_require__(/*! ../../utils/rich-message */ "./src/utils/rich-message.ts");
 const monitor_util_1 = __webpack_require__(/*! ../monitor/monitor-util */ "./src/components/monitor/monitor-util.ts");
+const pool_session_in_use_1 = __webpack_require__(/*! ../shared/pool-session-in-use */ "./src/components/shared/pool-session-in-use.ts");
 const session_retire_guard_1 = __webpack_require__(/*! ../shared/session-retire-guard */ "./src/components/shared/session-retire-guard.ts");
 exports.USER_RECENCY_SORT = { updatedAt: -1, _id: 1 };
 function accountLoginHtml(user, mobile) {
@@ -64353,6 +64372,10 @@ let UsersService = UsersService_1 = class UsersService {
     }
     async expireAccount(mobile, reason = 'Account permanently lost (session revoked / banned / deactivated)', roleEvent, evidence) {
         const canonicalMobile = this.canonicalMobile(mobile);
+        if (!evidence?.operator && (0, session_retire_guard_1.isDuplicateKeyCollision)(reason)) {
+            this.logger.warn(`retire-guard kind=refused why=auth_key_duplicated path=expireAccount mobile=${(0, monitor_util_1.maskMobile)(canonicalMobile)}`);
+            return;
+        }
         const ev = this.retireEvidence(canonicalMobile, evidence, reason);
         const sessionScoped = (0, session_retire_guard_1.isSessionScopedReason)(reason);
         const expireAll = !!ev?.operator || (0, session_retire_guard_1.isAccountWideReason)(reason) || (!sessionScoped && !!ev?.accountWide);
@@ -64400,6 +64423,17 @@ let UsersService = UsersService_1 = class UsersService {
                 }
             })(),
         ]);
+    }
+    async defaultConnectVerdict(mobile, session) {
+        const docs = await Promise.all([
+            this.bufferClientService.findOne(mobile, false),
+            this.promoteClientService.findOne(mobile, false),
+        ]);
+        const pool = docs.find((d) => typeof d?.session === 'string' && (0, session_retire_guard_1.sameSessionKey)(d.session, session));
+        if (!pool)
+            return { allow: true };
+        const use = await (0, pool_session_in_use_1.checkPoolSessionInUse)(this.userModel?.db, mobile, pool);
+        return use.busy ? { allow: false, why: `${use.reason}${use.detail ? ` ${use.detail}` : ''}` } : { allow: true };
     }
     async expireSessionRow(mobile, session, reason) {
         const canonicalMobile = this.canonicalMobile(mobile);
@@ -66921,12 +66955,8 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
         try {
             this.logger.log(`Starting raw-user maintenance (limit=${limit}, skip=${skip})`);
             const users = await this.findEligibleUsers(limit, skip);
-            for (const user of users) {
-                if (user.poolOwner)
-                    await this.touchPoolBackup(user);
-                else
-                    await this.updateUser(user);
-            }
+            for (const user of users)
+                await this.updateUser(user);
             this.logger.log(`Completed raw-user maintenance: processed=${users.length}`);
             return { processed: users.length, skipped: false };
         }
@@ -66962,64 +66992,39 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
             this.bufferClientService.findAll(),
             this.promoteClientService.findAll(),
         ]);
-        const poolOf = new Map();
-        for (const [owner, docs] of [['buffer', bufferClients], ['promote', promoteClients]]) {
-            for (const doc of docs) {
-                if (!doc?.mobile)
-                    continue;
-                const entry = poolOf.get(doc.mobile) ?? { owner, sessions: [] };
-                if (doc.session?.trim())
-                    entry.sessions.push(doc.session.trim());
-                poolOf.set(doc.mobile, entry);
-            }
-        }
-        const lifecycleMobiles = [...poolOf.keys()];
-        const poolSessions = [...new Set([...poolOf.values()].flatMap((p) => p.sessions))];
-        this.logger.log(`Raw-user query: pool mobiles on the backup cadence: buffer=${bufferClients.length}, promote=${promoteClients.length}, unique=${lifecycleMobiles.length}`);
+        const lifecycleMobiles = [
+            ...new Set([...bufferClients, ...promoteClients]
+                .map((client) => client.mobile)
+                .filter((mobile) => Boolean(mobile))),
+        ];
+        const poolMobiles = new Set(lifecycleMobiles);
+        this.logger.log(`Raw-user query excludes lifecycle pool mobiles: buffer=${bufferClients.length}, promote=${promoteClients.length}, unique=${lifecycleMobiles.length}`);
         const rows = await this.usersService.executeQuery({
             expired: false,
             updatedAt: { $lt: weekAgo },
+            ...(lifecycleMobiles.length ? { mobile: { $nin: lifecycleMobiles } } : {}),
             $or: [
+                { createdAt: { $gt: monthAgo }, updatedAt: { $lt: weekAgo } },
                 {
-                    ...(lifecycleMobiles.length ? { mobile: { $nin: lifecycleMobiles } } : {}),
-                    $or: [
-                        { createdAt: { $gt: monthAgo }, updatedAt: { $lt: weekAgo } },
-                        {
-                            createdAt: { $lte: monthAgo, $gt: threeMonthsAgo },
-                            updatedAt: { $lt: monthAgo },
-                        },
-                        {
-                            createdAt: { $lte: threeMonthsAgo },
-                            updatedAt: { $lte: threeMonthsAgo },
-                        },
-                    ],
+                    createdAt: { $lte: monthAgo, $gt: threeMonthsAgo },
+                    updatedAt: { $lt: monthAgo },
                 },
-                ...(lifecycleMobiles.length ? [{ mobile: { $in: lifecycleMobiles }, session: { $nin: [...poolSessions, '', null] } }] : []),
+                {
+                    createdAt: { $lte: threeMonthsAgo },
+                    updatedAt: { $lte: threeMonthsAgo },
+                },
             ],
             maintenanceRetryAt: { $not: { $gt: now } },
             maintenanceFailures: { $not: { $gte: MAX_MAINTENANCE_FAILURES } },
         }, { mobile: 1, updatedAt: -1, _id: 1 }, (skip + limit) * DUPLICATE_DOC_OVERFETCH, 0);
         const seenMobiles = new Set();
         const representatives = [];
-        let poolKeyRows = 0;
         for (const row of rows) {
-            if (seenMobiles.has(row.mobile))
+            if (seenMobiles.has(row.mobile) || poolMobiles.has(row.mobile))
                 continue;
-            const pool = poolOf.get(row.mobile);
-            if (pool) {
-                if (!row.session?.trim() || pool.sessions.some((s) => (0, session_retire_guard_1.sameSessionKey)(s, row.session))) {
-                    poolKeyRows++;
-                    continue;
-                }
-                seenMobiles.add(row.mobile);
-                representatives.push({ ...row, poolOwner: pool.owner, poolSession: pool.sessions[0] ?? "" });
-                continue;
-            }
             seenMobiles.add(row.mobile);
             representatives.push(row);
         }
-        if (poolKeyRows)
-            this.logger.log(`Raw-user query: ${poolKeyRows} pool users rows hold the pool key; not touched`);
         return representatives.slice(skip, skip + limit);
     }
     maintenanceRetryDelayMs(failures) {
@@ -67108,43 +67113,6 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
         finally {
             if (manager)
                 await components_1.connectionManager.unregisterClient(user.mobile);
-            await (0, Helpers_1.sleep)(2000);
-        }
-    }
-    async touchPoolBackup(row) {
-        const mobile = row.mobile;
-        const m = `****${String(mobile).slice(-4)}`;
-        if (components_1.connectionManager.hasClient(mobile)) {
-            this.logger.log(`users-session kind=backup_touch_skipped mobile=${m} why=client_open`);
-            return;
-        }
-        const owner = row.poolOwner === 'promote' ? this.promoteClientService : this.bufferClientService;
-        try {
-            const live = await owner.touchBackupKey(mobile, row.session);
-            if (!live) {
-                await this.recordMaintenanceFailure(row);
-                this.logger.warn(`users-session kind=backup_touch_inconclusive mobile=${m} pool=${row.poolOwner}`);
-                return;
-            }
-            await this.usersService.updateByFilter({ tgId: row.tgId, session: row.session }, { maintenanceFailures: 0, maintenanceRetryAt: null });
-            this.logger.log(`users-session kind=backup_touched mobile=${m} pool=${row.poolOwner}`);
-        }
-        catch (error) {
-            const details = (0, utils_1.parseError)(error, `Backup keepalive failed for ${m}`, false);
-            const raw = error;
-            const errorText = [details.message, raw?.errorMessage, raw?.message].filter((t) => typeof t === 'string').join(' ');
-            const dead = ((0, session_retire_guard_1.isSessionScopedReason)(errorText) || (0, session_retire_guard_1.isAccountWideReason)(errorText) || MAINTENANCE_DEAD_CODES.some((code) => (0, session_retire_guard_1.containsToken)(errorText, code)))
-                && !(0, session_retire_guard_1.containsToken)(errorText, 'INPUT_USER_DEACTIVATED') && !(0, session_retire_guard_1.containsToken)(errorText, 'AUTH_KEY_DUPLICATED');
-            if (dead) {
-                await this.usersService.expireSessionRow(mobile, row.session, `Backup keepalive: ${details.message.substring(0, 160)}`);
-                owner.scheduleBackupRecreate(mobile, row.session, row.poolSession);
-                this.logger.warn(`users-session kind=backup_dead mobile=${m} pool=${row.poolOwner}: row expired, fresh backup queued`);
-            }
-            else {
-                await this.recordMaintenanceFailure(row);
-            }
-        }
-        finally {
             await (0, Helpers_1.sleep)(2000);
         }
     }
