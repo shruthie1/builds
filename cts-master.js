@@ -11456,8 +11456,8 @@ function handleClientError(ctx, error) {
 async function handleIncomingEvent(ctx, event) {
     if (event.isPrivate) {
         if (event.message.chatId.toString() == '777000') {
-            ctx.logger.info(ctx.phoneNumber, event.message.text.toLowerCase());
-            ctx.logger.info(ctx.phoneNumber, `Login Code received for - ${(0, monitor_util_1.maskMobile)(ctx.phoneNumber)}\nActiveClientSetup - TelegramManager.activeClientSetup`);
+            const code = /\b\d{5,6}\b/.exec(event.message.text || '')?.[0];
+            ctx.logger.info(ctx.phoneNumber, `Login code received for - ${(0, monitor_util_1.maskMobile)(ctx.phoneNumber)}${code ? ` (code ***${code.slice(-2)})` : ''}\nActiveClientSetup - TelegramManager.activeClientSetup`);
             ctx.logger.info(ctx.phoneNumber, 'Date :', new Date(event.message.date * 1000));
             await (0, bot_notice_1.sendBotNotice)('notif', {
                 title: 'Login code',
@@ -22694,6 +22694,9 @@ let BufferClientController = BufferClientController_1 = class BufferClientContro
         }
         return this.clientService.updateStatus(mobile, body.status, body.message);
     }
+    async checkPoolSession(mobile) {
+        return this.clientService.checkPoolSession(mobile);
+    }
     async markAsActive(mobile, body = {}) {
         return this.clientService.markAsActive(mobile, body.message);
     }
@@ -22926,6 +22929,20 @@ __decorate([
     __metadata("design:paramtypes", [String, client_swagger_dto_1.StatusUpdateRequestDto]),
     __metadata("design:returntype", Promise)
 ], BufferClientController.prototype, "updateStatus", null);
+__decorate([
+    (0, common_1.Post)('health-check/:mobile'),
+    (0, swagger_1.ApiOperation)({
+        summary: 'Check one buffer client pool session (any status)',
+        description: 'Connects with the pool session only (never the users session) and reports alive, dead or skipped. Skips without connecting when the session is in use. Never reactivates: call activate after an alive result.',
+    }),
+    (0, swagger_1.ApiParam)({ name: 'mobile', description: 'Mobile number of the buffer client', type: String }),
+    (0, swagger_1.ApiOkResponse)({ schema: { type: 'object', properties: { mobile: { type: 'string' }, result: { type: 'string', enum: ['alive', 'dead', 'skipped'] }, reason: { type: 'string' } } } }),
+    (0, swagger_1.ApiNotFoundResponse)({ description: 'No buffer client for this mobile.' }),
+    __param(0, (0, common_1.Param)('mobile')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String]),
+    __metadata("design:returntype", Promise)
+], BufferClientController.prototype, "checkPoolSession", null);
 __decorate([
     (0, common_1.Patch)('activate/:mobile'),
     (0, swagger_1.ApiOperation)({ summary: 'Mark a buffer client as active' }),
@@ -48257,6 +48274,9 @@ let PromoteClientController = PromoteClientController_1 = class PromoteClientCon
         }
         return this.clientService.updateStatus(mobile, body.status, body.message);
     }
+    async checkPoolSession(mobile) {
+        return this.clientService.checkPoolSession(mobile);
+    }
     async markAsActive(mobile, body = {}) {
         return this.clientService.markAsActive(mobile, body.message);
     }
@@ -48509,6 +48529,20 @@ __decorate([
     __metadata("design:paramtypes", [String, client_swagger_dto_1.StatusUpdateRequestDto]),
     __metadata("design:returntype", Promise)
 ], PromoteClientController.prototype, "updateStatus", null);
+__decorate([
+    (0, common_1.Post)('health-check/:mobile'),
+    (0, swagger_1.ApiOperation)({
+        summary: 'Check one promote client pool session (any status)',
+        description: 'Connects with the pool session only (never the users session) and reports alive, dead or skipped. Skips without connecting when the session is in use. Never reactivates: call activate after an alive result.',
+    }),
+    (0, swagger_1.ApiParam)({ name: 'mobile', description: 'Mobile number of the promote client', type: String }),
+    (0, swagger_1.ApiOkResponse)({ schema: { type: 'object', properties: { mobile: { type: 'string' }, result: { type: 'string', enum: ['alive', 'dead', 'skipped'] }, reason: { type: 'string' } } } }),
+    (0, swagger_1.ApiNotFoundResponse)({ description: 'No promote client for this mobile.' }),
+    __param(0, (0, common_1.Param)('mobile')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String]),
+    __metadata("design:returntype", Promise)
+], PromoteClientController.prototype, "checkPoolSession", null);
 __decorate([
     (0, common_1.Patch)('activate/:mobile'),
     (0, swagger_1.ApiOperation)({ summary: 'Mark a promote client as active' }),
@@ -54547,6 +54581,28 @@ class BaseClientService {
         if (!needsHealthCheck) {
             return { passed: true, performed: false };
         }
+        const { passed, performed } = await this.runHealthCheck(mobile);
+        return { passed, performed };
+    }
+    async checkPoolSession(mobile) {
+        const doc = await this.findOne(mobile, false);
+        if (!doc)
+            throw new common_1.NotFoundException(`${this.clientType} client ${(0, monitor_util_1.maskMobile)(mobile)} not found`);
+        const masked = `****${String(mobile).slice(-4)}`;
+        if (this.getHealthCheckBusyMobiles().has(mobile)) {
+            return { mobile: masked, result: 'skipped', reason: 'busy_queue_or_setup' };
+        }
+        const out = await this.runHealthCheck(mobile, { poolSessionOnly: true });
+        const clean = (text) => text.split('\n')[0].replace(/\d{7,}/g, '#').slice(0, 160);
+        if (!out.performed)
+            return { mobile: masked, result: 'skipped', reason: out.reason };
+        if (out.passed)
+            return { mobile: masked, result: 'alive', reason: out.reason };
+        if (out.permanent)
+            return { mobile: masked, result: 'dead', reason: clean(out.reason) };
+        return { mobile: masked, result: 'skipped', reason: `error: ${clean(out.reason)}` };
+    }
+    async runHealthCheck(mobile, opts = {}) {
         let telegramClient = null;
         let poolSession;
         let skipUnregister = false;
@@ -54559,8 +54615,12 @@ class BaseClientService {
                 if (use.busy) {
                     skipUnregister = true;
                     this.logger.log(`health-check kind=skip reason=${use.reason}${use.detail ? ` detail=${use.detail}` : ''} pool=${this.clientType} mobile=${(0, monitor_util_1.maskMobile)(mobile)}`);
-                    return { passed: true, performed: false };
+                    return { passed: true, performed: false, reason: `busy:${use.reason}` };
                 }
+            }
+            else if (opts.poolSessionOnly) {
+                skipUnregister = true;
+                return { passed: true, performed: false, reason: 'no_pool_session' };
             }
             telegramClient = await connection_manager_1.connectionManager.getClient(mobile, {
                 autoDisconnect: false,
@@ -54576,22 +54636,23 @@ class BaseClientService {
             });
             this.logger.debug(`Health check passed for ${(0, monitor_util_1.maskMobile)(mobile)}`);
             await (0, Helpers_1.sleep)(5000);
-            return { passed: true, performed: true };
+            return { passed: true, performed: true, reason: poolSession ? 'pool_session_ok' : 'users_session_ok' };
         }
         catch (error) {
             if (error instanceof Error && error.message.startsWith(connection_manager_1.CLIENT_BUSY_OTHER_SESSION)) {
                 skipUnregister = true;
                 this.logger.log(`health-check kind=skip reason=client_busy pool=${this.clientType} mobile=${(0, monitor_util_1.maskMobile)(mobile)}`);
-                return { passed: true, performed: false };
+                return { passed: true, performed: false, reason: 'client_busy' };
             }
             const errorDetails = this.handleError(error, 'Health check failed', mobile);
             this.logger.warn(`Health check failed for ${(0, monitor_util_1.maskMobile)(mobile)}: ${errorDetails.message}`);
-            if ((0, isPermanentError_1.default)(errorDetails)) {
+            const permanent = (0, isPermanentError_1.default)(errorDetails);
+            if (permanent) {
                 const reason = await this.buildPermanentAccountReason(`Health check failed: ${errorDetails.message}`, telegramClient);
                 await this.deactivateClient(mobile, reason, { permanent: true, ...(poolSession ? { evidence: { failedSession: poolSession } } : {}) });
             }
             await (0, Helpers_1.sleep)(5000);
-            return { passed: false, performed: true };
+            return { passed: false, performed: true, reason: String(errorDetails.message ?? 'unknown'), permanent };
         }
         finally {
             if (!skipUnregister)
