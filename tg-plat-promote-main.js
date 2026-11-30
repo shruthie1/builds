@@ -21268,15 +21268,19 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   AUTH_KEY_BYTES: () => (/* reexport safe */ _session_auth_key__WEBPACK_IMPORTED_MODULE_3__.AUTH_KEY_BYTES),
 /* harmony export */   CMS_ACQUIRE_DEADLINE_MS: () => (/* reexport safe */ _live_lease_binding__WEBPACK_IMPORTED_MODULE_2__.CMS_ACQUIRE_DEADLINE_MS),
+/* harmony export */   CMS_BLOCK_MEMORY_MS: () => (/* reexport safe */ _lease__WEBPACK_IMPORTED_MODULE_1__.CMS_BLOCK_MEMORY_MS),
 /* harmony export */   CMS_LEASE_WAIT_MS: () => (/* reexport safe */ _lease__WEBPACK_IMPORTED_MODULE_1__.CMS_LEASE_WAIT_MS),
 /* harmony export */   DEFAULT_LIVE_OVERRIDE_ENV: () => (/* reexport safe */ _lease__WEBPACK_IMPORTED_MODULE_1__.DEFAULT_LIVE_OVERRIDE_ENV),
 /* harmony export */   LIVE_ACQUIRE_DEADLINE_MS: () => (/* reexport safe */ _live_lease_binding__WEBPACK_IMPORTED_MODULE_2__.LIVE_ACQUIRE_DEADLINE_MS),
 /* harmony export */   LIVE_ACQUIRE_FAST_DEADLINE_MS: () => (/* reexport safe */ _live_lease_binding__WEBPACK_IMPORTED_MODULE_2__.LIVE_ACQUIRE_FAST_DEADLINE_MS),
+/* harmony export */   LIVE_LEASE_BLOCK_RETRY_MS: () => (/* reexport safe */ _live_lease_binding__WEBPACK_IMPORTED_MODULE_2__.LIVE_LEASE_BLOCK_RETRY_MS),
 /* harmony export */   LIVE_LEASE_RENEW_MS: () => (/* reexport safe */ _lease__WEBPACK_IMPORTED_MODULE_1__.LIVE_LEASE_RENEW_MS),
 /* harmony export */   LIVE_LEASE_TTL_MS: () => (/* reexport safe */ _lease__WEBPACK_IMPORTED_MODULE_1__.LIVE_LEASE_TTL_MS),
 /* harmony export */   LIVE_OVERRIDE_TAG: () => (/* reexport safe */ _lease__WEBPACK_IMPORTED_MODULE_1__.LIVE_OVERRIDE_TAG),
 /* harmony export */   LeaseHeldByCmsError: () => (/* reexport safe */ _live_lease_binding__WEBPACK_IMPORTED_MODULE_2__.LeaseHeldByCmsError),
+/* harmony export */   LeaseUnverifiedError: () => (/* reexport safe */ _live_lease_binding__WEBPACK_IMPORTED_MODULE_2__.LeaseUnverifiedError),
 /* harmony export */   LiveLeaseBinding: () => (/* reexport safe */ _live_lease_binding__WEBPACK_IMPORTED_MODULE_2__.LiveLeaseBinding),
+/* harmony export */   LiveLeaseBlockedError: () => (/* reexport safe */ _live_lease_binding__WEBPACK_IMPORTED_MODULE_2__.LiveLeaseBlockedError),
 /* harmony export */   LiveLeaseKeeper: () => (/* reexport safe */ _lease__WEBPACK_IMPORTED_MODULE_1__.LiveLeaseKeeper),
 /* harmony export */   PARKED_LEASE_TTL_MS: () => (/* reexport safe */ _lease__WEBPACK_IMPORTED_MODULE_1__.PARKED_LEASE_TTL_MS),
 /* harmony export */   PARKED_PASS_DEADLINE_MS: () => (/* reexport safe */ _lease__WEBPACK_IMPORTED_MODULE_1__.PARKED_PASS_DEADLINE_MS),
@@ -21284,6 +21288,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   PREEMPT_WAIT_MS: () => (/* reexport safe */ _lease__WEBPACK_IMPORTED_MODULE_1__.PREEMPT_WAIT_MS),
 /* harmony export */   acquireLiveLease: () => (/* reexport safe */ _lease__WEBPACK_IMPORTED_MODULE_1__.acquireLiveLease),
 /* harmony export */   acquireParkedLease: () => (/* reexport safe */ _lease__WEBPACK_IMPORTED_MODULE_1__.acquireParkedLease),
+/* harmony export */   assertLeaseAllowsConnect: () => (/* reexport safe */ _live_lease_binding__WEBPACK_IMPORTED_MODULE_2__.assertLeaseAllowsConnect),
 /* harmony export */   canonicalMobile: () => (/* reexport safe */ _mobile__WEBPACK_IMPORTED_MODULE_4__.canonicalMobile),
 /* harmony export */   checkParkedLease: () => (/* reexport safe */ _lease__WEBPACK_IMPORTED_MODULE_1__.checkParkedLease),
 /* harmony export */   classifyLiveOverride: () => (/* reexport safe */ _lease__WEBPACK_IMPORTED_MODULE_1__.classifyLiveOverride),
@@ -21321,6 +21326,7 @@ __webpack_require__.r(__webpack_exports__);
 
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   CMS_BLOCK_MEMORY_MS: () => (/* binding */ CMS_BLOCK_MEMORY_MS),
 /* harmony export */   CMS_LEASE_WAIT_MS: () => (/* binding */ CMS_LEASE_WAIT_MS),
 /* harmony export */   DEFAULT_LIVE_OVERRIDE_ENV: () => (/* binding */ DEFAULT_LIVE_OVERRIDE_ENV),
 /* harmony export */   LIVE_LEASE_RENEW_MS: () => (/* binding */ LIVE_LEASE_RENEW_MS),
@@ -21357,7 +21363,9 @@ __webpack_require__.r(__webpack_exports__);
  *   (never disconnects).
  * - A CMS holder (CommonTgService health check / rotation / heal on the pool key) is NEVER overridden and never
  *   failed open over: live waits for it (bounded by CMS_LEASE_WAIT_MS), then reports blockedBy so the caller
- *   does not connect. A renew never waits for it and never disconnects a connected main.
+ *   does not connect. A renew never waits for it; when a renew FINDS it (our lease expired and CMS took it) the
+ *   keeper reports onCmsBlocked so the app disconnects that key (review 2026-11-30 HIGH-3). A store error alone
+ *   never does: only an observed CMS holder.
  */
 /** Parked TTL, counted from acquire: IP probe ≤ 18 s + connect 60 s + work + dispose (pass deadline 6 min). */
 const PARKED_LEASE_TTL_MS = 8 * 60000;
@@ -21368,6 +21376,8 @@ const PREEMPT_WAIT_MS = 60000;
 const PREEMPT_POLL_MS = 2000;
 /** CMS lease TTL is ~2 min (released in finally); a live acquire waits this long for it before giving up. */
 const CMS_LEASE_WAIT_MS = 150000;
+/** How long a CMS sighting is remembered without a fresh read: the CMS TTL (~2 min) plus a margin (review M7). */
+const CMS_BLOCK_MEMORY_MS = 3 * 60000;
 /** True for a CMS (CommonTgService) holder: `app: 'cms'` or `kind: 'cms'`. Its unexpired lease is never taken. */
 function isCmsHolder(holder) {
     if (!holder)
@@ -21581,7 +21591,8 @@ function reportLiveOverride(mobile, where, holder, overrode, env, logger, alert)
 const DEFAULT_LIVE_OVERRIDE_ENV = { hostname: node_os__WEBPACK_IMPORTED_MODULE_0__.hostname, isPidAlive };
 /**
  * Renews a live lease every renewMs. A renew that fails (lease lost, expired or store error) re-acquires
- * with live rules and ADOPTS the returned fence; it never disconnects the live client (review S5).
+ * with live rules and ADOPTS the returned fence. A store error never disconnects the live client (review S5);
+ * a re-acquire that finds CMS on the key calls onCmsBlocked (the caller disconnects, HIGH-3).
  */
 class LiveLeaseKeeper {
     constructor(store, mobile, holder, fence, opts) {
@@ -21589,11 +21600,29 @@ class LiveLeaseKeeper {
         this.inFlight = null;
         this.stopped = false;
         this.cmsBlock = null;
+        this.provenUntil = 0;
+        this.inFlightStartedAt = 0;
+        /** Bumped per step; a step that is no longer current changes nothing when it finally settles. */
+        this.generation = 0;
         this.store = store;
         this.mobile = mobile;
         this.holder = holder;
         this.currentFence = fence;
         this.opts = opts;
+        // A fence handed in was just acquired: proven for one TTL.
+        if (fence !== null)
+            this.markProven(opts.provenFrom ?? this.now());
+    }
+    now() {
+        return (this.opts.now ?? Date.now)();
+    }
+    /** `startedAt` is when the proving write started: a slow reply must not stretch the proof past the stored expiry. */
+    markProven(startedAt) {
+        this.provenUntil = startedAt + (this.opts.ttlMs ?? LIVE_LEASE_TTL_MS);
+    }
+    /** Until when the lease is known to be ours (last successful acquire or renew plus the TTL); 0 = never proven. */
+    get validUntil() {
+        return this.provenUntil;
     }
     get fence() {
         return this.currentFence;
@@ -21616,17 +21645,31 @@ class LiveLeaseKeeper {
     tick() {
         if (this.stopped)
             return Promise.resolve();
-        if (this.inFlight)
+        const stuckMs = this.opts.renewMs ?? LIVE_LEASE_RENEW_MS;
+        if (this.inFlight && this.now() - this.inFlightStartedAt < stuckMs)
             return this.inFlight;
-        this.inFlight = this.renewOrReacquire().finally(() => { this.inFlight = null; });
-        return this.inFlight;
+        if (this.inFlight) {
+            // A store call that never settled must not pin the keeper (and every hold after it) forever.
+            this.opts.logger?.warn(`[lease] live renew for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(this.mobile)} stuck for over ${stuckMs} ms; starting a new one`);
+        }
+        const gen = ++this.generation;
+        this.inFlightStartedAt = this.now();
+        const step = this.renewOrReacquire(gen).finally(() => { if (this.inFlight === step)
+            this.inFlight = null; });
+        this.inFlight = step;
+        return step;
     }
-    async renewOrReacquire() {
+    async renewOrReacquire(gen) {
+        const stale = () => gen !== this.generation;
         const ttlMs = this.opts.ttlMs ?? LIVE_LEASE_TTL_MS;
         if (this.currentFence !== null) {
+            const renewStartedAt = this.now();
             try {
                 if (await this.store.renew(this.mobile, this.holder.owner, this.currentFence, ttlMs)) {
+                    if (stale())
+                        return;
                     this.cmsBlock = null;
+                    this.markProven(renewStartedAt);
                     return;
                 }
             }
@@ -21634,6 +21677,7 @@ class LiveLeaseKeeper {
                 this.opts.logger?.warn(`[lease] renew failed for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(this.mobile)}: ${describe(error)}; re-acquiring`);
             }
         }
+        const acquireStartedAt = this.now();
         const result = await acquireLiveLease(this.store, this.mobile, this.holder, {
             ttlMs,
             preemptWaitMs: this.opts.preemptWaitMs,
@@ -21650,9 +21694,20 @@ class LiveLeaseKeeper {
                 await releaseLease(this.store, this.mobile, this.holder.owner, result.fence);
             return;
         }
+        // A newer step owns the keeper state now; same owner, so a fence landed here is ours and the newer step keeps it.
+        if (stale())
+            return;
         if (result.fence === null && result.blockedBy) {
             this.cmsBlock = result.blockedBy;
-            this.opts.logger?.warn(`[lease] live re-acquire for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(this.mobile)}: held by cms (${result.blockedBy.owner}); not taken, the main stays connected, retry on the next renew`);
+            this.opts.logger?.warn(`[lease] live re-acquire for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(this.mobile)}: held by cms (${result.blockedBy.owner}); lease lost to CMS, the client on this key must disconnect`);
+            if (this.opts.onCmsBlocked) {
+                try {
+                    this.opts.onCmsBlocked(result.blockedBy);
+                }
+                catch (error) {
+                    this.opts.logger?.warn(`[lease] cms takeover handler failed for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(this.mobile)}: ${describe(error)}`);
+                }
+            }
             return;
         }
         if (result.fence === null) {
@@ -21667,6 +21722,7 @@ class LiveLeaseKeeper {
         }
         this.currentFence = result.fence;
         this.cmsBlock = null;
+        this.markProven(acquireStartedAt);
     }
     /**
      * Stop renewing and release. Never throws, and never waits for an in-flight re-acquire (which may be in
@@ -21701,8 +21757,12 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   CMS_ACQUIRE_DEADLINE_MS: () => (/* binding */ CMS_ACQUIRE_DEADLINE_MS),
 /* harmony export */   LIVE_ACQUIRE_DEADLINE_MS: () => (/* binding */ LIVE_ACQUIRE_DEADLINE_MS),
 /* harmony export */   LIVE_ACQUIRE_FAST_DEADLINE_MS: () => (/* binding */ LIVE_ACQUIRE_FAST_DEADLINE_MS),
+/* harmony export */   LIVE_LEASE_BLOCK_RETRY_MS: () => (/* binding */ LIVE_LEASE_BLOCK_RETRY_MS),
 /* harmony export */   LeaseHeldByCmsError: () => (/* binding */ LeaseHeldByCmsError),
+/* harmony export */   LeaseUnverifiedError: () => (/* binding */ LeaseUnverifiedError),
 /* harmony export */   LiveLeaseBinding: () => (/* binding */ LiveLeaseBinding),
+/* harmony export */   LiveLeaseBlockedError: () => (/* binding */ LiveLeaseBlockedError),
+/* harmony export */   assertLeaseAllowsConnect: () => (/* binding */ assertLeaseAllowsConnect),
 /* harmony export */   createAppLiveLeases: () => (/* binding */ createAppLiveLeases),
 /* harmony export */   defaultSleep: () => (/* binding */ defaultSleep),
 /* harmony export */   processLeaseOwner: () => (/* binding */ processLeaseOwner),
@@ -21722,13 +21782,17 @@ __webpack_require__.r(__webpack_exports__);
  * Live-lease wiring for a TelegramManager process (design 2026-11-05-parked-account-responder §4.4 "Live leases", P2).
  *
  * One binding per process. `hold(mobile)` runs before `new TelegramClient`, `release(mobile)` after the
- * client is torn down for good. Live FAILS OPEN: hold never throws, never refuses, and returns within
- * LIVE_ACQUIRE_FAST_DEADLINE_MS whatever the store does (a Mongo outage or hung socket costs boot ~5 s),
- * extended to LIVE_ACQUIRE_DEADLINE_MS only while a PARKED holder is being asked to yield; a failed renew
- * re-acquires and never disconnects.
- * One exception to failing open: a fresh CMS lease (CommonTgService on the pool key). hold waits for it (deadline
- * CMS_ACQUIRE_DEADLINE_MS) and, if it is still held, returns 'cms_held': the caller must not connect (the key would
- * be on two connections: AUTH_KEY_DUPLICATED). An already connected main is never torn down for it.
+ * client is torn down for good. hold never throws and returns within LIVE_ACQUIRE_FAST_DEADLINE_MS, extended to
+ * LIVE_ACQUIRE_DEADLINE_MS while a PARKED holder is asked to yield and to CMS_ACQUIRE_DEADLINE_MS while CMS holds.
+ *
+ * A NEW connect needs proof that CMS is not on the key (CMS connects with the pool key: two connections on one key =
+ * AUTH_KEY_DUPLICATED, then retirement). A store error or a hung store is retried inside the deadline, then the
+ * outcome is 'unverified': the caller does not connect and retries later (review 2026-11-30 MEDIUM-5, M1a).
+ * A fresh CMS lease: hold waits for it, then 'cms_held' (do not connect).
+ *
+ * An already connected main is kept through store errors: a failed renew re-acquires and never disconnects. Only an
+ * OBSERVED CMS holder on the key (our lease expired and CMS took it) drops the keeper and fires onCmsTakeover, so the
+ * app takes its client off the key and reconnects through hold() once the CMS lease clears (HIGH-3).
  * A keeper survives reconnects (cleanupClient + createClient in the same process), so a reconnect never
  * opens a window in which a parked pass could take the account.
  */
@@ -21764,17 +21828,43 @@ function resolvingLeaseStore(resolve) {
         read: (mobile) => get().read(mobile),
     };
 }
+/** Pause between connect retries while the lease blocks a connect (CMS on the key, or the lease unreadable). */
+const LIVE_LEASE_BLOCK_RETRY_MS = 30000;
 /**
- * Thrown by a TelegramManager when hold() returns 'cms_held': CMS is on this auth key right now, so this process must
- * not connect it. Not a Telegram error and not permanent: the account is fine, the connect is retried later.
+ * Thrown by a TelegramManager when hold() does not allow a connect. Not a Telegram error and not permanent: the
+ * account is fine, the connect is retried later. Never retire, swap or count it as an account failure.
  */
-class LeaseHeldByCmsError extends Error {
-    constructor(mobile) {
-        super(`account lease for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(mobile)} is held by cms; not connecting on this key (retry later)`);
-        this.name = 'LeaseHeldByCmsError';
+class LiveLeaseBlockedError extends Error {
+    constructor(mobile, reason, message) {
+        super(message);
+        this.name = 'LiveLeaseBlockedError';
         this.mobile = mobile;
+        this.reason = reason;
     }
 }
+/** hold() returned 'cms_held': CMS is on this auth key right now, so this process must not connect it. */
+class LeaseHeldByCmsError extends LiveLeaseBlockedError {
+    constructor(mobile) {
+        super(mobile, 'cms', `account lease for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(mobile)} is held by cms; not connecting on this key (retry later)`);
+        this.name = 'LeaseHeldByCmsError';
+    }
+}
+/** hold() returned 'unverified': the lease store could not prove CMS is off this key, so this process must not connect. */
+class LeaseUnverifiedError extends LiveLeaseBlockedError {
+    constructor(mobile) {
+        super(mobile, 'unverified', `account lease for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(mobile)} could not be read; not connecting blind on this key (retry later)`);
+        this.name = 'LeaseUnverifiedError';
+    }
+}
+/** The one gate before `new TelegramClient`: throws a LiveLeaseBlockedError unless the outcome allows a connect. */
+function assertLeaseAllowsConnect(mobile, outcome) {
+    if (outcome === 'cms_held')
+        throw new LeaseHeldByCmsError(mobile);
+    if (outcome === 'unverified')
+        throw new LeaseUnverifiedError(mobile);
+}
+/** Store-error retries inside one new-connect hold (bounded further by the deadline). */
+const STORE_RETRY_ATTEMPTS = 3;
 /** Unref'd: a pending preempt poll never keeps the process alive on its own. */
 function defaultSleep(ms) {
     return new Promise((resolve) => {
@@ -21789,8 +21879,13 @@ class LiveLeaseBinding {
         this.pending = new Map();
         this.releasing = new Map();
         this.tokens = new Map();
-        /** Mobiles last seen held by CMS (by an acquire or a keeper). Cleared only when this process holds the lease; a store error never clears it. */
-        this.cmsBlocked = new Map();
+        /**
+         * Why the last connect of a mobile was refused: CMS seen (by an acquire or a keeper) or the lease unreadable.
+         * A CMS mark is cleared when this process holds the lease; a store error never clears it, but it expires after
+         * CMS_BLOCK_MEMORY_MS (review M7), so one old sighting cannot block forever.
+         */
+        this.blocks = new Map();
+        this.takeoverListeners = [];
         this.opts = opts;
     }
     get owner() {
@@ -21803,17 +21898,64 @@ class LiveLeaseBinding {
     fence(mobile) {
         return this.keepers.get(mobile)?.fence ?? null;
     }
+    clock() {
+        return (this.opts.now ?? Date.now)();
+    }
+    mark(mobile, reason, by) {
+        // An unreadable store never downgrades a fresh CMS sighting.
+        if (reason === 'unverified' && this.freshCms(mobile) !== undefined)
+            return;
+        this.blocks.set(mobile, { reason, by, at: this.clock() });
+    }
+    /** The CMS owner last seen on this mobile, if that sighting is still fresh. */
+    freshCms(mobile) {
+        const m = this.blocks.get(mobile);
+        if (!m || m.reason !== 'cms')
+            return undefined;
+        return this.clock() - m.at <= _lease__WEBPACK_IMPORTED_MODULE_2__.CMS_BLOCK_MEMORY_MS ? m.by : undefined;
+    }
+    /** Why the last connect of this mobile was refused, while that is recent; null otherwise (or after a hold succeeded). */
+    blockedReason(mobile) {
+        const m = this.blocks.get(mobile);
+        if (!m || this.clock() - m.at > _lease__WEBPACK_IMPORTED_MODULE_2__.CMS_BLOCK_MEMORY_MS)
+            return null;
+        return m.reason;
+    }
+    /** Register the app's disconnect handler for a CMS takeover of a connected key (HIGH-3). Returns an unsubscribe. */
+    onCmsTakeover(listener) {
+        this.takeoverListeners.push(listener);
+        return () => {
+            const i = this.takeoverListeners.indexOf(listener);
+            if (i >= 0)
+                this.takeoverListeners.splice(i, 1);
+        };
+    }
+    /** A keeper's tick found CMS on its key: drop the keeper (no lease to keep) and tell the app. Never throws. */
+    keeperLostToCms(mobile, keeper, holder) {
+        if (this.keepers.get(mobile) !== keeper)
+            return;
+        this.keepers.delete(mobile);
+        this.mark(mobile, 'cms', holder.owner);
+        // The lease is CMS's: the release finds no matching fence and changes nothing.
+        void keeper.stop().catch(() => undefined);
+        this.opts.logger.warn(`[lease] ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(mobile)}: lease lost to cms (${holder.owner}); disconnecting this key until the CMS lease clears`);
+        for (const listener of [...this.takeoverListeners]) {
+            void Promise.resolve()
+                .then(() => listener(mobile, holder))
+                .catch((error) => this.opts.logger.warn(`[lease] cms takeover listener failed for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(mobile)}: ${String(error)}`));
+        }
+    }
     /**
      * Take (or keep) the live lease for `mobile`. Never throws; bounded by the acquire deadline.
      * A hold that arrives while a release of the same mobile is in flight waits for that release first,
      * so the release can never land on (and drop) the lease this hold takes.
      */
-    hold(mobile) {
+    hold(mobile, holdOpts) {
         if (!mobile)
             return Promise.resolve('no_lease');
         const releasing = this.releasing.get(mobile);
         if (releasing)
-            return releasing.catch(() => undefined).then(() => this.hold(mobile));
+            return releasing.catch(() => undefined).then(() => this.hold(mobile, holdOpts));
         const kept = this.keepers.get(mobile);
         if (kept)
             return this.revalidate(mobile, kept);
@@ -21822,13 +21964,14 @@ class LiveLeaseBinding {
             return inFlight;
         const token = { cancelled: false };
         this.tokens.set(mobile, token);
-        const run = this.acquire(mobile, token).catch((error) => {
-            if (this.cmsBlocked.has(mobile)) {
+        const run = this.acquire(mobile, token, holdOpts).catch((error) => {
+            if (this.freshCms(mobile) !== undefined) {
                 this.opts.logger.warn(`[lease] live hold for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(mobile)} failed unexpectedly; last seen held by cms, not connecting: ${String(error)}`);
                 return 'cms_held';
             }
-            this.opts.logger.warn(`[lease] live hold for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(mobile)} failed unexpectedly, connecting without a lease: ${String(error)}`);
-            return 'no_lease';
+            this.mark(mobile, 'unverified', 'error');
+            this.opts.logger.warn(`[lease] live hold for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(mobile)} failed unexpectedly; lease unverified, not connecting: ${String(error)}`);
+            return 'unverified';
         }).finally(() => { this.pending.delete(mobile); });
         this.pending.set(mobile, run);
         return run;
@@ -21836,9 +21979,9 @@ class LiveLeaseBinding {
     /**
      * A reconnect (hold with a keeper already in place): hold() runs only before a NEW client is built, so re-check
      * the lease first (one renew, or a no-wait re-acquire) instead of trusting the last tick. Bounded by the fast
-     * deadline; a hung or failing store keeps today's fail-open answer ('already_held') unless CMS was already seen.
-     * CMS on the key: 'cms_held' and the keeper stays (its block clears only when a renew or re-acquire succeeds, so
-     * a store error never drops it); the next reconnect asks again. Released meanwhile: 'no_lease', nothing re-taken.
+     * deadline. CMS on the key: the keeper is dropped (keeperLostToCms) and the answer is 'cms_held'.
+     * A hung or failing store: 'already_held' while the lease is still proven ours (last renew + TTL: CMS cannot hold
+     * it), else 'unverified' (MEDIUM-5; the keeper stays). Released meanwhile: 'no_lease', nothing re-taken.
      */
     async revalidate(mobile, keeper) {
         const fastMs = this.opts.acquireDeadlineMs ?? LIVE_ACQUIRE_FAST_DEADLINE_MS;
@@ -21856,14 +21999,18 @@ class LiveLeaseBinding {
         ]);
         if (timer)
             clearT(timer);
-        if (this.keepers.get(mobile) !== keeper)
-            return 'no_lease';
-        const cms = keeper.blockedByCms;
-        if (!cms)
+        if (this.keepers.get(mobile) !== keeper) {
+            const cms = this.freshCms(mobile);
+            if (cms === undefined)
+                return 'no_lease';
+            this.opts.logger.warn(`[lease] hold for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(mobile)}: held by cms (${cms}); not connecting on this key, retry later`);
+            return 'cms_held';
+        }
+        if (keeper.validUntil > this.clock())
             return 'already_held';
-        this.cmsBlocked.set(mobile, cms.owner);
-        this.opts.logger.warn(`[lease] hold for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(mobile)}: held by cms (${cms.owner}); not connecting on this key, retry later`);
-        return 'cms_held';
+        this.mark(mobile, 'unverified', 'store');
+        this.opts.logger.warn(`[lease] hold for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(mobile)}: lease not proven since its TTL lapsed (store unavailable); not connecting on this key, retry later`);
+        return 'unverified';
     }
     /**
      * Stop renewing and release. Never throws. An in-flight hold is cancelled (it stops before its next
@@ -21894,9 +22041,9 @@ class LiveLeaseBinding {
         // Keep what the keeper saw past teardown: a recovery hold during a store outage must still see CMS.
         const cms = keeper.blockedByCms;
         if (cms)
-            this.cmsBlocked.set(mobile, cms.owner);
+            this.mark(mobile, 'cms', cms.owner);
         else if (keeper.fence !== null)
-            this.cmsBlocked.delete(mobile);
+            this.blocks.delete(mobile);
         try {
             await keeper.stop(opts?.final ? { final: true } : undefined);
         }
@@ -21934,14 +22081,16 @@ class LiveLeaseBinding {
             holder.build = fields.build;
         return holder;
     }
-    async acquire(mobile, token) {
+    async acquire(mobile, token, holdOpts) {
         const holder = this.holder();
         const sleep = this.opts.sleep ?? defaultSleep;
         const fastMs = this.opts.acquireDeadlineMs ?? LIVE_ACQUIRE_FAST_DEADLINE_MS;
         const parkedMs = Math.max(fastMs, this.opts.parkedAcquireDeadlineMs ?? LIVE_ACQUIRE_DEADLINE_MS);
-        const cmsWaitMs = this.opts.cmsWaitMs ?? _lease__WEBPACK_IMPORTED_MODULE_2__.CMS_LEASE_WAIT_MS;
+        const cmsWaitMs = Math.max(0, holdOpts?.cmsWaitMs ?? this.opts.cmsWaitMs ?? _lease__WEBPACK_IMPORTED_MODULE_2__.CMS_LEASE_WAIT_MS);
         const cmsMs = Math.max(fastMs, cmsWaitMs + 15000);
+        const pollMs = this.opts.pollMs ?? _lease__WEBPACK_IMPORTED_MODULE_2__.PREEMPT_POLL_MS;
         let cmsSeen = false;
+        let expired = false;
         const now = this.opts.now ?? Date.now;
         const setT = this.opts.setTimeoutFn ?? ((fn, ms) => setTimeout(fn, ms));
         const clearT = this.opts.clearTimeoutFn ?? ((h) => clearTimeout(h));
@@ -21957,33 +22106,51 @@ class LiveLeaseBinding {
                 unref.call(timer);
         };
         const timedOut = new Promise((resolve) => {
-            fireTimeout = () => resolve('timeout');
+            fireTimeout = () => { expired = true; resolve('timeout'); };
             arm(fastMs);
         });
-        const acquiring = (0,_lease__WEBPACK_IMPORTED_MODULE_2__.acquireLiveLease)(this.opts.store, mobile, holder, {
+        const stop = () => token.cancelled || expired;
+        const once = () => (0,_lease__WEBPACK_IMPORTED_MODULE_2__.acquireLiveLease)(this.opts.store, mobile, holder, {
             ttlMs: this.opts.ttlMs ?? _lease__WEBPACK_IMPORTED_MODULE_2__.LIVE_LEASE_TTL_MS,
             preemptWaitMs: this.opts.preemptWaitMs ?? _lease__WEBPACK_IMPORTED_MODULE_2__.PREEMPT_WAIT_MS,
-            pollMs: this.opts.pollMs ?? _lease__WEBPACK_IMPORTED_MODULE_2__.PREEMPT_POLL_MS,
+            pollMs,
             sleep,
-            isStopped: () => token.cancelled,
+            isStopped: stop,
             overrideEnv: env,
             // Only a parked holder earns the long wait: re-arm the deadline to parkedMs from the start of hold.
             onParkedWait: () => {
+                if (expired)
+                    return;
                 if (timer)
                     clearT(timer);
-                deadlineMs = parkedMs;
-                arm(Math.max(0, parkedMs - (now() - startedAt)));
+                deadlineMs = Math.max(deadlineMs, parkedMs);
+                arm(Math.max(0, deadlineMs - (now() - startedAt)));
             },
             cmsWaitMs,
             // A CMS holder: re-arm to the CMS deadline. Whatever happens next, this hold never connects without the lease.
             onCmsWait: () => {
                 cmsSeen = true;
+                if (expired)
+                    return;
                 if (timer)
                     clearT(timer);
                 deadlineMs = Math.max(deadlineMs, cmsMs);
                 arm(Math.max(0, deadlineMs - (now() - startedAt)));
             },
         });
+        // MEDIUM-5: a store error is retried inside the deadline; it never becomes a blind connect.
+        const acquiring = (async () => {
+            let result = await once();
+            for (let attempt = 1; attempt < STORE_RETRY_ATTEMPTS; attempt += 1) {
+                if (result.fence !== null || result.blockedBy || result.stopped || stop())
+                    return result;
+                await sleep(pollMs);
+                if (stop())
+                    return result;
+                result = await once();
+            }
+            return result;
+        })();
         const first = await Promise.race([acquiring, timedOut]);
         if (timer)
             clearT(timer);
@@ -21997,26 +22164,34 @@ class LiveLeaseBinding {
             }
             return 'no_lease';
         }
-        const blockedBy = first !== 'timeout' && first.fence === null ? first.blockedBy : undefined;
-        if (blockedBy)
-            this.cmsBlocked.set(mobile, blockedBy.owner);
-        else if (first === 'timeout' && cmsSeen)
-            this.cmsBlocked.set(mobile, 'cms');
-        else if (first !== 'timeout' && first.fence !== null)
-            this.cmsBlocked.delete(mobile);
-        // A store error or timeout before the lease is taken, on a mobile last seen held by CMS: still held.
-        const knownCms = !blockedBy && (first === 'timeout' || first.fence === null) ? this.cmsBlocked.get(mobile) : undefined;
-        if ((first === 'timeout' && cmsSeen) || blockedBy || knownCms !== undefined) {
-            // Never fail open over a CMS lease. No keeper: the next hold (a later connect) asks again.
-            const by = blockedBy ? `cms ${blockedBy.owner}` : knownCms !== undefined ? `cms ${knownCms} (last seen; store unavailable)` : 'cms';
-            this.opts.logger.warn(`[lease] live acquire for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(mobile)}: held by ${by} after ${now() - startedAt} ms; not connecting on this key`);
+        const ms = now() - startedAt;
+        if (first === 'timeout' || first.fence === null) {
+            // No lease taken. Never connect: CMS on the key, or no proof it is not (M1a: a late CMS answer counts).
             if (first === 'timeout') {
                 token.cancelled = true;
-                void acquiring.then((late) => (late.fence !== null ? this.releaseLate(mobile, token, holder.owner, late.fence) : undefined)).catch(() => undefined);
+                void acquiring.then((late) => {
+                    if (late.blockedBy)
+                        this.mark(mobile, 'cms', late.blockedBy.owner);
+                    return late.fence !== null ? this.releaseLate(mobile, token, holder.owner, late.fence) : undefined;
+                }).catch(() => undefined);
             }
-            return 'cms_held';
+            const blockedBy = first !== 'timeout' ? first.blockedBy : undefined;
+            if (blockedBy)
+                this.mark(mobile, 'cms', blockedBy.owner);
+            else if (cmsSeen)
+                this.mark(mobile, 'cms', 'cms');
+            const cms = this.freshCms(mobile);
+            if (cms !== undefined) {
+                this.opts.logger.warn(`[lease] live acquire for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(mobile)}: held by cms ${cms}${blockedBy || cmsSeen ? '' : ' (last seen; store unavailable)'} after ${ms} ms; not connecting on this key`);
+                return 'cms_held';
+            }
+            this.mark(mobile, 'unverified', 'store');
+            const why = first === 'timeout' ? `unverified after ${deadlineMs} ms (store hung)` : `unverified (${first.error ?? 'store error'})`;
+            this.opts.logger.warn(`[lease] live acquire for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(mobile)} ${why}; not connecting on this key, retry later`);
+            return 'unverified';
         }
-        const keeper = new _lease__WEBPACK_IMPORTED_MODULE_2__.LiveLeaseKeeper(this.opts.store, mobile, holder, first === 'timeout' ? null : first.fence, {
+        this.blocks.delete(mobile);
+        const keeper = new _lease__WEBPACK_IMPORTED_MODULE_2__.LiveLeaseKeeper(this.opts.store, mobile, holder, first.fence, {
             ttlMs: this.opts.ttlMs,
             renewMs: this.opts.renewMs ?? _lease__WEBPACK_IMPORTED_MODULE_2__.LIVE_LEASE_RENEW_MS,
             preemptWaitMs: this.opts.preemptWaitMs,
@@ -22027,30 +22202,12 @@ class LiveLeaseBinding {
             clearIntervalFn: this.opts.clearIntervalFn,
             alert: this.opts.alert,
             overrideEnv: env,
+            now: this.opts.now,
+            provenFrom: startedAt,
+            onCmsBlocked: (by) => this.keeperLostToCms(mobile, keeper, by),
         });
         this.keepers.set(mobile, keeper);
         keeper.start();
-        if (first === 'timeout') {
-            this.opts.logger.warn(`[lease] live acquire for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(mobile)} timed_out after ${deadlineMs} ms; connecting without a lease`);
-            // The acquire keeps running. When it lands, let the keeper adopt it (same owner keeps the fence),
-            // or release it if this mobile was released meanwhile, so no lease is orphaned until its TTL.
-            void acquiring.then(async (late) => {
-                if (late.fence === null)
-                    return;
-                if (late.overrode)
-                    (0,_lease__WEBPACK_IMPORTED_MODULE_2__.reportLiveOverride)(mobile, 'acquire', holder, late.overrode, env, this.opts.logger, this.opts.alert);
-                if (this.keepers.get(mobile) === keeper)
-                    await keeper.tick();
-                else
-                    await this.releaseLate(mobile, token, holder.owner, late.fence);
-            }).catch(() => undefined);
-            return 'timed_out';
-        }
-        const ms = now() - startedAt;
-        if (first.fence === null) {
-            this.opts.logger.warn(`[lease] live acquire for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(mobile)} proceeded without a lease (${first.error ?? 'store error'}); renew retries`);
-            return 'no_lease';
-        }
         if (first.overrode) {
             const cls = (0,_lease__WEBPACK_IMPORTED_MODULE_2__.reportLiveOverride)(mobile, 'acquire', holder, first.overrode, env, this.opts.logger, this.opts.alert);
             if (cls === 'parked') {
@@ -22074,6 +22231,7 @@ function createAppLiveLeases(opts) {
         holder: () => ({ app: opts.app, clientId: opts.clientId(), build: opts.build() }),
         logger: opts.logger,
         alert: opts.alert,
+        sleep: opts.sleep,
     });
 }
 
@@ -51975,6 +52133,8 @@ class HealthMonitor {
             logger.warn(`No Telegram manager found for: ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_17__.maskMobile)(mobile)}, attempting recovery...`);
             const recovered = await this.recoverMissingTelegramManager(mobile, updatedDetails);
             if (!recovered) {
+                if (this.leaseBlocked(mobile))
+                    return;
                 throw new Error(`Failed to recover Telegram manager for ${mobile}`);
             }
             return; // Skip further checks for this cycle, let it stabilize
@@ -51983,9 +52143,17 @@ class HealthMonitor {
             logger.warn(`Telegram manager for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_17__.maskMobile)(mobile)} is destroyed, attempting recovery...`);
             const recovered = await this.recoverMissingTelegramManager(mobile, updatedDetails);
             if (!recovered) {
+                if (this.leaseBlocked(mobile))
+                    return;
                 throw new Error(`Failed to recover destroyed Telegram manager for ${mobile}`);
             }
             return; // Skip further checks for this cycle, let the recreated client stabilize.
+        }
+        // HIGH-3 / M3: the manager is waiting for the live lease (CMS on the key) and retries on its own. A second
+        // client from here would race it onto the same key.
+        if (telegramManager.awaitingLease) {
+            logger.info(`Telegram manager for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_17__.maskMobile)(mobile)} is waiting for the live lease (${telegramManager.awaitingLease}); skipping this cycle`);
+            return;
         }
         try {
             const connectionAction = this.getRecoveryAction(recoveryPlan, `telegram.connection.${mobile}`);
@@ -52780,6 +52948,17 @@ class HealthMonitor {
     /**
      * Attempts to recover a missing Telegram manager for a mobile
      */
+    /**
+     * A recovery that failed because the live lease refused the connect (CMS on the key, or the lease unreadable) is not
+     * an account failure: keep the mobile and let the next cycle retry. Never remove or swap it for this (review M3).
+     */
+    leaseBlocked(mobile) {
+        const reason = this.telegramService.leaseBlockedReason?.(mobile) ?? null;
+        if (!reason)
+            return false;
+        logger.warn(`Recovery for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_17__.maskMobile)(mobile)} refused by the live lease (${reason}); keeping the mobile, the next cycle retries`);
+        return true;
+    }
     async recoverMissingTelegramManager(mobile, clientDetails, maxRetries = this.config.maxRetryAttempts) {
         logger.info(`Attempting to recover Telegram manager for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_17__.maskMobile)(mobile)}...`);
         for (let attempt = 1; attempt <= maxRetries; attempt++) {
@@ -53795,7 +53974,11 @@ class MobileManager {
             (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_4__.parseError)(error, `refill connect failed for ${mobile}`, false);
         }
         try {
-            if (!connected) {
+            if (connected === 'lease_blocked') {
+                // Not an account failure (CMS on the key, or the lease store unreadable): keep the slot; the health monitor retries.
+                logger.warn(`refill_lease_blocked | mobile=${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_8__.maskMobile)(mobile)} | kept in its slot, health monitor retries`);
+            }
+            else if (!connected) {
                 // F1: no zombie slot. It would block later refills as `full` and count toward keepLastMobile.
                 if (this.clientsMap.has(mobile))
                     await this.removeClient(mobile);
@@ -55541,8 +55724,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "98bf5cf6d5b09e756abe01b0c47cd6243d59b9fe" : 0;
-    const builtAt =  true ? "2026-11-30T10:06:42.574Z" : 0;
+    const sha =  true ? "4f2126d78ce84fb7566e028da36d56a8189da1fa" : 0;
+    const builtAt =  true ? "2026-11-30T12:29:07.784Z" : 0;
     return { sha, builtAt };
 }
 
@@ -63134,6 +63317,16 @@ class TelegramManager {
         this.updateChannelsInterval = null;
         this.connectionCheckInterval = null;
         this.isReconnecting = false;
+        /** Why the last createClient was refused by the live lease ('cms' / 'unverified'); null after a connect. */
+        this.lastLeaseBlock = null;
+        /** A reconnect waiting for the lease (CMS on the key, or unreadable): retried every LIVE_LEASE_BLOCK_RETRY_MS. */
+        this.leaseRetryTimer = null;
+        /** A CMS takeover landed during a reconnect: run one more reconnect after it (HIGH-3). */
+        this.cmsSuspendPending = false;
+        /** Promotion was running when a reconnect hit a lease block: resume it on the retry that connects. */
+        this.resumePromotionAfterLease = false;
+        /** Off the key for the live lease (CMS takeover or a lease-blocked reconnect) until a reconnect connects. */
+        this.leaseWaiting = false;
         this.reconnectionAttempts = 0;
         this.lastReconnectionTime = 0;
         this.runtimeRecovery = null;
@@ -63370,7 +63563,8 @@ class TelegramManager {
         logger.info(`[Session] Persisted fallback oldest session onto promote client doc for ${this.clientDetails.mobile}`);
         return fallbackSession;
     }
-    async createClient(handler = true) {
+    async createClient(handler = true, holdOpts) {
+        this.lastLeaseBlock = null;
         try {
             const resolvedSession = await this.resolveSessionString();
             if (!this.sessionString) {
@@ -63391,11 +63585,9 @@ class TelegramManager {
             // Home-DC address family: decided once per process per DC (first build) and reused by every
             // createClient (boot + reconnect), so a rebuild never changes the family. TG_IP_FAMILY overrides.
             const { params: clientParams } = await (0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_31__.applyDcIpFamily)(this.stringSession, config.params, this.clientDetails.mobile);
-            // Live lease before the connect (P2). Never throws; bounded; a reconnect keeps the existing lease.
-            // 'cms_held': CMS is on this key right now. Never connect it (AUTH_KEY_DUPLICATED); the caller retries later.
-            if (await _a.liveLeases.hold(this.clientDetails.mobile) === 'cms_held') {
-                throw new _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_22__.LeaseHeldByCmsError(this.clientDetails.mobile);
-            }
+            // Live lease before the connect (P2). Bounded; a reconnect keeps the existing lease.
+            // CMS on this key, or no proof it is not: never connect (AUTH_KEY_DUPLICATED); the caller retries later.
+            (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_22__.assertLeaseAllowsConnect)(this.clientDetails.mobile, await _a.liveLeases.hold(this.clientDetails.mobile, holdOpts));
             // Create new client with reused session
             this.client = new telegram__WEBPACK_IMPORTED_MODULE_0__.TelegramClient(this.stringSession, this.apiId, this.apiHash, clientParams);
             this.client.setLogLevel(telegram_extensions_Logger__WEBPACK_IMPORTED_MODULE_2__.LogLevel.ERROR);
@@ -63558,8 +63750,9 @@ class TelegramManager {
             return this.client;
         }
         catch (error) {
-            if (error instanceof _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_22__.LeaseHeldByCmsError) {
+            if (error instanceof _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_22__.LiveLeaseBlockedError) {
                 // No client was built: not a Telegram failure, nothing to retire. The caller retries this mobile later.
+                this.lastLeaseBlock = error.reason;
                 logger.warn(error.message);
                 return null;
             }
@@ -63609,16 +63802,81 @@ class TelegramManager {
             return false;
         }
     }
+    /** The live lease is holding this mobile's reconnect back ('cms' / 'unverified'); null when not waiting on it. */
+    get awaitingLease() {
+        if (this.isDestroyed)
+            return null;
+        // Only while something will retry: a stale flag must never hide a dead manager from the health monitor.
+        if (this.leaseRetryTimer || this.cmsSuspendPending || (this.leaseWaiting && this.isReconnecting))
+            return this.lastLeaseBlock ?? 'cms';
+        return null;
+    }
+    /**
+     * HIGH-3: CMS holds this mobile's key (our lease expired and CMS took it). Two connections on one key =
+     * AUTH_KEY_DUPLICATED, then retirement: take the client off the key now and reconnect through createClient,
+     * whose hold waits for the CMS lease to clear (retried while it stays blocked). Never throws.
+     */
+    async suspendForCms() {
+        if (this.isDestroyed)
+            return;
+        logger.warn(`${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_31__.maskMobile)(this.clientDetails.mobile)}: CMS holds this key; disconnecting until the CMS lease clears`);
+        // Visible to the health monitor for the whole wait, including the reconnect's own hold (no second connection).
+        this.leaseWaiting = true;
+        if (this.isReconnecting) {
+            // The reconnect in flight may already be past its hold: run one more after it.
+            this.cmsSuspendPending = true;
+            return;
+        }
+        await this.reconnect({ leaseRetry: true });
+    }
+    /** Take the client off the key without reconnecting (rate-limited lease wait). Keeps the promotion resume intent. */
+    async takeOffKeyForLease() {
+        if (this.isReconnecting)
+            return;
+        this.isReconnecting = true;
+        try {
+            this.liveMap.clear();
+            this.routeStateMap.clear();
+            if (await this.detachClientBoundServices())
+                this.resumePromotionAfterLease = true;
+            await this.cleanupClient();
+        }
+        catch (error) {
+            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_8__.parseError)(error, `${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_31__.maskMobile)(this.clientDetails.mobile)}: failed to take the client off the key`);
+        }
+        finally {
+            this.isReconnecting = false;
+        }
+    }
+    scheduleLeaseRetry() {
+        if (this.isDestroyed || this.leaseRetryTimer)
+            return;
+        const timer = setTimeout(() => {
+            this.leaseRetryTimer = null;
+            void this.reconnect({ leaseRetry: true }).catch((error) => (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_8__.parseError)(error, `${this.clientDetails.mobile}: lease retry reconnect failed`));
+        }, _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_22__.LIVE_LEASE_BLOCK_RETRY_MS);
+        timer.unref?.();
+        this.leaseRetryTimer = timer;
+    }
     async reconnect(options = {}) {
         if (this.isReconnecting || this.isDestroyed)
             return;
+        if (this.leaseRetryTimer) {
+            clearTimeout(this.leaseRetryTimer);
+            this.leaseRetryTimer = null;
+        }
         // Check rate limiting
         if (Date.now() < this.rateLimitedUntil) {
             logger.info(`${this.clientDetails.mobile}: Rate limited, waiting before reconnection...`);
+            if (this.leaseWaiting) {
+                // Our lease is gone: the cooldown delays the reconnect, never the disconnect from the key.
+                await this.takeOffKeyForLease();
+                this.scheduleLeaseRetry();
+            }
             return;
         }
-        // Check reconnection attempts
-        if (this.reconnectionAttempts >= MAX_RECONNECTION_ATTEMPTS) {
+        // Check reconnection attempts (a lease wait is not a failed attempt)
+        if (!options.leaseRetry && this.reconnectionAttempts >= MAX_RECONNECTION_ATTEMPTS) {
             const timeSinceLastReconnection = Date.now() - this.lastReconnectionTime;
             if (timeSinceLastReconnection < RECONNECTION_DELAY * 2) {
                 logger.info(`${this.clientDetails.mobile}: Too many reconnection attempts, waiting...`);
@@ -63627,23 +63885,35 @@ class TelegramManager {
             this.reconnectionAttempts = 0;
         }
         this.isReconnecting = true;
-        this.reconnectionAttempts++;
+        if (!options.leaseRetry)
+            this.reconnectionAttempts++;
         this.lastReconnectionTime = Date.now();
         try {
             logger.info(`${this.clientDetails.mobile}: Attempting to reconnect (attempt ${this.reconnectionAttempts})...`);
             // Clear liveMap before reconnecting
             this.liveMap.clear();
             this.routeStateMap.clear();
-            const resumePromotion = await this.detachClientBoundServices();
+            const resumePromotion = (await this.detachClientBoundServices()) || this.resumePromotionAfterLease;
             await this.cleanupClient();
             await (0,telegram_Helpers__WEBPACK_IMPORTED_MODULE_27__.sleep)(RECONNECTION_DELAY);
             const newClient = await this.createClient();
             if (!newClient) {
+                if (this.lastLeaseBlock) {
+                    this.leaseWaiting = true;
+                    // CMS on the key (or the lease unreadable): not a failure; try again once the lease may have cleared.
+                    logger.warn(`${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_31__.maskMobile)(this.clientDetails.mobile)}: reconnect waits for the lease (${this.lastLeaseBlock}); retry in ${_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_22__.LIVE_LEASE_BLOCK_RETRY_MS} ms`);
+                    this.resumePromotionAfterLease = resumePromotion;
+                    this.scheduleLeaseRetry();
+                    return;
+                }
+                this.leaseWaiting = false;
                 logger.error(`${this.clientDetails.mobile}: Reconnection failed - createClient returned null`);
                 return;
             }
             logger.info(`${this.clientDetails.mobile}: Successfully reconnected`);
             this.reconnectionAttempts = 0;
+            this.resumePromotionAfterLease = false;
+            this.leaseWaiting = false;
             if (resumePromotion && this.promoterInstance) {
                 await this.promoterInstance.startPromotion();
             }
@@ -63657,6 +63927,7 @@ class TelegramManager {
             this.startRouteConversionReconciler();
         }
         catch (error) {
+            this.leaseWaiting = false; // not a lease wait any more: the health monitor owns recovery
             (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_8__.parseError)(error, `${this.clientDetails.mobile}: Reconnection failed`);
             if (error instanceof telegram__WEBPACK_IMPORTED_MODULE_0__.errors.FloodWaitError) {
                 this.rateLimitedUntil = Date.now() + error.seconds * 1000;
@@ -63670,6 +63941,11 @@ class TelegramManager {
         }
         finally {
             this.isReconnecting = false;
+            if (this.cmsSuspendPending && !this.isDestroyed) {
+                // HIGH-3: a CMS takeover landed during this reconnect; it may have connected past the hold. Go again.
+                this.cmsSuspendPending = false;
+                void this.reconnect({ leaseRetry: true }).catch((error) => (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_8__.parseError)(error, `${this.clientDetails.mobile}: reconnect after CMS takeover failed`));
+            }
         }
     }
     async recoverRuntime() {
@@ -63928,6 +64204,13 @@ class TelegramManager {
     async destroy() {
         try {
             this.isDestroyed = true;
+            this.cmsSuspendPending = false;
+            this.resumePromotionAfterLease = false;
+            this.leaseWaiting = false;
+            if (this.leaseRetryTimer) {
+                clearTimeout(this.leaseRetryTimer);
+                this.leaseRetryTimer = null;
+            }
             const mobile = this.clientDetails?.mobile;
             logger.info(`${mobile}: Disposing TelegramManager instance...`);
             // Stop this mobile's delayed timers (its records stay in Redis for the next owner of the mobile).
@@ -64969,8 +65252,9 @@ TelegramManager.activeInstances = new Map();
 /**
  * Live leases on the promote mobiles this process loads (parked responder P2, design 2026-11-05 §4.4):
  * taken right before `new TelegramClient`, renewed every 2 min, kept across reconnects (cleanupClient +
- * createClient), released in destroy(). FAILS OPEN: never blocks or disconnects a client. Static so
- * tests can swap it.
+ * createClient), released in destroy(). A new connect needs the lease (CMS on the key or an unreadable store: no
+ * client, retried). A connected client survives store errors; a renew that finds CMS on the key fires
+ * onCmsTakeover -> suspendForCms (review 2026-11-30 HIGH-3). Static so tests can swap it.
  */
 TelegramManager.liveLeases = (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_22__.createAppLiveLeases)({
     app: 'promote',
@@ -64990,6 +65274,10 @@ TelegramManager.liveLeases = (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_
         ],
         tags: ["account-lease", "live-override"],
     }, `TelegramManager.liveLeaseOverride.${event.mobile}`).then(() => undefined),
+});
+/** HIGH-3: CMS took a connected mobile's key: take that client off it and reconnect once the CMS lease clears. */
+TelegramManager.cmsTakeoverWired = _a.liveLeases.onCmsTakeover((mobile) => {
+    _a.activeInstances.get(mobile)?.suspendForCms();
 });
 // Wire up proxy rotation callbacks so affected instances are logged and
 // app resources are cleaned before the proxy restart exit.
@@ -65065,8 +65353,10 @@ function scheduleTelegramServiceTask(callback, delayMs, context) {
 }
 class TelegramService {
     constructor() {
+        /** Mobiles whose last createClient was refused by the live lease (CMS on the key / lease unreadable). */
+        this.leaseBlocks = new Map();
         this.mobileManager = _accounts_mobile_manager__WEBPACK_IMPORTED_MODULE_4__.MobileManager.getInstance();
-        (0,_accounts_refill_connector__WEBPACK_IMPORTED_MODULE_5__.registerRefillConnector)((mobile) => this.connectMobile(mobile));
+        (0,_accounts_refill_connector__WEBPACK_IMPORTED_MODULE_5__.registerRefillConnector)((mobile) => this.connectForRefill(mobile));
     }
     static getInstance() {
         if (!TelegramService.instance) {
@@ -65165,14 +65455,34 @@ class TelegramService {
         }
         let successCount = 0;
         let failureCount = 0;
+        const deferred = [];
+        // Review 2026-11-30 M3: first pass asks the lease with NO CMS wait, so one CMS-held mobile cannot stall the
+        // queue for 165 s. CMS-held (or unreadable-lease) mobiles go to the back and get the full wait after the rest.
         for (const mobile of mobiles) {
-            if (await this.connectMobile(mobile)) {
+            const outcome = await this.connectMobileOnce(mobile, { cmsWaitMs: 0 });
+            if (outcome === 'lease_blocked') {
+                deferred.push(mobile);
+                logger.warn(`⏳ ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_9__.maskMobile)(mobile)}: lease blocked (${this.leaseBlockedReason(mobile) ?? 'unknown'}); moved to the back of the queue`);
+            }
+            else if (outcome === 'connected') {
                 successCount++;
                 logger.info(`✅ Successfully connected ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_9__.maskMobile)(mobile)} (${successCount}/${mobiles.length})`);
             }
             else {
                 failureCount++;
                 logger.error(`❌ Connection failed for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_9__.maskMobile)(mobile)} (${failureCount} failures)`);
+            }
+        }
+        for (const mobile of deferred) {
+            const outcome = await this.connectMobileOnce(mobile);
+            if (outcome === 'connected') {
+                successCount++;
+                logger.info(`✅ Successfully connected ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_9__.maskMobile)(mobile)} after the lease wait (${successCount}/${mobiles.length})`);
+            }
+            else {
+                failureCount++;
+                // Still lease-blocked: the mobile stays active; the health monitor retries it once the lease clears.
+                logger.error(`❌ Connection failed for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_9__.maskMobile)(mobile)} (${outcome}; ${failureCount} failures)`);
             }
         }
         logger.info(`✅ Connection completed! Success: ${successCount}, Failures: ${failureCount}`);
@@ -65186,21 +65496,38 @@ class TelegramService {
      * (connectClients) and the mid-run refill. True when promotion started.
      */
     async connectMobile(mobile) {
+        return (await this.connectMobileOnce(mobile)) === 'connected';
+    }
+    /** The mid-run refill connect: a live-lease refusal is reported, not folded into a failure (codex r3). */
+    async connectForRefill(mobile) {
+        const result = await this.connectMobileOnce(mobile);
+        return result === 'lease_blocked' ? 'lease_blocked' : result === 'connected';
+    }
+    /** Why the last connect of this mobile was refused by the live lease ('cms' / 'unverified'), while recent; else null. */
+    leaseBlockedReason(mobile) {
+        const fromManager = this.mobileManager.getTelegramManager(mobile)?.awaitingLease;
+        if (fromManager)
+            return fromManager;
+        return this.leaseBlocks.get(mobile) ?? null;
+    }
+    async connectMobileOnce(mobile, holdOpts) {
         const clientDetails = this.mobileManager.getClientDetails(mobile);
         if (!clientDetails) {
             logger.error(`❌ No client details found for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_9__.maskMobile)(mobile)}`);
-            return false;
+            return 'failed';
         }
         try {
-            const telegramManager = await this.createClient(clientDetails, false, true);
+            const telegramManager = await this.createClient(clientDetails, false, true, holdOpts);
+            if (!telegramManager && this.leaseBlocks.has(mobile))
+                return 'lease_blocked';
             await (0,_data_db__WEBPACK_IMPORTED_MODULE_6__.getRepositories)()?.promote.updatePromoteClient({ mobile }, { lastUsed: new Date() });
             if (telegramManager && telegramManager.promoterInstance) {
                 await (0,_shared_sleep__WEBPACK_IMPORTED_MODULE_3__.sleep)(27000);
                 await telegramManager.promoterInstance.startPromotion();
-                return true;
+                return 'connected';
             }
             logger.error(`❌ Failed to create telegram manager for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_9__.maskMobile)(mobile)}`);
-            return false;
+            return 'failed';
         }
         catch (error) {
             const errorDetails = (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_0__.parseError)(error, `Error creating client for ${mobile}`);
@@ -65209,7 +65536,7 @@ class TelegramService {
                 await (0,_data_db__WEBPACK_IMPORTED_MODULE_6__.getRepositories)()?.promote.updatePromoteClient({ mobile }, { lastUsed: new Date(), status: "inactive", message: errorDetails.message });
                 await this.mobileManager.removeClient(mobile);
             }
-            return false;
+            return 'failed';
         }
     }
     getTgManagers() {
@@ -65318,9 +65645,19 @@ class TelegramService {
         }
         logger.info(`✅ Disconnection completed! Success: ${disconnectedCount}, Failures: ${failedCount}`);
     }
-    async createClient(clientDetails, autoDisconnect = false, handler = true) {
+    async createClient(clientDetails, autoDisconnect = false, handler = true, holdOpts) {
+        this.leaseBlocks.delete(clientDetails.mobile);
         // Check if instance already exists in TelegramManager's static map
         const existingInstance = _client_access__WEBPACK_IMPORTED_MODULE_1__["default"].getInstance(clientDetails.mobile);
+        // A manager off the key for the live lease retries on its own: replacing it would race a second client onto
+        // the key and drop its retry and promotion-resume state (codex r3). Report the block instead.
+        const waiting = [existingInstance, this.getClient(clientDetails.mobile)]
+            .find((m) => m && !m.isDestroyed && m.awaitingLease)?.awaitingLease;
+        if (waiting) {
+            this.leaseBlocks.set(clientDetails.mobile, waiting);
+            logger.info(`TelegramManager for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_9__.maskMobile)(clientDetails.mobile)} is waiting for the live lease (${waiting}); not replacing it`);
+            return null;
+        }
         if (existingInstance && !existingInstance.isDestroyed && existingInstance.client?.connected) {
             logger.info(`TelegramManager instance already exists for: ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_9__.maskMobile)(clientDetails.mobile)}`);
             return existingInstance;
@@ -65361,8 +65698,11 @@ class TelegramService {
         }
         const telegramManager = _client_access__WEBPACK_IMPORTED_MODULE_1__["default"].getOrCreate(clientDetails);
         try {
-            const client = await telegramManager.createClient(handler);
+            const client = await telegramManager.createClient(handler, holdOpts);
             if (!client) {
+                // A lease block is not an account failure: remember it so boot defers and health skips (M3).
+                if (telegramManager.lastLeaseBlock)
+                    this.leaseBlocks.set(clientDetails.mobile, telegramManager.lastLeaseBlock);
                 logger.info(`Client creation failed for: ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_9__.maskMobile)(clientDetails.mobile)}`);
                 await telegramManager.destroy();
                 return null;
