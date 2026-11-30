@@ -15403,7 +15403,7 @@ async function probeSpamBot(mobile, options = {}) {
                 clearTimeout(timer);
         }
     };
-    const connecting = connection_manager_1.connectionManager.getClient(mobile, { handler: false });
+    const connecting = connection_manager_1.connectionManager.getClient(mobile, { handler: false, ...(options.session ? { session: options.session } : {}) });
     connecting.catch(() => undefined);
     let manager;
     try {
@@ -22732,6 +22732,9 @@ let BufferClientController = BufferClientController_1 = class BufferClientContro
     async createOrUpdate(mobile, updateClientDto) {
         return this.clientService.createOrUpdate(mobile, updateClientDto);
     }
+    async repairBackup(mobile, confirm) {
+        return this.clientService.repairBackupForMobile(mobile, { confirm: confirm === 'true' });
+    }
     async healDeadSessions() {
         this.clientService.healDeadSessions().catch((error) => this.logger.error(`healDeadSessions failed: ${error?.message || error}`));
         return 'Session healing initiated for buffer clients';
@@ -23047,6 +23050,19 @@ __decorate([
     __metadata("design:paramtypes", [String, update_buffer_client_dto_1.UpdateBufferClientDto]),
     __metadata("design:returntype", Promise)
 ], BufferClientController.prototype, "createOrUpdate", null);
+__decorate([
+    (0, common_1.Post)('repairBackup/:mobile'),
+    (0, swagger_1.ApiOperation)({
+        summary: 'Fresh users backup for one buffer whose users rows are all expired',
+        description: 'Under the CMS lease: logs in a NEW key on the live pool session, revives the users row with it, checks it once (getMe, 2FA). confirm=true also confirms the new authorization from the pool session. Busy mobiles are skipped.'
+    }),
+    (0, swagger_1.ApiQuery)({ name: 'confirm', required: false, type: Boolean }),
+    __param(0, (0, common_1.Param)('mobile')),
+    __param(1, (0, common_1.Query)('confirm')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String, String]),
+    __metadata("design:returntype", Promise)
+], BufferClientController.prototype, "repairBackup", null);
 __decorate([
     (0, common_1.Post)('healDeadSessions'),
     (0, swagger_1.ApiOperation)({
@@ -26989,6 +27005,8 @@ const account_facet_read_1 = __webpack_require__(/*! ../shared/account-facet-rea
 const buffer_client_schema_1 = __webpack_require__(/*! ../buffer-clients/schemas/buffer-client.schema */ "./src/components/buffer-clients/schemas/buffer-client.schema.ts");
 const spambot_probe_1 = __webpack_require__(/*! ../Telegram/utils/spambot-probe */ "./src/components/Telegram/utils/spambot-probe.ts");
 const degraded_swap_1 = __webpack_require__(/*! ./degraded-swap */ "./src/components/clients/degraded-swap.ts");
+const session_retire_guard_1 = __webpack_require__(/*! ../shared/session-retire-guard */ "./src/components/shared/session-retire-guard.ts");
+const cms_pool_lease_1 = __webpack_require__(/*! ../shared/cms-pool-lease */ "./src/components/shared/cms-pool-lease.ts");
 const CONFIG = {
     REFRESH_INTERVAL: 5 * 60 * 1000,
     CACHE_TTL: 10 * 60 * 1000,
@@ -27741,7 +27759,7 @@ let ClientService = ClientService_1 = class ClientService {
                     existingMobile: (0, monitor_util_1.maskMobile)(existingClientMobile),
                     reason: setupClientQueryDto.reason,
                 });
-                await this.retireReplacedMobile(existingClientMobile, setupClientQueryDto.reason);
+                await this.retireReplacedMobile(existingClientMobile, setupClientQueryDto.reason, undefined, this.replacedMainEvidence(setupClientQueryDto.reason, existingClient.session));
                 existingRetired = true;
             }
             const probeUnknown = !!(probeBudget.unknownRejected || fallbackBudget?.unknownRejected || degradedBudget?.unknownRejected);
@@ -27840,7 +27858,6 @@ let ClientService = ClientService_1 = class ClientService {
                 returnOldToPool: setupClientQueryDto.archiveOld,
                 formalities: setupClientQueryDto.formalities,
             });
-            await connection_manager_1.connectionManager.getClient(newBufferClient.mobile);
             await this.updateClientSession(newBufferClient.session, newBufferClient.mobile, clientId);
             for (const key of [...this.noBufferNoticeEpisodes]) {
                 if (key.startsWith(`${clientId}:`))
@@ -27932,23 +27949,57 @@ let ClientService = ClientService_1 = class ClientService {
             throw new common_1.NotFoundException(`Client ${clientId} not found`);
         let newTelegramClient;
         let cutoverCommitted = false;
+        let poolLease = null;
+        let cmsConnectionClosed = false;
         try {
-            newTelegramClient = await connection_manager_1.connectionManager.getClient(newMobile, {
-                handler: true,
-                autoDisconnect: false,
-            });
+            if (candidateSession?.trim()) {
+                poolLease = await (0, cms_pool_lease_1.acquireCmsPoolLease)(this.clientModel?.db, newMobile, { logger: this.logger });
+                if (!poolLease.ok) {
+                    throw new Error(`Cutover connect skipped for ${(0, monitor_util_1.maskMobile)(newMobile)}: the pool key is busy (cms lease ${poolLease.reason}${poolLease.detail ? ` ${poolLease.detail}` : ''})`);
+                }
+                newTelegramClient = await connection_manager_1.connectionManager.getClient(newMobile, {
+                    handler: false,
+                    autoDisconnect: false,
+                    session: candidateSession.trim(),
+                });
+                poolLease.lease?.onLost(() => connection_manager_1.connectionManager.unregisterClient(newMobile));
+            }
+            else {
+                newTelegramClient = await connection_manager_1.connectionManager.getClient(newMobile, {
+                    handler: true,
+                    autoDisconnect: false,
+                });
+            }
         }
         catch (error) {
+            await poolLease?.lease?.release();
             const errorDetails = (0, parseError_1.parseError)(error, `Failed to get Telegram client for NewMobile: ${newMobile}`, true);
             if ((0, isPermanentError_1.default)(errorDetails)) {
-                await this.usersService.expireAccount(newMobile, errorDetails.message);
+                if (candidateSession?.trim())
+                    await this.usersService.expireAccount(newMobile, errorDetails.message, undefined, { failedSession: candidateSession.trim() });
+                else
+                    await this.usersService.expireAccount(newMobile, errorDetails.message);
             }
             throw error;
         }
-        if (!newTelegramClient)
+        if (!newTelegramClient) {
+            await poolLease?.lease?.release();
             throw new Error(`Failed to get Telegram client for NewMobile: ${newMobile}`);
+        }
         try {
-            const me = await newTelegramClient.getMe();
+            let me;
+            try {
+                me = await newTelegramClient.getMe();
+                if (poolLease?.ok)
+                    await this.ensureCutoverBackup(newMobile, candidateSession ?? '', newTelegramClient);
+            }
+            finally {
+                if (poolLease?.ok) {
+                    await connection_manager_1.connectionManager.unregisterClient(newMobile);
+                    cmsConnectionClosed = true;
+                    await poolLease.lease?.release();
+                }
+            }
             const bufferDoc = await this.bufferClientService.findOne(newMobile);
             this.logger.debug(`[${clientId}] Loaded buffer persona assignment for cutover`, {
                 newMobile: (0, monitor_util_1.maskMobile)(newMobile),
@@ -28009,7 +28060,10 @@ let ClientService = ClientService_1 = class ClientService {
             const errorDetails = (0, parseError_1.parseError)(error, `[New: ${newMobile}] Error in updating client session`, true);
             if (!cutoverCommitted && (0, isPermanentError_1.default)(errorDetails)) {
                 try {
-                    await this.usersService.expireAccount(newMobile, `Session update failed: ${errorDetails.message}`);
+                    if (candidateSession?.trim())
+                        await this.usersService.expireAccount(newMobile, `Session update failed: ${errorDetails.message}`, undefined, { failedSession: candidateSession.trim() });
+                    else
+                        await this.usersService.expireAccount(newMobile, `Session update failed: ${errorDetails.message}`);
                 }
                 catch { }
             }
@@ -28017,7 +28071,8 @@ let ClientService = ClientService_1 = class ClientService {
             throw error;
         }
         finally {
-            await connection_manager_1.connectionManager.unregisterClient(newMobile);
+            if (!cmsConnectionClosed)
+                await connection_manager_1.connectionManager.unregisterClient(newMobile);
             this.telegramService.clearActiveClientSetup(newMobile);
             this.logger.debug(`[${clientId}] Cleared active setup state`, { newMobile: (0, monitor_util_1.maskMobile)(newMobile) });
         }
@@ -28086,19 +28141,44 @@ let ClientService = ClientService_1 = class ClientService {
         const roleOpId = this.cutoverRoleEventOpId(existingClient.clientId, swap?.swappedAt);
         try {
             if (this.isPermanentReplacementReason(reason)) {
-                await this.retireReplacedMobile(existingMobile, reason, roleOpId);
+                await this.retireReplacedMobile(existingMobile, reason, roleOpId, this.replacedMainEvidence(reason, existingClient.session));
                 return;
             }
-            const existingClientUser = (await this.usersService.search({ mobile: existingMobile }))[0];
+            const usersDocs = ((await this.usersService.findByMobileAnyStatus(existingMobile)) ?? []);
+            let existingClientUser = usersDocs.find((u) => u?.expired !== true) ?? usersDocs[0];
             if (!existingClientUser) {
-                const reasonMessage = `Pool return failed: user document missing for replaced mobile ${existingMobile}`;
+                const poolTgId = (await this.bufferClientService.findOne(existingMobile, false).catch(() => null))?.tgId;
+                if (poolTgId)
+                    existingClientUser = { mobile: existingMobile, tgId: String(poolTgId), session: existingClient.session };
+            }
+            if (!existingClientUser) {
+                const reasonMessage = `Pool return skipped: no users doc and no tgId for replaced mobile ${(0, monitor_util_1.maskMobile)(existingMobile)}`;
                 this.logger.warn(reasonMessage);
-                await this.retireReplacedMobile(existingMobile, reasonMessage, roleOpId);
-                await this.notify({ severity: 'warning', title: 'Pool return', summary: 'User doc missing, buffer inactivated', fields: [{ label: 'Mobile', value: existingMobile }] });
+                await this.bufferClientService.update(existingMobile, { inUse: false, lastUsed: new Date(), status: 'inactive', message: reasonMessage });
+                this.recordRoleEvent({
+                    mobile: existingMobile, clientId: existingClient.clientId, event: 'retired', pool: 'buffer', by: 'cms:pool-return-skipped',
+                    reason: reasonMessage, opId: roleOpId, details: { permanent: false },
+                });
+                await this.notify({ severity: 'warning', title: 'Pool return', summary: 'No users doc and no tgId: buffer inactive (not expired)', fields: [{ label: 'Mobile', value: existingMobile }] });
                 return;
             }
             if (formalities) {
-                await this.handleFormalities(existingMobile);
+                try {
+                    await this.handleFormalities(existingMobile);
+                }
+                catch (error) {
+                    const message = (0, parseError_1.parseError)(error, `Formalities failed for ${(0, monitor_util_1.maskMobile)(existingMobile)}`, false).message;
+                    if ((0, session_retire_guard_1.isAccountWideReason)(message) || (0, isForeign2faError_1.isForeign2faError)(error))
+                        throw error;
+                    if ((0, session_retire_guard_1.isSessionScopedReason)(message)) {
+                        try {
+                            await this.usersService.expireAccount(existingMobile, `Formalities: ${message}`);
+                        }
+                        catch { }
+                    }
+                    this.logger.warn(`Formalities failed for ${(0, monitor_util_1.maskMobile)(existingMobile)}; old main is not retired for it: ${message.split('\n')[0].slice(0, 160)}`);
+                    await this.notify({ severity: 'warning', title: 'Formalities failed', summary: 'Old main still returned', fields: [{ label: 'Mobile', value: existingMobile }], details: message.substring(0, 300), detailsTitle: 'Error message' });
+                }
             }
             else {
                 this.logger.log('Formalities skipped');
@@ -28197,13 +28277,15 @@ let ClientService = ClientService_1 = class ClientService {
     isPermanentReplacementReason(reason) {
         return !!reason && ((0, isPermanentError_1.default)({ message: reason }) || (0, degraded_swap_1.isDeadSwapReason)(reason));
     }
-    async retireReplacedMobile(mobile, reason, roleOpId) {
+    async retireReplacedMobile(mobile, reason, roleOpId, evidence) {
         if (await this.isAlreadyRetired(mobile)) {
             this.logger.log(`Replaced account ${(0, monitor_util_1.maskMobile)(mobile)} is already retired; not retired or announced again`);
             return;
         }
         try {
-            if (roleOpId)
+            if (evidence)
+                await this.usersService.expireAccount(mobile, reason, roleOpId ? { opId: roleOpId } : undefined, evidence);
+            else if (roleOpId)
                 await this.usersService.expireAccount(mobile, reason, { opId: roleOpId });
             else
                 await this.usersService.expireAccount(mobile, reason);
@@ -28214,6 +28296,27 @@ let ClientService = ClientService_1 = class ClientService {
             const errorDetails = (0, parseError_1.parseError)(error, `Failed to retire replaced account: ${mobile}`, false);
             this.logger.error(`Failed to retire replaced account ${(0, monitor_util_1.maskMobile)(mobile)}: ${errorDetails.message}`);
             await this.notify({ severity: 'error', title: 'Inactivate fail', fields: [{ label: 'Mobile', value: mobile }, { label: 'Reason', value: reason.substring(0, 100), code: false }], details: errorDetails.message.substring(0, 500), detailsTitle: 'Error message' });
+        }
+    }
+    replacedMainEvidence(reason, mainSession) {
+        if (reason && reason.startsWith(degraded_swap_1.DEAD_MAIN_RESCUE_REASON))
+            return { accountWide: true };
+        return mainSession?.trim() ? { failedSession: mainSession.trim() } : undefined;
+    }
+    async ensureCutoverBackup(mobile, poolSession, manager) {
+        try {
+            if (!manager?.client || !poolSession.trim())
+                throw new Error('no pool client');
+            const result = await this.bufferClientService.repairExpiredBackup(mobile, poolSession.trim(), manager.client);
+            if (result === 'repaired' || result === 'none_needed')
+                return;
+            this.logger.warn(`users-session kind=backup_retry_needed mobile=${(0, monitor_util_1.maskMobile)(mobile)} reason=${result}: cutover continues on the pool session`);
+        }
+        catch (error) {
+            if ((0, isForeign2faError_1.isForeign2faError)(error))
+                throw error;
+            const message = (0, parseError_1.parseError)(error, `cutoverBackup:${(0, monitor_util_1.maskMobile)(mobile)}`, false).message.split('\n')[0].slice(0, 160);
+            this.logger.warn(`users-session kind=backup_retry_needed mobile=${(0, monitor_util_1.maskMobile)(mobile)} reason=error: ${message}; cutover continues on the pool session`);
         }
     }
     async isAlreadyRetired(mobile) {
@@ -28258,7 +28361,15 @@ let ClientService = ClientService_1 = class ClientService {
         let existingBufferClient = null;
         let returnHealth = null;
         try {
-            await this.assertDistinctUserBackupSession(existingMobile, existingClient.session);
+            try {
+                await this.assertDistinctUserBackupSession(existingMobile, existingClient.session);
+            }
+            catch (error) {
+                const message = (0, parseError_1.parseError)(error, `returnBackup:${(0, monitor_util_1.maskMobile)(existingMobile)}`, false).message;
+                if ((0, isForeign2faError_1.isForeign2faError)(error) || (0, session_retire_guard_1.isAccountWideReason)(message))
+                    throw error;
+                this.logger.warn(`users-session kind=backup_retry_needed mobile=${(0, monitor_util_1.maskMobile)(existingMobile)}: ${message.split('\n')[0].slice(0, 160)}; old main still returned`);
+            }
             existingBufferClient = await this.bufferClientService.findOne(existingMobile, false);
             const r6Mode = (0, account_facet_read_1.accountFacetReadMode)('health', 'R6');
             if (r6Mode !== 'off') {
@@ -28299,7 +28410,8 @@ let ClientService = ClientService_1 = class ClientService {
             await this.notify({ severity: 'error', title: 'Return error', fields: [{ label: 'Mobile', value: existingMobile }], details: errorDetails.message?.substring(0, 500), detailsTitle: 'Error message' });
             if ((0, isPermanentError_1.default)(errorDetails) || (0, isForeign2faError_1.isForeign2faError)(error) || (0, isForeign2faError_1.isForeign2faError)(errorDetails.message)) {
                 this.logger.log('Marking replaced buffer inactive:', (0, monitor_util_1.maskMobile)(existingMobile));
-                await this.retireReplacedMobile(existingMobile, errorDetails.message, roleOpId);
+                const foreign = (0, isForeign2faError_1.isForeign2faError)(error) || (0, isForeign2faError_1.isForeign2faError)(errorDetails.message);
+                await this.retireReplacedMobile(existingMobile, errorDetails.message, roleOpId, foreign ? { accountWide: true } : undefined);
             }
             else {
                 const retryAvailableDate = this.resolveReturnAvailableDate(returnHealth ?? existingBufferClient, days);
@@ -28376,15 +28488,15 @@ let ClientService = ClientService_1 = class ClientService {
                     }
                     backupChecks += 1;
                 }
-                const backupUser = probeBudget.jobPass
-                    ? await this.storedDistinctBackup(candidate.mobile, candidate.session)
-                    : await this.assertDistinctUserBackupSession(candidate.mobile, candidate.session);
-                if (!backupUser?.session?.trim() || backupUser.session.trim() === candidate.session.trim()) {
-                    this.logger.warn(`Skipping setup candidate ${(0, monitor_util_1.maskMobile)(candidate.mobile)}: ${probeBudget.jobPass ? 'no stored distinct backup session (job passes never create one)' : 'backup session is still duplicated'}`);
+                const { user: backupUser, noUsersRow } = await this.storedDistinctBackup(candidate.mobile, candidate.session);
+                if (noUsersRow) {
+                    this.logger.warn(`Skipping setup candidate ${(0, monitor_util_1.maskMobile)(candidate.mobile)}: no users row (nothing is invented)`);
                     continue;
                 }
+                if (!backupUser)
+                    this.logger.warn(`users-session kind=backup_missing mobile=${(0, monitor_util_1.maskMobile)(candidate.mobile)}: swap candidate kept; the cutover makes a fresh backup`);
                 probeBudget.lastVerdict = undefined;
-                if (!(await this.isSpamSafeForSwap(candidate, probeBudget, accept)))
+                if (!(await this.isSpamSafeForSwap(candidate, probeBudget, accept, backupUser ? undefined : candidate.session)))
                     continue;
                 if (this.setupOwnedByAnotherClient(candidate.mobile, probeBudget.clientId)) {
                     this.logger.warn(`Skipping setup candidate ${(0, monitor_util_1.maskMobile)(candidate.mobile)}: taken by another client's setup during the probe`);
@@ -28421,9 +28533,17 @@ let ClientService = ClientService_1 = class ClientService {
         return null;
     }
     async storedDistinctBackup(mobile, candidateSession) {
-        const user = (await this.usersService.findByMobileAnyStatus(mobile))?.[0];
+        let rows;
+        try {
+            rows = ((await this.usersService.findByMobileAnyStatus(mobile)) ?? []);
+        }
+        catch (error) {
+            this.logger.warn(`users-session kind=backup_lookup_error mobile=${(0, monitor_util_1.maskMobile)(mobile)}: ${(0, parseError_1.parseError)(error, '', false).message}`);
+            return { user: null, noUsersRow: false };
+        }
+        const user = rows.find((u) => u?.expired !== true);
         const backup = user?.session?.trim();
-        return user && backup && backup !== candidateSession.trim() ? user : null;
+        return { user: user && backup && backup !== candidateSession.trim() ? user : null, noUsersRow: rows.length === 0 };
     }
     probeSkipTables(...budgets) {
         const rows = budgets.flatMap((b) => b?.skipped ?? []).map((entry) => {
@@ -28432,7 +28552,7 @@ let ClientService = ClientService_1 = class ClientService {
         });
         return rows.length ? [{ title: 'Skipped: SpamBot', columns: ['Mobile', 'Reason'], rows }] : [];
     }
-    async isSpamSafeForSwap(candidate, budget, accept = {}) {
+    async isSpamSafeForSwap(candidate, budget, accept = {}, poolProbeSession) {
         const r7Mode = (0, account_facet_read_1.accountFacetReadMode)('health', 'R7');
         const health = r7Mode === 'off' ? (0, account_facet_read_1.healthViewFromPool)(candidate) : await (0, account_facet_read_1.resolveAccountHealthView)((0, account_facet_read_1.accountFacetReadCollectionOf)(this.clientModel, account_facet_read_1.ACCOUNT_HEALTH_READ_COLLECTION), 'R7', candidate.mobile, candidate, { mode: r7Mode, logger: this.logger });
         const checkedAt = health.verdictAtMs ?? 0;
@@ -28449,11 +28569,23 @@ let ClientService = ClientService_1 = class ClientService {
         budget.remaining -= 1;
         const startedAt = Date.now();
         let result;
+        let probeLease = null;
         try {
-            result = await (0, spambot_probe_1.probeSpamBot)(candidate.mobile, { totalTimeoutMs: probeTimeoutMs });
+            if (poolProbeSession?.trim()) {
+                probeLease = await (0, cms_pool_lease_1.acquireCmsPoolLease)(this.clientModel?.db, candidate.mobile, { logger: this.logger });
+                result = probeLease.ok
+                    ? await (0, spambot_probe_1.probeSpamBot)(candidate.mobile, { totalTimeoutMs: probeTimeoutMs, session: poolProbeSession.trim() })
+                    : { status: 'unknown', limitedUntil: null, busy: true, error: `pool key busy (cms lease ${probeLease.reason})` };
+            }
+            else {
+                result = await (0, spambot_probe_1.probeSpamBot)(candidate.mobile, { totalTimeoutMs: probeTimeoutMs });
+            }
         }
         catch (error) {
             result = { status: 'unknown', limitedUntil: null, error: error instanceof Error ? error.message : String(error) };
+        }
+        finally {
+            await probeLease?.lease?.release();
         }
         budget.spentMs += Date.now() - startedAt;
         if (result.status === 'unknown' && result.busy) {
@@ -28630,7 +28762,7 @@ let ClientService = ClientService_1 = class ClientService {
         const scanned = await this.bufferClientService.executeQuery({ ...this.buildEligibleBufferQuery(clientId, { $nin: excludeMobiles }), availableDate: { $lte: today } }, { availableDate: 1, createdAt: 1 });
         const r3Mode = (0, account_facet_read_1.accountFacetReadMode)('health', 'R3');
         const rows = r3Mode === 'off' ? scanned : await this.recheckSpamEligible(r3Mode, scanned);
-        const serving = await this.filterServingUsers(rows, { requireDistinctBackup: true });
+        const serving = await this.filterServingUsers(rows);
         if (!serving.some((row) => (0, parked_session_guard_1.parkedCanonicalMobile)(row.mobile) !== null))
             return serving;
         const parkedOpen = await this.parkedOpenOnce(budget);
@@ -28645,17 +28777,16 @@ let ClientService = ClientService_1 = class ClientService {
             || a.i - b.i)
             .map((x) => x.row);
     }
-    async filterServingUsers(candidates, opts = {}) {
+    async filterServingUsers(candidates) {
         const kept = [];
         for (const candidate of candidates) {
             try {
-                const user = (await this.usersService.findByMobileAnyStatus(candidate.mobile))?.[0];
-                const backup = user?.session?.trim();
-                const backupOk = !opts.requireDistinctBackup || (!!backup && backup !== (candidate.session || '').trim());
-                if (user && user.expired !== true && user.twoFA === true && backupOk)
+                const users = (await this.usersService.findByMobileAnyStatus(candidate.mobile)) ?? [];
+                const user = users.find((u) => u?.expired !== true) ?? users[0];
+                if (user && user.twoFA === true)
                     kept.push(candidate);
                 else
-                    this.logger.warn(`Skipping degraded candidate ${(0, monitor_util_1.maskMobile)(candidate.mobile)}: users doc missing, expired, without 2FA${opts.requireDistinctBackup ? ' or without a distinct backup session' : ''}`);
+                    this.logger.warn(`Skipping degraded candidate ${(0, monitor_util_1.maskMobile)(candidate.mobile)}: users doc missing or without 2FA`);
             }
             catch (error) {
                 this.logger.warn(`Skipping degraded candidate ${(0, monitor_util_1.maskMobile)(candidate.mobile)}: users lookup failed (${(0, parseError_1.parseError)(error, '', false).message})`);
@@ -52926,7 +53057,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.BaseClientService = exports.performOrganicActivity = exports.calculateWarmupPriority = exports.getWarmupPhaseAction = exports.isAccountWarmingUp = exports.isAccountReady = exports.WarmupPhase = exports.ClientStatus = void 0;
+exports.BaseClientService = exports.performOrganicActivity = exports.calculateWarmupPriority = exports.getWarmupPhaseAction = exports.isAccountWarmingUp = exports.isAccountReady = exports.WarmupPhase = exports.ClientStatus = exports.NEW_LOGIN_SESSION = void 0;
 const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
 const Helpers_1 = __webpack_require__(/*! telegram/Helpers */ "telegram/Helpers");
 const parseError_1 = __webpack_require__(/*! ../../utils/parseError */ "./src/utils/parseError.ts");
@@ -52969,7 +53100,12 @@ const account_facet_read_1 = __webpack_require__(/*! ./account-facet-read */ "./
 const account_health_1 = __webpack_require__(/*! ./account-health */ "./src/components/shared/account-health.ts");
 const pool_session_in_use_1 = __webpack_require__(/*! ./pool-session-in-use */ "./src/components/shared/pool-session-in-use.ts");
 const session_retire_guard_1 = __webpack_require__(/*! ./session-retire-guard */ "./src/components/shared/session-retire-guard.ts");
+const cms_pool_lease_1 = __webpack_require__(/*! ./cms-pool-lease */ "./src/components/shared/cms-pool-lease.ts");
+const auth_operations_1 = __webpack_require__(/*! ../Telegram/manager/auth-operations */ "./src/components/Telegram/manager/auth-operations.ts");
+const telegram_logger_1 = __webpack_require__(/*! ../Telegram/utils/telegram-logger */ "./src/components/Telegram/utils/telegram-logger.ts");
 const channel_supply_1 = __webpack_require__(/*! ./channel-supply */ "./src/components/shared/channel-supply.ts");
+exports.NEW_LOGIN_SESSION = 'cms:new-login';
+const FOREIGN_2FA_REASON = 'foreign_2fa: Foreign 2FA password, not ours. Account unrecoverable if session dies';
 exports.ClientStatus = {
     ACTIVE: 'active',
     INACTIVE: 'inactive',
@@ -53182,6 +53318,8 @@ class BaseClientService {
         this.PERIODIC_HEALTH_CHECK_LIMIT = pool_profile_1.HEALTH_CHECK_CONNECTIONS_PER_RUN;
         this.PERIODIC_HEALTH_CHECK_SPARE = 10;
         this.HEALTH_CHECK_RETRY_AFTER_MS = 24 * 60 * 60 * 1000;
+        this.backupRecreating = new Set();
+        this.BACKUP_RECREATE_DELAY_MS = 30_000;
         this.KNOWN_2FA_PASSWORD = 'Ajtdmwajt1@';
         this.logger = new logger_1.Logger(loggerName);
     }
@@ -54256,7 +54394,7 @@ class BaseClientService {
         return `[${tag}] ${text}`;
     }
     retireAllowed(path, mobile, reason, poolDoc, evidence) {
-        const ev = (0, session_retire_guard_1.retireEvidenceFor)(mobile, evidence);
+        const ev = (0, session_retire_guard_1.retireEvidenceFor)(mobile, evidence, reason);
         const decision = (0, session_retire_guard_1.decidePoolRetire)({ reason, poolSession: poolDoc?.session, evidence: ev });
         if (!decision.allow) {
             this.logger.warn((0, session_retire_guard_1.retireGuardLine)(path, (0, monitor_util_1.maskMobile)(mobile), this.clientType, decision));
@@ -54264,18 +54402,23 @@ class BaseClientService {
         return decision.allow;
     }
     async deactivateClient(mobile, reason, options = {}) {
-        if ((0, session_retire_guard_1.isSessionScopedReason)(reason) && !options.evidence?.operator) {
+        let cascadeEvidence = options.evidence;
+        if (!options.evidence?.operator) {
             const poolDoc = await this.findOne(mobile, false).catch(() => undefined);
             if (poolDoc === undefined) {
                 this.logger.warn(`retire-guard kind=refused why=pool_doc_unreadable pool=${this.clientType} path=deactivateClient mobile=${(0, monitor_util_1.maskMobile)(mobile)}`);
                 return false;
             }
+            cascadeEvidence = (0, session_retire_guard_1.retireEvidenceFor)(mobile, options.evidence, reason);
             if (!this.retireAllowed('deactivateClient', mobile, reason, poolDoc, options.evidence)) {
-                try {
-                    await this.usersService.expireAccount(mobile, reason, undefined, options.evidence);
-                }
-                catch (error) {
-                    this.logger.error(`retire-guard: users expire failed for ${(0, monitor_util_1.maskMobile)(mobile)}: ${error instanceof Error ? error.message : String(error)}`);
+                if ((0, session_retire_guard_1.isSessionScopedReason)(reason)) {
+                    try {
+                        await this.usersService.expireAccount(mobile, reason, undefined, options.evidence);
+                    }
+                    catch (error) {
+                        this.logger.error(`retire-guard: users expire failed for ${(0, monitor_util_1.maskMobile)(mobile)}: ${error instanceof Error ? error.message : String(error)}`);
+                    }
+                    this.scheduleBackupRecreate(mobile, cascadeEvidence?.failedSession, poolDoc?.session);
                 }
                 return false;
             }
@@ -54290,7 +54433,7 @@ class BaseClientService {
             return false;
         }
         if (options.permanent) {
-            await this.expireUserByMobile(mobile);
+            await this.expireUserByMobile(mobile, reason, cascadeEvidence);
         }
         return true;
     }
@@ -54300,14 +54443,14 @@ class BaseClientService {
         let result;
         let dropped;
         if (poolDoc === null) {
-            await this.expireUserByMobile(mobile);
+            await this.expireUserByMobile(mobile, FOREIGN_2FA_REASON, { accountWide: true });
             result = `no ${this.clientType} row; retired via users cascade`;
             dropped = true;
         }
         else {
-            dropped = await this.deactivateClient(mobile, 'foreign_2fa: Foreign 2FA password, not ours. Account unrecoverable if session dies', { permanent: true });
+            dropped = await this.deactivateClient(mobile, FOREIGN_2FA_REASON, { permanent: true, evidence: { accountWide: true } });
             if (!dropped)
-                await this.expireUserByMobile(mobile);
+                await this.expireUserByMobile(mobile, FOREIGN_2FA_REASON, { accountWide: true });
             result = dropped ? 'inactivated' : 'inactivate FAILED';
         }
         this.sendAccountNotice(this.warmupNotice('critical', 'Foreign 2FA', mobile, [
@@ -54606,6 +54749,7 @@ class BaseClientService {
         let telegramClient = null;
         let poolSession;
         let skipUnregister = false;
+        let lease = null;
         try {
             await this.update(mobile, { lastHealthCheckAttemptAt: new Date() });
             const poolDoc = await this.findOne(mobile, false);
@@ -54617,6 +54761,13 @@ class BaseClientService {
                     this.logger.log(`health-check kind=skip reason=${use.reason}${use.detail ? ` detail=${use.detail}` : ''} pool=${this.clientType} mobile=${(0, monitor_util_1.maskMobile)(mobile)}`);
                     return { passed: true, performed: false, reason: `busy:${use.reason}` };
                 }
+                lease = await this.acquirePoolLease(mobile);
+                if (!lease.ok) {
+                    skipUnregister = true;
+                    this.logger.log(`health-check kind=skip reason=cms_lease_${lease.reason}${lease.detail ? ` detail=${lease.detail}` : ''} pool=${this.clientType} mobile=${(0, monitor_util_1.maskMobile)(mobile)}`);
+                    return { passed: true, performed: false, reason: `busy:cms_lease_${lease.reason}` };
+                }
+                lease.lease?.onLost(() => connection_manager_1.connectionManager.unregisterClient(mobile));
             }
             else if (opts.poolSessionOnly) {
                 skipUnregister = true;
@@ -54635,6 +54786,8 @@ class BaseClientService {
                 organicActivityAt: new Date(),
             });
             this.logger.debug(`Health check passed for ${(0, monitor_util_1.maskMobile)(mobile)}`);
+            if (poolSession && telegramClient?.client)
+                await this.ensureBackupOnPoolClient(mobile, poolSession, telegramClient.client);
             await (0, Helpers_1.sleep)(5000);
             return { passed: true, performed: true, reason: poolSession ? 'pool_session_ok' : 'users_session_ok' };
         }
@@ -54657,7 +54810,47 @@ class BaseClientService {
         finally {
             if (!skipUnregister)
                 await connection_manager_1.connectionManager.unregisterClient(mobile);
+            await lease?.lease?.release();
         }
+    }
+    async ensureBackupOnPoolClient(mobile, poolSession, poolClient) {
+        try {
+            const result = await this.repairExpiredBackup(mobile, poolSession, poolClient);
+            if (result !== 'repaired' && result !== 'none_needed')
+                this.logger.warn(`users-session kind=backup_retry_needed mobile=${(0, monitor_util_1.maskMobile)(mobile)} reason=${result}`);
+        }
+        catch (error) {
+            this.logger.warn(`users-session kind=backup_retry_needed mobile=${(0, monitor_util_1.maskMobile)(mobile)} reason=error: ${(0, parseError_1.parseError)(error, `backupEnsure:${(0, monitor_util_1.maskMobile)(mobile)}`, false).message.split('\n')[0].slice(0, 120)}`);
+        }
+    }
+    async touchBackupKey(mobile, session) {
+        const client = await this.createVerifiedSessionClient(mobile, session);
+        try {
+            return !!client;
+        }
+        finally {
+            try {
+                await client?.destroy();
+            }
+            catch { }
+        }
+    }
+    scheduleBackupRecreate(mobile, failedSession, poolSession) {
+        const failed = failedSession?.trim();
+        const pool = poolSession?.trim();
+        if (!failed || !pool || failed === pool || failed === exports.NEW_LOGIN_SESSION || this.backupRecreating.has(mobile))
+            return;
+        this.backupRecreating.add(mobile);
+        const timer = this.createTimeout(() => {
+            this.repairBackupForMobile(mobile)
+                .then((r) => this.logger.log(`users-session kind=backup_recreate mobile=${(0, monitor_util_1.maskMobile)(mobile)} result=${r.result}${r.detail ? ` detail=${r.detail}` : ''}`))
+                .catch((error) => this.logger.warn(`users-session kind=backup_retry_needed mobile=${(0, monitor_util_1.maskMobile)(mobile)} reason=error: ${error instanceof Error ? error.message : String(error)}`))
+                .finally(() => this.backupRecreating.delete(mobile));
+        }, this.BACKUP_RECREATE_DELAY_MS);
+        timer.unref?.();
+    }
+    acquirePoolLease(mobile) {
+        return (0, cms_pool_lease_1.acquireCmsPoolLease)(this.model?.db, mobile, { logger: this.logger });
     }
     async updatePrivacySettings(doc, client, failedAttempts) {
         const telegramClient = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false });
@@ -55085,7 +55278,7 @@ class BaseClientService {
             });
             if ((0, isPermanentError_1.default)(errorDetails)) {
                 const reason = await this.buildPermanentAccountReason(errorDetails.message);
-                await this.deactivateClient(doc.mobile, reason, { permanent: true });
+                await this.deactivateClient(doc.mobile, reason, { permanent: true, evidence: (0, session_retire_guard_1.evidenceFromError)(error) });
             }
             this.sendAccountNotice(this.warmupNotice('error', 'Warmup error', doc.mobile, [{ label: 'Step', value: 'rotate_session', code: false }, { label: 'Fails', value: `${failCount}/${this.MAX_FAILED_ATTEMPTS}`, code: false }], undefined, errorDetails.message?.substring(0, 120) || 'unknown'));
             return { updateCount: 0, updateSummary: 'ready_rotation_attempt_failed' };
@@ -55256,7 +55449,7 @@ class BaseClientService {
             }
             if ((0, isPermanentError_1.default)(errorDetails)) {
                 const reason = await this.buildPermanentAccountReason(errorDetails.message);
-                const deactivated = await this.deactivateClient(doc.mobile, reason, { permanent: true });
+                const deactivated = await this.deactivateClient(doc.mobile, reason, { permanent: true, evidence: (0, session_retire_guard_1.evidenceFromError)(error) });
                 this.sendAccountNotice(this.warmupNotice('critical', 'Warmup fatal', doc.mobile, [{ label: 'Step', value: warmupAction.action, code: false }, { label: 'Result', value: deactivated ? 'inactivated' : 'inactivate FAILED', code: false }], undefined, errorDetails.message?.substring(0, 120)));
             }
             else {
@@ -55726,7 +55919,13 @@ class BaseClientService {
         if (!userSession) {
             return null;
         }
-        const recoveredClient = await this.createVerifiedSessionClient(mobile, userSession);
+        let recoveredClient;
+        try {
+            recoveredClient = await this.createVerifiedSessionClient(mobile, userSession);
+        }
+        catch (error) {
+            throw (0, session_retire_guard_1.withFailedSession)(error, userSession);
+        }
         if (!recoveredClient) {
             this.logger.warn(`Users session for ${(0, monitor_util_1.maskMobile)(mobile)} could not be verified as active`);
             return null;
@@ -55745,14 +55944,16 @@ class BaseClientService {
             throw error;
         }
     }
-    async createDistinctSessionString(mobile, forbiddenSessions, maxAttempts = 2, path = 'new_session') {
+    async createDistinctSessionString(mobile, forbiddenSessions, maxAttempts = 2, path = 'new_session', source) {
         const forbidden = new Set(forbiddenSessions
             .map((session) => session?.trim())
             .filter((session) => !!session));
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
             let newSession;
             try {
-                newSession = (await this.telegramService.createNewSession(mobile))?.trim();
+                newSession = (source
+                    ? await this.createSessionFromClient(mobile, source)
+                    : await this.telegramService.createNewSession(mobile))?.trim();
             }
             catch (error) {
                 if ((0, isForeign2faError_1.isForeign2faError)(error))
@@ -55765,6 +55966,9 @@ class BaseClientService {
             this.logger.warn(`Rejected duplicate/empty rotated session for ${(0, monitor_util_1.maskMobile)(mobile)} on attempt ${attempt + 1}`);
         }
         return null;
+    }
+    async createSessionFromClient(mobile, client) {
+        return (0, auth_operations_1.createNewSession)({ client, phoneNumber: mobile, logger: new telegram_logger_1.TelegramLogger('RotateSession') });
     }
     async hasDistinctUsersBackupSession(mobile, activeSession) {
         const users = await this.usersService.search({ mobile });
@@ -55779,7 +55983,11 @@ class BaseClientService {
         if (!active)
             return null;
         const users = await this.usersService.findByMobileAnyStatus(mobile);
-        let user = users[0];
+        let user = (users.find((u) => u?.expired !== true) ?? users[0]);
+        if (user && user.expired === true) {
+            this.logger.warn(`users-session kind=backup_expired mobile=${(0, monitor_util_1.maskMobile)(mobile)}: every users row expired; no backup until heal or rotation makes a fresh one`);
+            return null;
+        }
         if (!user) {
             const parked = await this.parkedSessionVerdict(mobile);
             if (parked.busy) {
@@ -55819,9 +56027,12 @@ class BaseClientService {
         const user = await this.getOrEnsureDistinctUsersBackupSession(mobile, activeSession);
         return !!user?.session?.trim();
     }
-    async expireUserByMobile(mobile) {
+    async expireUserByMobile(mobile, reason, evidence) {
         try {
-            await this.usersService.expireAccount(mobile, 'Client retired (permanent failure)');
+            if (evidence)
+                await this.usersService.expireAccount(mobile, reason, undefined, evidence);
+            else
+                await this.usersService.expireAccount(mobile, reason);
         }
         catch (error) {
             const errorMessage = error instanceof Error ? error.message : String(error);
@@ -56244,22 +56455,49 @@ class BaseClientService {
             }
         }
     }
-    async resolveRotationBackupSession(mobile, activeSession, user) {
+    async resolveRotationBackupSession(mobile, activeSession, user, activeClient) {
         const existingBackup = user.session?.trim() || null;
-        if (existingBackup && existingBackup !== activeSession) {
-            const backupSessionIsLive = await this.verifySessionLive(mobile, existingBackup);
+        let source = null;
+        const expiredRow = user.expired === true;
+        if (expiredRow) {
+            if (!activeClient)
+                return { backupSession: null, reusedExisting: false };
+            this.logger.warn(`users-session kind=backup_expired mobile=${(0, monitor_util_1.maskMobile)(mobile)}: every users row expired; creating a fresh backup on the pool client`);
+            source = activeClient;
+        }
+        if (!expiredRow && existingBackup && existingBackup !== activeSession) {
+            let backupSessionIsLive = false;
+            try {
+                backupSessionIsLive = await this.verifySessionLive(mobile, existingBackup);
+            }
+            catch (error) {
+                const message = (0, parseError_1.parseError)(error, `rotateBackupCheck:${(0, monitor_util_1.maskMobile)(mobile)}`, false).message;
+                if ((0, session_retire_guard_1.isAccountWideReason)(message) || !(0, session_retire_guard_1.isSessionScopedReason)(message))
+                    throw (0, session_retire_guard_1.withFailedSession)(error, existingBackup);
+                this.logger.warn(`users-session kind=backup_dead mobile=${(0, monitor_util_1.maskMobile)(mobile)}: ${message.split('\n')[0].slice(0, 120)}; creating a fresh backup`);
+            }
             if (backupSessionIsLive) {
                 this.logger.log(`Reusing existing users backup session for ${(0, monitor_util_1.maskMobile)(mobile)}`);
                 return { backupSession: existingBackup, reusedExisting: true };
             }
             this.logger.warn(`Existing backup session is not valid for ${(0, monitor_util_1.maskMobile)(mobile)}; creating a fresh backup`);
+            source = activeClient ?? null;
         }
         this.logger.log(`Creating fresh backup session for ${(0, monitor_util_1.maskMobile)(mobile)}`);
-        const backupSession = await this.createDistinctSessionString(mobile, [activeSession, existingBackup], 2, 'rotate_session');
+        let backupSession;
+        try {
+            backupSession = await this.createDistinctSessionString(mobile, [activeSession, existingBackup], 2, 'rotate_session', source);
+        }
+        catch (error) {
+            throw (0, session_retire_guard_1.withFailedSession)(error, source ? exports.NEW_LOGIN_SESSION : existingBackup ?? activeSession);
+        }
         if (!backupSession) {
             return { backupSession: null, reusedExisting: false };
         }
-        if (!(await this.usersService.replaceSessionOfRow(mobile, user.session, backupSession, user.tgId))) {
+        const written = expiredRow
+            ? await this.usersService.replaceSessionOfRow(mobile, user.session, backupSession, user.tgId, { revive: true })
+            : await this.usersService.replaceSessionOfRow(mobile, user.session, backupSession, user.tgId);
+        if (!written) {
             return { backupSession: null, reusedExisting: false };
         }
         return { backupSession, reusedExisting: false };
@@ -56295,6 +56533,7 @@ class BaseClientService {
     }
     async rotateSession(mobile) {
         let activeClient = null;
+        let lease = null;
         try {
             const lifecycleDoc = await this.findOne(mobile);
             if (!lifecycleDoc) {
@@ -56329,6 +56568,16 @@ class BaseClientService {
                 this.logger.warn(`Session rotation refused for ${(0, monitor_util_1.maskMobile)(mobile)}: ${(0, parked_session_guard_1.describeParkedVerdict)(parked)}`);
                 return false;
             }
+            const acquired = await this.acquirePoolLease(mobile);
+            if (!acquired.ok) {
+                if (acquired.reason === 'held') {
+                    this.logger.warn(`Session rotation skipped for ${(0, monitor_util_1.maskMobile)(mobile)}: pool key leased (${acquired.detail ?? 'held'})`);
+                    return null;
+                }
+                this.logger.warn(`Session rotation refused for ${(0, monitor_util_1.maskMobile)(mobile)}: cms lease ${acquired.reason}${acquired.detail ? ` (${acquired.detail})` : ''}`);
+                return false;
+            }
+            lease = acquired;
             this.logger.log(`Starting session rotation for ${(0, monitor_util_1.maskMobile)(mobile)}`);
             const resolvedActive = await this.resolveActiveSessionForRotation(mobile);
             if (!resolvedActive) {
@@ -56338,19 +56587,28 @@ class BaseClientService {
             const activeSession = resolvedActive.activeSession;
             activeClient = resolvedActive.activeClient;
             if (!activeClient) {
-                activeClient = await this.createVerifiedSessionClient(mobile, activeSession);
+                try {
+                    activeClient = await this.createVerifiedSessionClient(mobile, activeSession);
+                }
+                catch (error) {
+                    throw (0, session_retire_guard_1.withFailedSession)(error, activeSession);
+                }
                 if (!activeClient) {
                     this.logger.error(`Active session is not live for the expected mobile ${(0, monitor_util_1.maskMobile)(mobile)}`);
                     return false;
                 }
             }
-            const users = await this.usersService.search({ mobile });
+            const rotationClient = activeClient;
+            lease.lease?.onLost(() => rotationClient.destroy());
+            let users = await this.usersService.search({ mobile });
+            if (!users.length)
+                users = ((await this.usersService.findByMobileAnyStatus(mobile)) ?? []).filter((u) => u?.expired === true);
             if (!users.length) {
                 this.logger.error(`No user record found for ${(0, monitor_util_1.maskMobile)(mobile)}`);
                 return false;
             }
             const user = users[0];
-            const { backupSession } = await this.resolveRotationBackupSession(mobile, activeSession, user);
+            const { backupSession } = await this.resolveRotationBackupSession(mobile, activeSession, user, activeClient);
             if (!backupSession) {
                 this.logger.error(`Failed to create distinct backup session for ${(0, monitor_util_1.maskMobile)(mobile)}`);
                 return false;
@@ -56384,6 +56642,97 @@ class BaseClientService {
                 }
             }
             await this.safeUnregisterClient(mobile);
+            await lease?.lease?.release();
+        }
+    }
+    async repairExpiredBackup(mobile, poolSession, client) {
+        const users = ((await this.usersService.findByMobileAnyStatus(mobile)) ?? []);
+        if (!users.length) {
+            this.logger.warn(`users-session kind=backup_missing mobile=${(0, monitor_util_1.maskMobile)(mobile)}: no users row; not invented`);
+            return 'no_users_row';
+        }
+        const pool = poolSession.trim();
+        const live = users.filter((u) => u?.expired !== true);
+        if (live.some((u) => u.session?.trim() && u.session.trim() !== pool))
+            return 'none_needed';
+        const row = live[0] ?? users[0];
+        const fresh = await this.createDistinctSessionString(mobile, [pool, row.session], 2, 'heal_backup', client);
+        if (!fresh)
+            return 'create_failed';
+        const written = row.expired === true
+            ? await this.usersService.replaceSessionOfRow(mobile, row.session, fresh, row.tgId, { revive: true })
+            : await this.usersService.replaceSessionOfRow(mobile, row.session, fresh, row.tgId);
+        if (written)
+            this.logger.log(`users-session kind=backup_repaired mobile=${(0, monitor_util_1.maskMobile)(mobile)}`);
+        return written ? 'repaired' : 'write_failed';
+    }
+    async repairBackupForMobile(mobile, opts = {}) {
+        const out = { mobile: (0, monitor_util_1.maskMobile)(mobile), result: 'skipped' };
+        const doc = await this.findOne(mobile, false);
+        if (!doc?.session?.trim() || doc.status !== 'active' || doc.inUse === true)
+            return { ...out, detail: 'not an active, idle pool row' };
+        const parked = await this.parkedSessionVerdict(mobile);
+        if (parked.busy)
+            return { ...out, detail: (0, parked_session_guard_1.describeParkedVerdict)(parked) };
+        const lease = await this.acquirePoolLease(mobile);
+        if (!lease.ok)
+            return { ...out, detail: `cms lease ${lease.reason}${lease.detail ? ` ${lease.detail}` : ''}` };
+        const poolSession = doc.session.trim();
+        let pool = null;
+        let fresh = null;
+        try {
+            try {
+                pool = await this.createVerifiedSessionClient(mobile, poolSession);
+            }
+            catch (error) {
+                return { ...out, result: 'failed', poolError: true, detail: (0, parseError_1.parseError)(error, `repairBackup:${(0, monitor_util_1.maskMobile)(mobile)}`, false).message.slice(0, 200) };
+            }
+            if (!pool)
+                return { ...out, result: 'failed', poolError: true, detail: 'pool check returned no client' };
+            const poolClient = pool;
+            lease.lease?.onLost(() => poolClient.destroy());
+            const repair = await this.repairExpiredBackup(mobile, poolSession, pool);
+            if (repair !== 'repaired')
+                return { ...out, result: repair === 'none_needed' ? 'none_needed' : 'failed', detail: repair };
+            const row = ((await this.usersService.findByMobileAnyStatus(mobile)) ?? [])
+                .find((u) => u?.expired !== true && u.session?.trim() && u.session.trim() !== poolSession);
+            if (!row?.session)
+                return { ...out, result: 'failed', detail: 'revived row not found' };
+            out.result = 'repaired';
+            fresh = await this.createVerifiedSessionClient(mobile, row.session.trim());
+            out.newSessionOk = !!fresh;
+            if (!fresh)
+                return out;
+            const password = await fresh.invoke(new telegram_1.Api.account.GetPassword());
+            out.twoFA = password?.hasPassword === true;
+            if (!opts.confirm)
+                return out;
+            const mine = (await fresh.invoke(new telegram_1.Api.account.GetAuthorizations())).authorizations.find((a) => a.current);
+            const seen = (await pool.invoke(new telegram_1.Api.account.GetAuthorizations())).authorizations;
+            const match = mine ? seen.filter((a) => !a.current && a.apiId === mine.apiId && a.dateCreated === mine.dateCreated && a.deviceModel === mine.deviceModel) : [];
+            if (match.length !== 1) {
+                out.confirmed = `not_matched (${match.length})`;
+            }
+            else if (!match[0].unconfirmed) {
+                out.confirmed = 'already_confirmed';
+            }
+            else {
+                await pool.invoke(new telegram_1.Api.account.ChangeAuthorizationSettings({ hash: match[0].hash, confirmed: true }));
+                out.confirmed = 'yes';
+            }
+            return out;
+        }
+        catch (error) {
+            return { ...out, result: out.result === 'repaired' ? 'repaired' : 'failed', detail: (0, parseError_1.parseError)(error, `repairBackup:${(0, monitor_util_1.maskMobile)(mobile)}`, false).message.slice(0, 200) };
+        }
+        finally {
+            for (const c of [fresh, pool]) {
+                try {
+                    await c?.destroy();
+                }
+                catch { }
+            }
+            await lease.lease?.release();
         }
     }
     async healDeadSessions() {
@@ -56393,6 +56742,7 @@ class BaseClientService {
             healed: 0,
             deactivated: 0,
             skipped: 0,
+            backupsRepaired: 0,
             errors: [],
         };
         let nonStringMobiles = 0;
@@ -56448,12 +56798,30 @@ class BaseClientService {
                     }
                 }
             }
+            const lease = await this.acquirePoolLease(mobile);
+            if (!lease.ok) {
+                this.logger.warn(`[HealSessions] ${(0, monitor_util_1.maskMobile)(mobile)}: skipped, cms lease ${lease.reason}${lease.detail ? ` (${lease.detail})` : ''}`);
+                results.skipped++;
+                continue;
+            }
             let isAlive = false;
-            let livenessError = '';
+            let poolError = null;
             try {
                 const client = await this.createVerifiedSessionClient(mobile, session);
                 if (client) {
+                    lease.lease?.onLost(() => client.destroy());
                     isAlive = true;
+                    try {
+                        const repair = await this.repairExpiredBackup(mobile, session, client);
+                        if (repair === 'repaired')
+                            results.backupsRepaired++;
+                        else if (repair !== 'none_needed')
+                            results.errors.push({ mobile, error: repair, action: 'backup not repaired' });
+                    }
+                    catch (error) {
+                        const msg = (0, parseError_1.parseError)(error, `healBackup:${(0, monitor_util_1.maskMobile)(mobile)}`, false).message;
+                        results.errors.push({ mobile, error: msg, action: 'backup not repaired' });
+                    }
                     try {
                         await client.destroy();
                     }
@@ -56461,7 +56829,10 @@ class BaseClientService {
                 }
             }
             catch (error) {
-                livenessError = (0, parseError_1.parseError)(error, `healSession:${mobile}`).message;
+                poolError = error;
+            }
+            finally {
+                await lease.lease?.release();
             }
             if (isAlive) {
                 results.healthy++;
@@ -56469,7 +56840,29 @@ class BaseClientService {
                 await (0, Helpers_1.sleep)(2000);
                 continue;
             }
-            this.logger.warn(`[HealSessions] ${(0, monitor_util_1.maskMobile)(mobile)}: session dead (${livenessError || 'returned null'}). Attempting recovery...`);
+            const poolDetails = poolError ? (0, parseError_1.parseError)(poolError, `healSession:${(0, monitor_util_1.maskMobile)(mobile)}`, false) : null;
+            if (!poolDetails || !(0, isPermanentError_1.default)(poolDetails)) {
+                const why = poolDetails?.message || 'pool check returned no client (transient or wrong account)';
+                this.logger.warn(`[HealSessions] ${(0, monitor_util_1.maskMobile)(mobile)}: pool check not permanent (${why.split('\n')[0].slice(0, 120)}) — skipped`);
+                results.errors.push({ mobile, error: why, action: 'skipped (pool check not permanent)' });
+                results.skipped++;
+                await (0, Helpers_1.sleep)(2000);
+                continue;
+            }
+            const poolReason = `Session heal: pool session dead — ${poolDetails.message}`;
+            const retire = async (detail, action) => {
+                const deactivated = await this.deactivateClient(mobile, poolReason, { permanent: true, evidence: { failedSession: session } });
+                if (deactivated)
+                    results.deactivated++;
+                results.errors.push({ mobile, error: detail, action: deactivated ? action : 'deactivation failed' });
+            };
+            if ((0, session_retire_guard_1.isAccountWideReason)(poolDetails.message)) {
+                this.logger.warn(`[HealSessions] ${(0, monitor_util_1.maskMobile)(mobile)}: account-wide error on the pool session — ${poolDetails.message}`);
+                await retire(poolDetails.message, 'deactivated (account-wide)');
+                await (0, Helpers_1.sleep)(5000);
+                continue;
+            }
+            this.logger.warn(`[HealSessions] ${(0, monitor_util_1.maskMobile)(mobile)}: pool session dead (${poolDetails.message}). Attempting recovery...`);
             try {
                 const createResult = await this.sessionService.createSession({ mobile });
                 if (createResult.success && createResult.session) {
@@ -56483,20 +56876,13 @@ class BaseClientService {
                 }
                 else {
                     this.logger.warn(`[HealSessions] ${(0, monitor_util_1.maskMobile)(mobile)}: session creation failed — ${createResult.error}`);
-                    const deactivated = await this.deactivateClient(mobile, `Session heal: creation failed — ${createResult.error}`, { permanent: true, evidence: { failedSession: session } });
-                    if (deactivated)
-                        results.deactivated++;
-                    else
-                        results.errors.push({ mobile, error: createResult.error || 'creation failed', action: 'deactivation failed' });
+                    await retire(createResult.error || 'creation failed', 'deactivated (pool dead, creation failed)');
                 }
             }
             catch (error) {
-                const errMsg = (0, parseError_1.parseError)(error, `healSessionCreate:${mobile}`).message;
+                const errMsg = (0, parseError_1.parseError)(error, `healSessionCreate:${(0, monitor_util_1.maskMobile)(mobile)}`, false).message;
                 this.logger.error(`[HealSessions] ${(0, monitor_util_1.maskMobile)(mobile)}: session creation threw — ${errMsg}`);
-                const deactivated = await this.deactivateClient(mobile, `Session heal: creation error — ${errMsg}`, { permanent: true, evidence: { failedSession: session } });
-                if (deactivated)
-                    results.deactivated++;
-                results.errors.push({ mobile, error: errMsg, action: deactivated ? 'deactivated (creation error)' : 'deactivation failed (creation error)' });
+                await retire(errMsg, 'deactivated (pool dead, creation error)');
             }
             await (0, Helpers_1.sleep)(5000);
         }
@@ -56504,7 +56890,7 @@ class BaseClientService {
             this.logger.warn(`[HealSessions] ${nonStringMobiles} ${this.clientType} pool doc(s) with a non-string mobile skipped (parked guard cannot check them)`);
         }
         this.logger.log(`[HealSessions] Complete: ${results.total} total, ${results.healthy} healthy, ` +
-            `${results.healed} healed, ${results.deactivated} deactivated, ${results.skipped} skipped`);
+            `${results.healed} healed, ${results.deactivated} deactivated, ${results.skipped} skipped, ${results.backupsRepaired} backups repaired`);
         return results;
     }
 }
@@ -56811,6 +57197,177 @@ class ClientHelperUtils {
     }
 }
 exports.ClientHelperUtils = ClientHelperUtils;
+
+
+/***/ },
+
+/***/ "./src/components/shared/cms-pool-lease.ts"
+/*!*************************************************!*\
+  !*** ./src/components/shared/cms-pool-lease.ts ***!
+  \*************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.CMS_LEASE_HOLDER = exports.CMS_LEASE_RENEW_MS = exports.CMS_LEASE_TTL_MS = void 0;
+exports.acquireCmsPoolLease = acquireCmsPoolLease;
+const os_1 = __webpack_require__(/*! os */ "os");
+const crypto_1 = __webpack_require__(/*! crypto */ "crypto");
+const parked_session_guard_1 = __webpack_require__(/*! ../clients/parked-session-guard */ "./src/components/clients/parked-session-guard.ts");
+exports.CMS_LEASE_TTL_MS = 2 * 60 * 1000;
+exports.CMS_LEASE_RENEW_MS = 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const FLOOD_KEEP_MS = 7 * DAY_MS;
+const EPOCH = new Date(0);
+exports.CMS_LEASE_HOLDER = Object.freeze({
+    kind: 'cms',
+    owner: `cms:${(0, os_1.hostname)()}:${process.pid}:${(0, crypto_1.randomUUID)()}`,
+    app: 'cms',
+});
+const GC_STAGE = {
+    $set: {
+        gcAt: {
+            $max: [
+                { $add: [{ $ifNull: ['$until', EPOCH] }, DAY_MS] },
+                { $add: [{ $ifNull: ['$floodUntil', EPOCH] }, FLOOD_KEEP_MS] },
+                { $add: [{ $ifNull: ['$peerFloodAt', EPOCH] }, FLOOD_KEEP_MS] },
+            ],
+        },
+    },
+};
+function withDeadline(promise, label) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${parked_session_guard_1.PARKED_GUARD_DEADLINE_MS} ms`)), parked_session_guard_1.PARKED_GUARD_DEADLINE_MS);
+        timer.unref?.();
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+function isDuplicateKeyError(error) {
+    const e = error;
+    return e?.code === 11000 || /E11000|duplicate key/i.test(String(e?.message ?? ''));
+}
+function masked(mobile) {
+    return `****${mobile.slice(-4)}`;
+}
+async function acquireCmsPoolLease(db, mobile, opts = {}) {
+    const id = (0, parked_session_guard_1.parkedMobileForms)(mobile)[0];
+    if (!id)
+        return { ok: false, reason: 'not_a_phone' };
+    const ttlMs = opts.ttlMs ?? exports.CMS_LEASE_TTL_MS;
+    const renewMs = opts.renewMs ?? exports.CMS_LEASE_RENEW_MS;
+    const holder = opts.holder ?? exports.CMS_LEASE_HOLDER;
+    let coll;
+    try {
+        if (!db || typeof db.collection !== 'function')
+            throw new Error('no db handle');
+        coll = db.collection('accountLeases');
+    }
+    catch (error) {
+        return { ok: false, reason: 'store_error', detail: error instanceof Error ? error.message : String(error) };
+    }
+    const T = { maxTimeMS: parked_session_guard_1.PARKED_GUARD_OP_MAX_TIME_MS };
+    let fence;
+    try {
+        try {
+            await withDeadline(coll.updateOne({ _id: id }, { $setOnInsert: { holder: null, until: null, fence: 0, preemptRequested: null, gcAt: new Date(Date.now() + DAY_MS) } }, { upsert: true, ...T }), 'lease insert');
+        }
+        catch (error) {
+            if (!isDuplicateKeyError(error))
+                throw error;
+        }
+        const before = await withDeadline(coll.findOneAndUpdate({ _id: id, $or: [{ holder: null }, { $expr: { $lte: ['$until', '$$NOW'] } }] }, [
+            {
+                $set: {
+                    fence: { $add: [{ $ifNull: ['$fence', 0] }, 1] },
+                    acquiredAt: '$$NOW',
+                    holder: { $literal: { kind: holder.kind, owner: holder.owner, app: holder.app } },
+                    until: { $add: ['$$NOW', ttlMs] },
+                    renewedAt: '$$NOW',
+                    preemptRequested: null,
+                },
+            },
+            GC_STAGE,
+        ], { returnDocument: 'before', ...T }), 'lease acquire');
+        const prev = (before && typeof before === 'object' && 'value' in before && !('_id' in before)
+            ? before.value
+            : before);
+        if (!prev) {
+            let detail = 'held';
+            try {
+                const cur = await withDeadline(coll.findOne({ _id: id }, { projection: { 'holder.kind': 1, 'holder.app': 1 }, ...T }), 'lease read');
+                detail = `holder=${cur?.holder?.kind ?? 'unknown'}${cur?.holder?.app ? `/${cur.holder.app}` : ''}`;
+            }
+            catch { }
+            return { ok: false, reason: 'held', detail };
+        }
+        fence = (prev.fence ?? 0) + 1;
+    }
+    catch (error) {
+        return { ok: false, reason: 'store_error', detail: error instanceof Error ? error.message : String(error) };
+    }
+    let released = false;
+    let lost = false;
+    let lastRenewedAt = Date.now();
+    const lostHandlers = [];
+    const markLost = (why) => {
+        if (lost || released)
+            return;
+        lost = true;
+        opts.logger?.warn(`cms-lease kind=lost mobile=${masked(id)} why=${why}: disconnecting`);
+        for (const fn of lostHandlers.splice(0)) {
+            try {
+                Promise.resolve(fn()).catch(() => undefined);
+            }
+            catch { }
+        }
+    };
+    const renewTimer = setInterval(() => {
+        if (released || lost)
+            return;
+        withDeadline(coll.updateOne({ _id: id, 'holder.owner': holder.owner, fence, $expr: { $gt: ['$until', '$$NOW'] } }, [{ $set: { until: { $add: ['$$NOW', ttlMs] }, renewedAt: '$$NOW' } }, GC_STAGE], T), 'lease renew').then((r) => {
+            if (r?.matchedCount === 0)
+                markLost('renew_matched_nothing');
+            else
+                lastRenewedAt = Date.now();
+        }).catch((error) => {
+            opts.logger?.warn(`cms-lease kind=renew_error mobile=${masked(id)} error=${error instanceof Error ? error.message : String(error)}`);
+            if (Date.now() - lastRenewedAt >= ttlMs - renewMs)
+                markLost('renew_error');
+        });
+    }, renewMs);
+    renewTimer.unref?.();
+    return {
+        ok: true,
+        lease: {
+            mobile: id,
+            fence,
+            get lost() { return lost; },
+            onLost: (fn) => {
+                if (lost) {
+                    try {
+                        Promise.resolve(fn()).catch(() => undefined);
+                    }
+                    catch { }
+                    return;
+                }
+                lostHandlers.push(fn);
+            },
+            release: async () => {
+                if (released)
+                    return;
+                released = true;
+                clearInterval(renewTimer);
+                try {
+                    await withDeadline(coll.updateOne({ _id: id, 'holder.owner': holder.owner, fence }, [{ $set: { holder: null, until: '$$NOW', preemptRequested: null } }, GC_STAGE], T), 'lease release');
+                }
+                catch (error) {
+                    opts.logger?.warn(`cms-lease kind=release_error mobile=${masked(id)} error=${error instanceof Error ? error.message : String(error)}`);
+                }
+            },
+        },
+    };
+}
 
 
 /***/ },
@@ -57701,7 +58258,7 @@ async function setAsPoolClient(port, mobile, clientId, availableDate) {
             : (0, parseError_1.parseError)(error);
         if ((0, isPermanentError_1.default)(errorDetails)) {
             try {
-                await port.usersService.expireAccount(canonicalMobile, cfg.permanentErrorReason);
+                await port.usersService.expireAccount(canonicalMobile, `${cfg.permanentErrorReason}: ${errorDetails.message}`, undefined, { failedSession: connection_manager_1.connectionManager.lastSessionUsed?.(canonicalMobile)?.session ?? sourceSession });
             }
             catch { }
         }
@@ -57911,10 +58468,15 @@ async function checkPoolSessionInUse(db, mobile, poolDoc) {
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.ACCOUNT_WIDE_ERRORS = exports.SESSION_SCOPED_ERRORS = void 0;
+exports.containsToken = containsToken;
+exports.isAccountWideReason = isAccountWideReason;
 exports.isSessionScopedReason = isSessionScopedReason;
 exports.sessionKey = sessionKey;
 exports.sameSessionKey = sameSessionKey;
 exports.decidePoolRetire = decidePoolRetire;
+exports.withFailedSession = withFailedSession;
+exports.failedSessionOf = failedSessionOf;
+exports.evidenceFromError = evidenceFromError;
 exports.retireGuardLine = retireGuardLine;
 exports.retireEvidenceFor = retireEvidenceFor;
 const sessions_1 = __webpack_require__(/*! telegram/sessions */ "telegram/sessions");
@@ -57948,6 +58510,9 @@ exports.ACCOUNT_WIDE_ERRORS = [
     'FROZEN_METHOD_INVALID',
     'FROZEN_PARTICIPANT_MISSING',
 ];
+function isAccountWideReason(reason) {
+    return typeof reason === 'string' && exports.ACCOUNT_WIDE_ERRORS.some((t) => containsToken(reason, t));
+}
 function isSessionScopedReason(reason) {
     if (typeof reason !== 'string' || !reason)
         return false;
@@ -57976,22 +58541,53 @@ function sameSessionKey(a, b) {
 function decidePoolRetire(input) {
     if (input.evidence?.operator)
         return { allow: true, why: 'operator' };
-    if (!isSessionScopedReason(input.reason))
+    if (isAccountWideReason(input.reason))
         return { allow: true, why: 'not_session_scoped' };
+    const scoped = isSessionScopedReason(input.reason);
+    if (!scoped && input.evidence?.accountWide)
+        return { allow: true, why: 'account_wide_verdict' };
     if (!sessionKey(input.poolSession))
         return { allow: true, why: 'no_pool_session' };
     const failed = input.evidence?.failedSession;
+    if (!scoped) {
+        return sessionKey(failed) && sameSessionKey(failed, input.poolSession)
+            ? { allow: true, why: 'pool_session_failed' }
+            : { allow: false, why: 'reason_unscoped' };
+    }
     if (!sessionKey(failed))
         return { allow: false, why: 'failed_session_unknown' };
     return sameSessionKey(failed, input.poolSession)
         ? { allow: true, why: 'pool_session_failed' }
         : { allow: false, why: 'failed_session_not_pool' };
 }
+const FAILED_SESSION = 'retireFailedSession';
+function withFailedSession(error, session) {
+    if (!session)
+        return error;
+    const target = (error !== null && typeof error === 'object') ? error : new Error(String(error));
+    try {
+        Object.defineProperty(target, FAILED_SESSION, { value: session, enumerable: false, configurable: true, writable: true });
+    }
+    catch { }
+    return target;
+}
+function failedSessionOf(error) {
+    if (error === null || typeof error !== 'object')
+        return undefined;
+    const value = error[FAILED_SESSION];
+    return typeof value === 'string' && value ? value : undefined;
+}
+function evidenceFromError(error) {
+    const failedSession = failedSessionOf(error);
+    return failedSession ? { failedSession } : undefined;
+}
 function retireGuardLine(path, maskedMobile, pool, decision) {
     return `retire-guard kind=${decision.allow ? 'allowed' : 'refused'} why=${decision.why} pool=${pool} path=${path} mobile=${maskedMobile}`;
 }
-function retireEvidenceFor(mobile, evidence) {
-    if (evidence && (evidence.operator || evidence.failedSession))
+function retireEvidenceFor(mobile, evidence, reason) {
+    if (evidence && (evidence.operator || evidence.failedSession || evidence.accountWide))
+        return evidence;
+    if (reason !== undefined && !isSessionScopedReason(reason))
         return evidence;
     const lookup = connection_manager_1.connectionManager?.lastSessionUsed;
     const use = typeof lookup === 'function' ? lookup.call(connection_manager_1.connectionManager, mobile) : null;
@@ -63290,7 +63886,7 @@ let UsersController = class UsersController {
         return this.usersService.toggleStar(mobile);
     }
     async expire(tgId) {
-        return this.usersService.delete(tgId);
+        return this.usersService.delete(tgId, 'User deleted', { operator: true });
     }
     async executeQuery(requestBody) {
         const { query, sort, limit, skip } = requestBody;
@@ -63757,10 +64353,11 @@ let UsersService = UsersService_1 = class UsersService {
     }
     async expireAccount(mobile, reason = 'Account permanently lost (session revoked / banned / deactivated)', roleEvent, evidence) {
         const canonicalMobile = this.canonicalMobile(mobile);
-        const ev = this.retireEvidence(canonicalMobile, evidence);
-        const sessionScoped = !ev?.operator && (0, session_retire_guard_1.isSessionScopedReason)(reason);
+        const ev = this.retireEvidence(canonicalMobile, evidence, reason);
+        const sessionScoped = (0, session_retire_guard_1.isSessionScopedReason)(reason);
+        const expireAll = !!ev?.operator || (0, session_retire_guard_1.isAccountWideReason)(reason) || (!sessionScoped && !!ev?.accountWide);
         try {
-            if (!sessionScoped) {
+            if (expireAll) {
                 await this.userModel
                     .updateMany({ mobile: canonicalMobile }, { $set: { expired: true } })
                     .exec();
@@ -63776,7 +64373,7 @@ let UsersService = UsersService_1 = class UsersService {
                 this.logger.warn(`retire-guard kind=users_session_only mobile=${(0, monitor_util_1.maskMobile)(canonicalMobile)} expired=${ids.length} of=${docs.length}`);
             }
             else {
-                this.logger.warn(`retire-guard kind=users_skipped why=failed_session_unknown mobile=${(0, monitor_util_1.maskMobile)(canonicalMobile)}`);
+                this.logger.warn(`retire-guard kind=users_skipped why=${sessionScoped ? 'failed_session_unknown' : 'reason_unscoped'} mobile=${(0, monitor_util_1.maskMobile)(canonicalMobile)}`);
             }
         }
         catch (error) {
@@ -63804,8 +64401,21 @@ let UsersService = UsersService_1 = class UsersService {
             })(),
         ]);
     }
-    retireEvidence(mobile, evidence) {
-        return (0, session_retire_guard_1.retireEvidenceFor)(mobile, evidence);
+    async expireSessionRow(mobile, session, reason) {
+        const canonicalMobile = this.canonicalMobile(mobile);
+        if (!session?.trim())
+            return 0;
+        const docs = await this.userModel.find({ mobile: canonicalMobile }).select('_id session').lean().exec();
+        const ids = docs
+            .filter((d) => (0, session_retire_guard_1.sameSessionKey)(d.session, session))
+            .map((d) => d._id);
+        if (ids.length)
+            await this.userModel.updateMany({ _id: { $in: ids } }, { $set: { expired: true } }).exec();
+        this.logger.warn(`users-session kind=row_expired mobile=${(0, monitor_util_1.maskMobile)(canonicalMobile)} expired=${ids.length} of=${docs.length} reason=${reason.split('\n')[0].slice(0, 120)}`);
+        return ids.length;
+    }
+    retireEvidence(mobile, evidence, reason) {
+        return (0, session_retire_guard_1.retireEvidenceFor)(mobile, evidence, reason);
     }
     async create(user) {
         const canonicalMobile = this.canonicalMobile(user.mobile);
@@ -64284,16 +64894,17 @@ let UsersService = UsersService_1 = class UsersService {
         }
         return updated;
     }
-    async replaceSessionOfRow(mobile, priorSession, session, tgId) {
+    async replaceSessionOfRow(mobile, priorSession, session, tgId, opts = {}) {
         const canonicalMobile = this.canonicalMobile(mobile);
         const masked = (0, monitor_util_1.maskMobile)(canonicalMobile);
+        const set = opts.revive ? { session, expired: false } : { session };
         if (!priorSession) {
             if (!tgId) {
                 this.logger.warn(`users-session kind=skipped reason=no_prior_session mobile=${masked}: no row named, nothing written`);
                 return false;
             }
             const blank = await this.userModel
-                .updateOne({ mobile: canonicalMobile, tgId, $or: [{ session: { $exists: false } }, { session: null }, { session: '' }] }, { $set: { session } })
+                .updateOne({ mobile: canonicalMobile, tgId, $or: [{ session: { $exists: false } }, { session: null }, { session: '' }] }, { $set: set })
                 .exec();
             if (blank.matchedCount === 0) {
                 this.logger.warn(`users-session kind=skipped reason=row_changed_blank mobile=${masked}: no blank-session row of this account any more, nothing written`);
@@ -64303,13 +64914,13 @@ let UsersService = UsersService_1 = class UsersService {
             return true;
         }
         const result = await this.userModel
-            .updateOne({ mobile: canonicalMobile, session: priorSession }, { $set: { session } })
+            .updateOne({ mobile: canonicalMobile, session: priorSession }, { $set: set })
             .exec();
         if (result.matchedCount === 0) {
             this.logger.warn(`users-session kind=skipped reason=row_changed mobile=${masked}: no row of this mobile holds the prior session any more, nothing written`);
             return false;
         }
-        this.logger.log(`users-session kind=written mobile=${masked}`);
+        this.logger.log(`users-session kind=${opts.revive ? 'written_revived' : 'written'} mobile=${masked}`);
         return true;
     }
     async liveRowHoldsSession(mobile, session) {
@@ -64341,12 +64952,15 @@ let UsersService = UsersService_1 = class UsersService {
         await this.userModel.updateMany({ mobile: canonicalMobile }, { $set: { starred: newVal } }).exec();
         return { mobile: canonicalMobile, starred: newVal };
     }
-    async delete(tgId, reason = 'User deleted') {
+    async delete(tgId, reason = 'User deleted', evidence) {
         const user = await this.userModel.findOne({ tgId }).select('mobile').exec();
         if (!user) {
             throw new common_1.NotFoundException(`User with tgId ${tgId} not found`);
         }
-        await this.expireAccount(user.mobile, reason);
+        if (evidence)
+            await this.expireAccount(user.mobile, reason, undefined, evidence);
+        else
+            await this.expireAccount(user.mobile, reason);
     }
     async search(filter) {
         const query = { ...filter };
@@ -66282,6 +66896,8 @@ const components_1 = __webpack_require__(/*! ../../components */ "./src/componen
 const utils_1 = __webpack_require__(/*! ../../utils */ "./src/utils/index.ts");
 const channel_live_facts_1 = __webpack_require__(/*! ../../utils/telegram-utils/channel-live-facts */ "./src/utils/telegram-utils/channel-live-facts.ts");
 const channel_eligibility_1 = __webpack_require__(/*! ./channel-eligibility */ "./src/control-plane/maintenance/channel-eligibility.ts");
+const session_retire_guard_1 = __webpack_require__(/*! ../../components/shared/session-retire-guard */ "./src/components/shared/session-retire-guard.ts");
+const MAINTENANCE_DEAD_CODES = ['USER_DEACTIVATED_BAN', 'USER_DEACTIVATED', 'SESSION_REVOKED', 'AUTH_KEY_UNREGISTERED'];
 const DUPLICATE_DOC_OVERFETCH = 5;
 const MAINTENANCE_RETRY_BASE_MS = 3 * 60 * 60 * 1000;
 const MAINTENANCE_RETRY_MAX_MS = 7 * 24 * 60 * 60 * 1000;
@@ -66305,8 +66921,12 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
         try {
             this.logger.log(`Starting raw-user maintenance (limit=${limit}, skip=${skip})`);
             const users = await this.findEligibleUsers(limit, skip);
-            for (const user of users)
-                await this.updateUser(user);
+            for (const user of users) {
+                if (user.poolOwner)
+                    await this.touchPoolBackup(user);
+                else
+                    await this.updateUser(user);
+            }
             this.logger.log(`Completed raw-user maintenance: processed=${users.length}`);
             return { processed: users.length, skipped: false };
         }
@@ -66342,40 +66962,64 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
             this.bufferClientService.findAll(),
             this.promoteClientService.findAll(),
         ]);
-        const lifecycleMobiles = [
-            ...new Set([...bufferClients, ...promoteClients]
-                .map((client) => client.mobile)
-                .filter((mobile) => Boolean(mobile))),
-        ];
-        this.logger.log(`Raw-user query excludes lifecycle pool mobiles: buffer=${bufferClients.length}, promote=${promoteClients.length}, unique=${lifecycleMobiles.length}`);
+        const poolOf = new Map();
+        for (const [owner, docs] of [['buffer', bufferClients], ['promote', promoteClients]]) {
+            for (const doc of docs) {
+                if (!doc?.mobile)
+                    continue;
+                const entry = poolOf.get(doc.mobile) ?? { owner, sessions: [] };
+                if (doc.session?.trim())
+                    entry.sessions.push(doc.session.trim());
+                poolOf.set(doc.mobile, entry);
+            }
+        }
+        const lifecycleMobiles = [...poolOf.keys()];
+        const poolSessions = [...new Set([...poolOf.values()].flatMap((p) => p.sessions))];
+        this.logger.log(`Raw-user query: pool mobiles on the backup cadence: buffer=${bufferClients.length}, promote=${promoteClients.length}, unique=${lifecycleMobiles.length}`);
         const rows = await this.usersService.executeQuery({
             expired: false,
-            ...(lifecycleMobiles.length
-                ? { mobile: { $nin: lifecycleMobiles } }
-                : {}),
             updatedAt: { $lt: weekAgo },
             $or: [
-                { createdAt: { $gt: monthAgo }, updatedAt: { $lt: weekAgo } },
                 {
-                    createdAt: { $lte: monthAgo, $gt: threeMonthsAgo },
-                    updatedAt: { $lt: monthAgo },
+                    ...(lifecycleMobiles.length ? { mobile: { $nin: lifecycleMobiles } } : {}),
+                    $or: [
+                        { createdAt: { $gt: monthAgo }, updatedAt: { $lt: weekAgo } },
+                        {
+                            createdAt: { $lte: monthAgo, $gt: threeMonthsAgo },
+                            updatedAt: { $lt: monthAgo },
+                        },
+                        {
+                            createdAt: { $lte: threeMonthsAgo },
+                            updatedAt: { $lte: threeMonthsAgo },
+                        },
+                    ],
                 },
-                {
-                    createdAt: { $lte: threeMonthsAgo },
-                    updatedAt: { $lte: threeMonthsAgo },
-                },
+                ...(lifecycleMobiles.length ? [{ mobile: { $in: lifecycleMobiles }, session: { $nin: [...poolSessions, '', null] } }] : []),
             ],
             maintenanceRetryAt: { $not: { $gt: now } },
             maintenanceFailures: { $not: { $gte: MAX_MAINTENANCE_FAILURES } },
         }, { mobile: 1, updatedAt: -1, _id: 1 }, (skip + limit) * DUPLICATE_DOC_OVERFETCH, 0);
         const seenMobiles = new Set();
         const representatives = [];
+        let poolKeyRows = 0;
         for (const row of rows) {
             if (seenMobiles.has(row.mobile))
                 continue;
+            const pool = poolOf.get(row.mobile);
+            if (pool) {
+                if (!row.session?.trim() || pool.sessions.some((s) => (0, session_retire_guard_1.sameSessionKey)(s, row.session))) {
+                    poolKeyRows++;
+                    continue;
+                }
+                seenMobiles.add(row.mobile);
+                representatives.push({ ...row, poolOwner: pool.owner, poolSession: pool.sessions[0] ?? "" });
+                continue;
+            }
             seenMobiles.add(row.mobile);
             representatives.push(row);
         }
+        if (poolKeyRows)
+            this.logger.log(`Raw-user query: ${poolKeyRows} pool users rows hold the pool key; not touched`);
         return representatives.slice(skip, skip + limit);
     }
     maintenanceRetryDelayMs(failures) {
@@ -66447,13 +67091,15 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
         }
         catch (error) {
             const details = (0, utils_1.parseError)(error, `Account maintenance failed for ${user.mobile}`, false);
-            if ((0, utils_1.contains)(details.message.toLowerCase(), [
-                'user_deactivated_ban',
-                'user_deactivated',
-                'session_revoked',
-                'auth_key_unregistered',
-            ])) {
-                await this.usersService.delete(user.tgId, `User deleted: ${details.message.substring(0, 160)}`);
+            const raw = error;
+            const errorText = [details.message, raw?.errorMessage, raw?.message].filter((t) => typeof t === 'string').join(' ');
+            if (MAINTENANCE_DEAD_CODES.some((code) => (0, session_retire_guard_1.containsToken)(errorText, code)) && !(0, session_retire_guard_1.containsToken)(errorText, 'INPUT_USER_DEACTIVATED')) {
+                const failedSession = components_1.connectionManager.lastSessionUsed?.(user.mobile)?.session;
+                const reason = `User deleted: ${details.message.substring(0, 160)}`;
+                if (failedSession)
+                    await this.usersService.delete(user.tgId, reason, { failedSession });
+                else
+                    await this.usersService.delete(user.tgId, reason);
             }
             else {
                 await this.recordMaintenanceFailure(user);
@@ -66462,6 +67108,43 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
         finally {
             if (manager)
                 await components_1.connectionManager.unregisterClient(user.mobile);
+            await (0, Helpers_1.sleep)(2000);
+        }
+    }
+    async touchPoolBackup(row) {
+        const mobile = row.mobile;
+        const m = `****${String(mobile).slice(-4)}`;
+        if (components_1.connectionManager.hasClient(mobile)) {
+            this.logger.log(`users-session kind=backup_touch_skipped mobile=${m} why=client_open`);
+            return;
+        }
+        const owner = row.poolOwner === 'promote' ? this.promoteClientService : this.bufferClientService;
+        try {
+            const live = await owner.touchBackupKey(mobile, row.session);
+            if (!live) {
+                await this.recordMaintenanceFailure(row);
+                this.logger.warn(`users-session kind=backup_touch_inconclusive mobile=${m} pool=${row.poolOwner}`);
+                return;
+            }
+            await this.usersService.updateByFilter({ tgId: row.tgId, session: row.session }, { maintenanceFailures: 0, maintenanceRetryAt: null });
+            this.logger.log(`users-session kind=backup_touched mobile=${m} pool=${row.poolOwner}`);
+        }
+        catch (error) {
+            const details = (0, utils_1.parseError)(error, `Backup keepalive failed for ${m}`, false);
+            const raw = error;
+            const errorText = [details.message, raw?.errorMessage, raw?.message].filter((t) => typeof t === 'string').join(' ');
+            const dead = ((0, session_retire_guard_1.isSessionScopedReason)(errorText) || (0, session_retire_guard_1.isAccountWideReason)(errorText) || MAINTENANCE_DEAD_CODES.some((code) => (0, session_retire_guard_1.containsToken)(errorText, code)))
+                && !(0, session_retire_guard_1.containsToken)(errorText, 'INPUT_USER_DEACTIVATED') && !(0, session_retire_guard_1.containsToken)(errorText, 'AUTH_KEY_DUPLICATED');
+            if (dead) {
+                await this.usersService.expireSessionRow(mobile, row.session, `Backup keepalive: ${details.message.substring(0, 160)}`);
+                owner.scheduleBackupRecreate(mobile, row.session, row.poolSession);
+                this.logger.warn(`users-session kind=backup_dead mobile=${m} pool=${row.poolOwner}: row expired, fresh backup queued`);
+            }
+            else {
+                await this.recordMaintenanceFailure(row);
+            }
+        }
+        finally {
             await (0, Helpers_1.sleep)(2000);
         }
     }
