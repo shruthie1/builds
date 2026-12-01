@@ -14219,7 +14219,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.connectionManager = exports.CLIENT_BUSY_OTHER_SESSION = exports.CMS_LEASE_LOST_DURING_CONNECT = exports.POOL_KEY_DEFAULT_CONNECT_REFUSED = void 0;
+exports.connectionManager = exports.CONNECTION_CLEANUP_INTERVAL_MS = exports.CONNECTION_IDLE_TIMEOUT_MS = exports.CLIENT_BUSY_OTHER_SESSION = exports.CMS_LEASE_LOST_DURING_CONNECT = exports.POOL_KEY_DEFAULT_CONNECT_REFUSED = void 0;
 exports.unregisterClient = unregisterClient;
 const TelegramManager_1 = __importDefault(__webpack_require__(/*! ../TelegramManager */ "./src/components/Telegram/TelegramManager.ts"));
 const parseError_1 = __webpack_require__(/*! ../../../utils/parseError */ "./src/utils/parseError.ts");
@@ -14233,6 +14233,8 @@ const isPermanentError_1 = __importDefault(__webpack_require__(/*! ../../../util
 exports.POOL_KEY_DEFAULT_CONNECT_REFUSED = 'POOL_KEY_DEFAULT_CONNECT_REFUSED';
 exports.CMS_LEASE_LOST_DURING_CONNECT = 'CMS_LEASE_LOST_DURING_CONNECT';
 exports.CLIENT_BUSY_OTHER_SESSION = 'CLIENT_BUSY_OTHER_SESSION';
+exports.CONNECTION_IDLE_TIMEOUT_MS = 300000;
+exports.CONNECTION_CLEANUP_INTERVAL_MS = 60000;
 class ConnectionManager {
     constructor() {
         this.clients = new Map();
@@ -14245,8 +14247,8 @@ class ConnectionManager {
         this.usersService = null;
         this.isShuttingDown = false;
         this.MAX_CONNECTIONS = 50;
-        this.IDLE_TIMEOUT = 300000;
-        this.CLEANUP_INTERVAL = 60000;
+        this.IDLE_TIMEOUT = exports.CONNECTION_IDLE_TIMEOUT_MS;
+        this.CLEANUP_INTERVAL = exports.CONNECTION_CLEANUP_INTERVAL_MS;
         this.MAX_RETRY_ATTEMPTS = 3;
         this.teardownFailures = new Map();
         this.startCleanup();
@@ -23528,7 +23530,7 @@ let BufferClientService = BufferClientService_1 = class BufferClientService exte
             cooldownHours: 2,
             clientProcessingDelay: pool_profile_1.ONBOARDING_PACING.clientProcessingDelayMs,
             maxChannelJoinsPerDay: 25,
-            joinsPerMobilePerRound: 4,
+            joinsPerMobilePerRound: pool_profile_1.BUFFER_PROFILE.joinsPerMobilePerRound,
             operationalChannelThreshold: pool_profile_1.BUFFER_PROFILE.operationalFloor,
         };
     }
@@ -49139,7 +49141,7 @@ let PromoteClientService = PromoteClientService_1 = class PromoteClientService e
             cooldownHours: 2,
             clientProcessingDelay: pool_profile_1.ONBOARDING_PACING.clientProcessingDelayMs,
             maxChannelJoinsPerDay: 25,
-            joinsPerMobilePerRound: 4,
+            joinsPerMobilePerRound: pool_profile_1.PROMOTE_PROFILE.joinsPerMobilePerRound,
             operationalChannelThreshold: pool_profile_1.PROMOTE_PROFILE.operationalFloor,
         };
     }
@@ -55896,7 +55898,8 @@ class BaseClientService {
                         }
                     }
                     if (joinCount < roundLimit && channels.length > 0) {
-                        const delay = client_helper_utils_1.ClientHelperUtils.gaussianRandom(120000, 30000, 90000, 180000);
+                        const gap = pool_profile_1.ONBOARDING_PACING.joinSweep.betweenJoins;
+                        const delay = client_helper_utils_1.ClientHelperUtils.gaussianRandom(gap.mean, gap.sd, gap.min, gap.max);
                         await (0, Helpers_1.sleep)(delay);
                     }
                 }
@@ -57530,9 +57533,11 @@ exports.acquireCmsPoolLease = acquireCmsPoolLease;
 const os_1 = __webpack_require__(/*! os */ "os");
 const crypto_1 = __webpack_require__(/*! crypto */ "crypto");
 const parked_session_guard_1 = __webpack_require__(/*! ../clients/parked-session-guard */ "./src/components/clients/parked-session-guard.ts");
+const pool_profile_1 = __webpack_require__(/*! ./onboarding/pool-profile */ "./src/components/shared/onboarding/pool-profile.ts");
 exports.CMS_LEASE_TTL_MS = 2 * 60 * 1000;
 exports.CMS_LEASE_RENEW_MS = 60 * 1000;
-exports.CMS_LEASE_MAX_LIFETIME_MS = 5 * 60 * 1000;
+exports.CMS_LEASE_MAX_LIFETIME_MS = Math.max(pool_profile_1.BUFFER_PROFILE.joinsPerMobilePerRound, pool_profile_1.PROMOTE_PROFILE.joinsPerMobilePerRound) * pool_profile_1.ONBOARDING_PACING.joinSweep.betweenJoins.max
+    + 60 * 1000;
 exports.LIVE_RECENT_RENEW_MS = 30 * 60 * 1000;
 exports.LIVE_HOLDER_RECENT_EXPR = {
     $and: [
@@ -58403,6 +58408,7 @@ exports.ONBOARDING_PACING = Object.freeze({
         joinQueueStart: Object.freeze({ kind: 'uniform', base: 4000, spread: 2000 }),
         leaveQueueStart: Object.freeze({ kind: 'gaussian', mean: 12500, sd: 1250, min: 10000, max: 15000 }),
         refillLeaveQueueStart: Object.freeze({ kind: 'gaussian', mean: 6500, sd: 1000, min: 5000, max: 8000 }),
+        betweenJoins: Object.freeze({ mean: 120000, sd: 30000, min: 90000, max: 180000 }),
     }),
 });
 exports.HEALTH_CHECK_CONNECTIONS_PER_RUN = 20;
@@ -58438,6 +58444,7 @@ exports.BUFFER_PROFILE = Object.freeze({
     }),
     warmupRun: Object.freeze({ logGoodIdsCount: true, healthCheckShare: exports.HEALTH_CHECK_CONNECTIONS_PER_RUN }),
     consumerMinAgeDays: 15,
+    joinsPerMobilePerRound: 4,
 });
 exports.PROMOTE_PROFILE = Object.freeze({
     kind: 'promote',
@@ -58471,6 +58478,7 @@ exports.PROMOTE_PROFILE = Object.freeze({
     }),
     warmupRun: Object.freeze({ logGoodIdsCount: false, healthCheckShare: 4 }),
     consumerMinAgeDays: 15,
+    joinsPerMobilePerRound: 4,
 });
 function isHealthyForLegacyCap(doc, operationalFloor, maxFailedAttempts) {
     const phase = doc.warmupPhase;
