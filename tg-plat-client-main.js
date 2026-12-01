@@ -66309,8 +66309,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "29f9e166fe0721c46335dbb48599c94160697f32" : 0;
-    const builtAt =  true ? "2026-12-01T04:40:11.646Z" : 0;
+    const sha =  true ? "5ddff0c49cd04014f89dea2f934096d9e5c5b6e7" : 0;
+    const builtAt =  true ? "2026-12-01T06:21:58.795Z" : 0;
     return { sha, builtAt };
 }
 
@@ -75603,7 +75603,7 @@ async function catchUpChat(client, dialog, dispatch, nowMs = Date.now()) {
     const plan = planCatchUp(unread, nowMs);
     for (const message of plan.handle) {
         const chatId = message.chatId;
-        const handled = await dispatch({ message, client, chatId, isPrivate: true });
+        const handled = await dispatch({ message, client, chatId, isPrivate: true, bootCatchUp: true });
         if (!handled)
             throw new Error(`[boot-catch-up] chat=${dialog.id}: handler failed on message ${message.id}`);
     }
@@ -76759,8 +76759,9 @@ async function handleMediaMessage(event, userDetails, broadcastName, chatId) {
     // the payment gate even inside the cooldown, or (fake warning) while blocked. Looked up only
     // when one of those would drop the photo; a failed lookup keeps the previous behaviour.
     const answering = (kind) => hasOpenPaymentRequest(chatId, kind);
-    // Check photo cooldown
-    if (Date.now() <= lastPhotoAt + CONSTANTS.PHOTO_COOLDOWN_MS && !(await answering())) {
+    // Check photo cooldown. Not for the boot sweep: it hands a chat's unread photos over back to back, though they
+    // were sent minutes apart, and each must reach the payment check.
+    if (Date.now() <= lastPhotoAt + CONSTANTS.PHOTO_COOLDOWN_MS && !event.bootCatchUp && !(await answering())) {
         const timeSinceLastPhoto = Date.now() - lastPhotoAt;
         logger.debug(`[EDGE CASE] Recent photo detected - skipping - chatId: ${chatId}, timeSinceLastPhoto: ${timeSinceLastPhoto}ms, cooldown: ${CONSTANTS.PHOTO_COOLDOWN_MS}ms`);
         (0,_inbound_decision__WEBPACK_IMPORTED_MODULE_35__.markInbound)(event, "ignored", "photo-cooldown");
