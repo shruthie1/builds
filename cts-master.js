@@ -7774,7 +7774,7 @@ var __metadata = (this && this.__metadata) || function (k, v) {
     if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
 };
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.SendMediaAlbumDto = exports.MediaAlbumItemDto = exports.SendMediaDto = exports.MediaFilterDto = exports.MediaSearchDto = exports.BaseMediaOperationDto = exports.MediaType = void 0;
+exports.SendMediaAlbumDto = exports.MediaAlbumItemDto = exports.SendMediaDto = exports.MediaSearchDto = exports.BaseMediaOperationDto = exports.MediaType = void 0;
 const class_validator_1 = __webpack_require__(/*! class-validator */ "class-validator");
 const swagger_1 = __webpack_require__(/*! @nestjs/swagger */ "@nestjs/swagger");
 const class_transformer_1 = __webpack_require__(/*! class-transformer */ "class-transformer");
@@ -7825,23 +7825,6 @@ __decorate([
     (0, class_transformer_1.Transform)(({ value }) => parseInt(value)),
     __metadata("design:type", Number)
 ], MediaSearchDto.prototype, "limit", void 0);
-class MediaFilterDto extends MediaSearchDto {
-}
-exports.MediaFilterDto = MediaFilterDto;
-__decorate([
-    (0, swagger_1.ApiProperty)({ description: 'Start date for filtering', required: false }),
-    (0, class_validator_1.IsOptional)(),
-    (0, class_validator_1.IsString)(),
-    (0, class_transformer_1.Transform)(({ value }) => value ? new Date(value).toISOString() : undefined),
-    __metadata("design:type", String)
-], MediaFilterDto.prototype, "startDate", void 0);
-__decorate([
-    (0, swagger_1.ApiProperty)({ description: 'End date for filtering', required: false }),
-    (0, class_validator_1.IsOptional)(),
-    (0, class_validator_1.IsString)(),
-    (0, class_transformer_1.Transform)(({ value }) => value ? new Date(value).toISOString() : undefined),
-    __metadata("design:type", String)
-], MediaFilterDto.prototype, "endDate", void 0);
 class SendMediaDto extends BaseMediaOperationDto {
 }
 exports.SendMediaDto = SendMediaDto;
@@ -7918,7 +7901,7 @@ var __metadata = (this && this.__metadata) || function (k, v) {
     if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
 };
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.MediaGroupDto = exports.MediaFiltersDto = exports.PaginationDto = exports.MediaItemDto = void 0;
+exports.PaginationDto = exports.MediaItemDto = void 0;
 const swagger_1 = __webpack_require__(/*! @nestjs/swagger */ "@nestjs/swagger");
 const media_operations_dto_1 = __webpack_require__(/*! ./media-operations.dto */ "./src/components/Telegram/dto/media-operations.dto.ts");
 class MediaItemDto {
@@ -8015,44 +7998,6 @@ __decorate([
     (0, swagger_1.ApiPropertyOptional)({ description: 'Last message ID in current page' }),
     __metadata("design:type", Number)
 ], PaginationDto.prototype, "lastMessageId", void 0);
-class MediaFiltersDto {
-}
-exports.MediaFiltersDto = MediaFiltersDto;
-__decorate([
-    (0, swagger_1.ApiProperty)({ description: 'Chat ID' }),
-    __metadata("design:type", String)
-], MediaFiltersDto.prototype, "chatId", void 0);
-__decorate([
-    (0, swagger_1.ApiPropertyOptional)({ description: 'Media types filter', type: [String], enum: media_operations_dto_1.MediaType }),
-    __metadata("design:type", Array)
-], MediaFiltersDto.prototype, "types", void 0);
-__decorate([
-    (0, swagger_1.ApiPropertyOptional)({ description: 'Start date filter (ISO 8601)' }),
-    __metadata("design:type", String)
-], MediaFiltersDto.prototype, "startDate", void 0);
-__decorate([
-    (0, swagger_1.ApiPropertyOptional)({ description: 'End date filter (ISO 8601)' }),
-    __metadata("design:type", String)
-], MediaFiltersDto.prototype, "endDate", void 0);
-class MediaGroupDto {
-}
-exports.MediaGroupDto = MediaGroupDto;
-__decorate([
-    (0, swagger_1.ApiProperty)({ description: 'Media type', enum: media_operations_dto_1.MediaType }),
-    __metadata("design:type", String)
-], MediaGroupDto.prototype, "type", void 0);
-__decorate([
-    (0, swagger_1.ApiProperty)({ description: 'Number of items of this type' }),
-    __metadata("design:type", Number)
-], MediaGroupDto.prototype, "count", void 0);
-__decorate([
-    (0, swagger_1.ApiProperty)({ description: 'Media items of this type', type: [MediaItemDto] }),
-    __metadata("design:type", Array)
-], MediaGroupDto.prototype, "items", void 0);
-__decorate([
-    (0, swagger_1.ApiProperty)({ description: 'Pagination information for this type', type: PaginationDto }),
-    __metadata("design:type", PaginationDto)
-], MediaGroupDto.prototype, "pagination", void 0);
 
 
 /***/ },
@@ -8380,55 +8325,17 @@ __decorate([
 /*!******************************************************************!*\
   !*** ./src/components/Telegram/dto/notification-settings.dto.ts ***!
   \******************************************************************/
-(__unused_webpack_module, exports, __webpack_require__) {
+(__unused_webpack_module, exports) {
 
 
-var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
-    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
-    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
-    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
-    return c > 3 && r && Object.defineProperty(target, key, r), r;
-};
-var __metadata = (this && this.__metadata) || function (k, v) {
-    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
-};
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.NotificationSettingsDto = exports.NotificationSound = void 0;
-const class_validator_1 = __webpack_require__(/*! class-validator */ "class-validator");
-const swagger_1 = __webpack_require__(/*! @nestjs/swagger */ "@nestjs/swagger");
+exports.NotificationSound = void 0;
 var NotificationSound;
 (function (NotificationSound) {
     NotificationSound["DEFAULT"] = "default";
     NotificationSound["NONE"] = "none";
     NotificationSound["CUSTOM"] = "custom";
 })(NotificationSound || (exports.NotificationSound = NotificationSound = {}));
-class NotificationSettingsDto {
-}
-exports.NotificationSettingsDto = NotificationSettingsDto;
-__decorate([
-    (0, swagger_1.ApiProperty)({ description: 'Show message previews in notifications', default: true }),
-    (0, class_validator_1.IsBoolean)(),
-    (0, class_validator_1.IsOptional)(),
-    __metadata("design:type", Boolean)
-], NotificationSettingsDto.prototype, "showPreviews", void 0);
-__decorate([
-    (0, swagger_1.ApiProperty)({ description: 'Silent notifications', default: false }),
-    (0, class_validator_1.IsBoolean)(),
-    (0, class_validator_1.IsOptional)(),
-    __metadata("design:type", Boolean)
-], NotificationSettingsDto.prototype, "silent", void 0);
-__decorate([
-    (0, swagger_1.ApiProperty)({ description: 'Notification sound', enum: NotificationSound, default: NotificationSound.DEFAULT }),
-    (0, class_validator_1.IsEnum)(NotificationSound),
-    (0, class_validator_1.IsOptional)(),
-    __metadata("design:type", String)
-], NotificationSettingsDto.prototype, "sound", void 0);
-__decorate([
-    (0, swagger_1.ApiProperty)({ description: 'Mute until specific timestamp', required: false }),
-    (0, class_validator_1.IsNumber)(),
-    (0, class_validator_1.IsOptional)(),
-    __metadata("design:type", Number)
-], NotificationSettingsDto.prototype, "muteUntil", void 0);
 
 
 /***/ },
@@ -23582,21 +23489,6 @@ let BufferClientService = BufferClientService_1 = class BufferClientService exte
         finally {
             await this.safeUnregisterClient(doc.mobile);
         }
-    }
-    normalizeSessionForWrite(session) {
-        if (session === undefined)
-            return undefined;
-        if (session === null) {
-            throw new common_1.BadRequestException('session cannot be blank');
-        }
-        if (typeof session !== 'string') {
-            throw new common_1.BadRequestException('session must be a string');
-        }
-        const normalized = session.trim();
-        if (!normalized) {
-            throw new common_1.BadRequestException('session cannot be blank');
-        }
-        return normalized;
     }
     async create(bufferClient, opts) {
         const canonicalMobile = this.canonicalMobile(bufferClient.mobile);
@@ -42903,7 +42795,7 @@ var __param = (this && this.__param) || function (paramIndex, decorator) {
 };
 var MonitorService_1;
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.MonitorService = exports.UNASSIGNED_POOL_KEY = exports.FLEET_DETAIL_ID = exports.PAID_IDS_TTL_MS = exports.PAID_SEARCH_MAX_Q = exports.PAID_SEARCH_MIN_Q = exports.PAID_SEARCH_MAX_LIMIT = exports.PAID_SEARCH_LIMIT = exports.PAID_ENRICH_MAX = exports.UPI_LABELS_FAILED_NOTE = exports.PAID_HIST_KEYS = exports.RANGE_ONLY_NOTE_PREFIX = exports.RANGE_ONLY_FIELDS = exports.RANGE_PAGE_RE = exports.RANGE_CLOSED_FRESH_MS = exports.PROMO_DAYS_HISTORY = exports.LIVE_SVCS = exports.HEARTBEAT_INDEX_KEY = exports.CLIENT_TTL_MS = exports.FLEET_TTL_MS = exports.PREWARM_PAGES = exports.MIDNIGHT_PREWARM_AFTER_MS = exports.PREWARM_DELAY_MS = exports.SNAPSHOT_TTL_SEC = exports.SNAPSHOT_KEY_PREFIX = exports.PART_REFRESH_AHEAD_MS = exports.SNAPSHOT_WARM_MAX_KEYS = exports.SNAPSHOT_WARM_IGNORE_GAP_MS = exports.SNAPSHOT_WARM_MAX_INTERVAL_MS = exports.SNAPSHOT_WARM_MIN_INTERVAL_MS = exports.SNAPSHOT_WARM_DEFAULT_INTERVAL_MS = exports.SNAPSHOT_WARM_MARGIN_MS = exports.SNAPSHOT_WARM_LEAD_MS = exports.SNAPSHOT_MAX_SERVE_STALE_MS = exports.SNAPSHOT_FRESH_MS = exports.PARKED_CHAT_PG_TIMEOUT_MS = exports.PARKED_CHAT_TTL_MS = exports.RESTRICTED_FRESH_MS = exports.LIVE_TTL_MS = exports.CHANNEL_CANDIDATES = exports.HISTORY_DAYS = exports.POOL_FRESH_MS = exports.HISTORY_FRESH_MS = exports.TODAY_MAX_STALE_MS = exports.TODAY_FRESH_MS = exports.LIVE_REDIS_DEADLINE_MS = exports.MONGO_TIMEOUT_MS = exports.PG_TIMEOUT_MS = exports.MONITOR_REDIS = void 0;
+exports.MonitorService = exports.UNASSIGNED_POOL_KEY = exports.FLEET_DETAIL_ID = exports.PAID_IDS_TTL_MS = exports.PAID_SEARCH_MAX_Q = exports.PAID_SEARCH_MIN_Q = exports.PAID_SEARCH_MAX_LIMIT = exports.PAID_SEARCH_LIMIT = exports.PAID_ENRICH_MAX = exports.UPI_LABELS_FAILED_NOTE = exports.PAID_HIST_KEYS = exports.RANGE_ONLY_NOTE_PREFIX = exports.RANGE_ONLY_FIELDS = exports.RANGE_PAGE_RE = exports.RANGE_CLOSED_FRESH_MS = exports.PROMO_DAYS_HISTORY = exports.LIVE_SVCS = exports.HEARTBEAT_INDEX_KEY = exports.PREWARM_PAGES = exports.MIDNIGHT_PREWARM_AFTER_MS = exports.PREWARM_DELAY_MS = exports.SNAPSHOT_TTL_SEC = exports.SNAPSHOT_KEY_PREFIX = exports.PART_REFRESH_AHEAD_MS = exports.SNAPSHOT_WARM_MAX_KEYS = exports.SNAPSHOT_WARM_IGNORE_GAP_MS = exports.SNAPSHOT_WARM_MAX_INTERVAL_MS = exports.SNAPSHOT_WARM_MIN_INTERVAL_MS = exports.SNAPSHOT_WARM_DEFAULT_INTERVAL_MS = exports.SNAPSHOT_WARM_MARGIN_MS = exports.SNAPSHOT_WARM_LEAD_MS = exports.SNAPSHOT_MAX_SERVE_STALE_MS = exports.SNAPSHOT_FRESH_MS = exports.PARKED_CHAT_PG_TIMEOUT_MS = exports.PARKED_CHAT_TTL_MS = exports.RESTRICTED_FRESH_MS = exports.LIVE_TTL_MS = exports.CHANNEL_CANDIDATES = exports.HISTORY_DAYS = exports.POOL_FRESH_MS = exports.HISTORY_FRESH_MS = exports.TODAY_MAX_STALE_MS = exports.TODAY_FRESH_MS = exports.LIVE_REDIS_DEADLINE_MS = exports.MONGO_TIMEOUT_MS = exports.PG_TIMEOUT_MS = exports.MONITOR_REDIS = void 0;
 exports.rangeOfPage = rangeOfPage;
 exports.legacyOf = legacyOf;
 exports.fleetSummaryRow = fleetSummaryRow;
@@ -42957,8 +42849,6 @@ exports.SNAPSHOT_TTL_SEC = 36 * 3600;
 exports.PREWARM_DELAY_MS = 5_000;
 exports.MIDNIGHT_PREWARM_AFTER_MS = 2 * 60_000;
 exports.PREWARM_PAGES = ['fleet:today', 'fleet:7d', 'fleet:30d', 'detail:all:7', 'detail:all:30'];
-exports.FLEET_TTL_MS = exports.TODAY_FRESH_MS;
-exports.CLIENT_TTL_MS = exports.TODAY_FRESH_MS;
 exports.HEARTBEAT_INDEX_KEY = 'heartbeat::index';
 exports.LIVE_SVCS = ['tg-aut', 'promote'];
 exports.PROMO_DAYS_HISTORY = 62;
@@ -49184,21 +49074,6 @@ let PromoteClientService = PromoteClientService_1 = class PromoteClientService e
             await this.safeUnregisterClient(doc.mobile);
         }
     }
-    normalizeSessionForWrite(session) {
-        if (session === undefined)
-            return undefined;
-        if (session === null) {
-            throw new common_1.BadRequestException('session cannot be blank');
-        }
-        if (typeof session !== 'string') {
-            throw new common_1.BadRequestException('session must be a string');
-        }
-        const normalized = session.trim();
-        if (!normalized) {
-            throw new common_1.BadRequestException('session cannot be blank');
-        }
-        return normalized;
-    }
     async create(promoteClient) {
         const canonicalMobile = this.canonicalMobile(promoteClient.mobile);
         const status = promoteClient.status || 'active';
@@ -54594,6 +54469,21 @@ class BaseClientService {
             throw new common_1.BadRequestException(message);
         }
     }
+    normalizeSessionForWrite(session) {
+        if (session === undefined)
+            return undefined;
+        if (session === null) {
+            throw new common_1.BadRequestException('session cannot be blank');
+        }
+        if (typeof session !== 'string') {
+            throw new common_1.BadRequestException('session must be a string');
+        }
+        const normalized = session.trim();
+        if (!normalized) {
+            throw new common_1.BadRequestException('session cannot be blank');
+        }
+        return normalized;
+    }
     mobilesMatch(a, b) {
         return (0, mobile_utils_1.mobilesEqual)(a, b);
     }
@@ -56217,14 +56107,6 @@ class BaseClientService {
     }
     async createSessionFromClient(mobile, client, timeoutMs) {
         return (0, auth_operations_1.createNewSession)({ client, phoneNumber: mobile, logger: new telegram_logger_1.TelegramLogger('RotateSession') }, timeoutMs !== undefined ? { timeoutMs } : {});
-    }
-    async hasDistinctUsersBackupSession(mobile, activeSession) {
-        const users = await this.usersService.search({ mobile });
-        if (!users.length)
-            return false;
-        const backupSession = users[0].session?.trim();
-        const active = activeSession?.trim();
-        return !!backupSession && !!active && backupSession !== active;
     }
     async getOrEnsureDistinctUsersBackupSession(mobile, activeSession) {
         const active = activeSession?.trim();
