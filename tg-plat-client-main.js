@@ -66309,8 +66309,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "10e64b9ef7a0dbf78154a3e167f89fbb6fa17f41" : 0;
-    const builtAt =  true ? "2026-11-30T18:06:19.465Z" : 0;
+    const sha =  true ? "29f9e166fe0721c46335dbb48599c94160697f32" : 0;
+    const builtAt =  true ? "2026-12-01T04:40:11.646Z" : 0;
     return { sha, builtAt };
 }
 
@@ -75551,6 +75551,70 @@ function isPaymentFailureMessage(text) {
 
 /***/ },
 
+/***/ "./src/conversation/inbound/boot-catch-up.ts"
+/*!***************************************************!*\
+  !*** ./src/conversation/inbound/boot-catch-up.ts ***!
+  \***************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   TEXT_REPLY_MAX_AGE_MS: () => (/* binding */ TEXT_REPLY_MAX_AGE_MS),
+/* harmony export */   catchUpChat: () => (/* binding */ catchUpChat),
+/* harmony export */   planCatchUp: () => (/* binding */ planCatchUp)
+/* harmony export */ });
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_0__.Logger("tg-aut:boot-catch-up");
+/** Texts older than this get no reply after a restart. */
+const TEXT_REPLY_MAX_AGE_MS = 24 * 60 * 60000;
+/** Pure: which unread incoming messages the handler gets, which are skipped, and how far the chat is read after. */
+function planCatchUp(unread, nowMs) {
+    const oldestFirst = [...unread].sort((a, b) => a.id - b.id);
+    const media = [];
+    const texts = [];
+    const skip = [];
+    for (const m of oldestFirst) {
+        if (m.className === "MessageService")
+            skip.push(m);
+        else if (m.media)
+            media.push(m);
+        else if (nowMs - m.date * 1000 <= TEXT_REPLY_MAX_AGE_MS)
+            texts.push(m);
+        else
+            skip.push(m);
+    }
+    return { handle: [...media, ...texts], skip, readUpTo: oldestFirst.length ? oldestFirst[oldestFirst.length - 1].id : null };
+}
+/**
+ * Reads the chat's unread incoming messages, hands the planned ones to `dispatch` one by one (awaited), then reads
+ * the chat up to the newest of them. `dispatch` resolves false when the handler failed. Throws (and reads nothing)
+ * when any step fails.
+ */
+async function catchUpChat(client, dialog, dispatch, nowMs = Date.now()) {
+    if (!dialog.unreadCount)
+        return;
+    const readMax = dialog.readInboxMaxId || 0;
+    // Both bounds and no limit: GramJS then reads every message in the range (getMessages forces limit=1 only when
+    // minId or maxId is the sole param). A limit counts from the newest, so it could miss the oldest unread.
+    const fetched = await client.getMessages(dialog.peer, { minId: readMax, maxId: dialog.lastMessageId + 1 });
+    const unread = [...fetched].filter((m) => !m.out && m.id > readMax);
+    const plan = planCatchUp(unread, nowMs);
+    for (const message of plan.handle) {
+        const chatId = message.chatId;
+        const handled = await dispatch({ message, client, chatId, isPrivate: true });
+        if (!handled)
+            throw new Error(`[boot-catch-up] chat=${dialog.id}: handler failed on message ${message.id}`);
+    }
+    if (plan.readUpTo !== null)
+        await client.markAsRead(dialog.peer, undefined, { maxId: plan.readUpTo });
+    logger.log(`[boot-catch-up] chat=${dialog.id} handled=${plan.handle.length} skipped=${plan.skip.length} readUpTo=${plan.readUpTo}`);
+}
+
+
+/***/ },
+
 /***/ "./src/conversation/inbound/event-aggregation.ts"
 /*!*******************************************************!*\
   !*** ./src/conversation/inbound/event-aggregation.ts ***!
@@ -76953,7 +77017,8 @@ __webpack_require__.r(__webpack_exports__);
 
 const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_0__.Logger("tg-aut:index");
 /**
- * Main event handler - routes to appropriate handlers
+ * Main event handler - routes to appropriate handlers. Logs any failure and resolves false (true otherwise), so the
+ * live path never rejects and the boot catch-up can leave a failed chat unread.
  */
 async function handleEvents(event) {
     const chatId = getEventChatId(event);
@@ -76978,7 +77043,7 @@ async function handleEvents(event) {
             (0,_inbound_decision__WEBPACK_IMPORTED_MODULE_4__.markInbound)(event, "handled", "media", "media");
             logger.debug(`[MEDIA PRIORITY] Processing private message with media - chatId: ${chatId}, globalCanReply: ${_reply_switch__WEBPACK_IMPORTED_MODULE_5__.globalCanReply}`);
             await _private_message_handler__WEBPACK_IMPORTED_MODULE_6__.handlePrivateMessage.call(this, event);
-            return;
+            return true;
         }
         // PRIORITY 2: Handle system commands (only for text-only messages)
         // Handle exit command
@@ -76986,41 +77051,43 @@ async function handleEvents(event) {
             logger.log(`[EDGE CASE] Exit command received from chatId: ${chatId}`);
             (0,_inbound_decision__WEBPACK_IMPORTED_MODULE_4__.markInbound)(event, "handled", "exit-command", "command");
             await _system_message_handler__WEBPACK_IMPORTED_MODULE_7__.handleExitCommand.call(this, event);
-            return;
+            return true;
         }
         // Handle SpamBot messages
         if ((0,_system_message_handler__WEBPACK_IMPORTED_MODULE_7__.isSpamBotMessage)(chatId)) {
             logger.debug(`[SPECIAL CASE] SpamBot message received: ${event.message.text?.substring(0, 100)}`);
             (0,_inbound_decision__WEBPACK_IMPORTED_MODULE_4__.markInbound)(event, "handled", "spambot-message", "system");
             await _system_message_handler__WEBPACK_IMPORTED_MODULE_7__.handleSpamBotMessage.call(this, event);
-            return;
+            return true;
         }
         // Handle Telegram system messages
         if ((0,_system_message_handler__WEBPACK_IMPORTED_MODULE_7__.isTelegramSystemMessage)(chatId)) {
             logger.debug(`[SPECIAL CASE] Telegram system message received: ${event.message.text?.substring(0, 100)}`);
             (0,_inbound_decision__WEBPACK_IMPORTED_MODULE_4__.markInbound)(event, "handled", "telegram-system-message", "system");
             await (0,_system_message_handler__WEBPACK_IMPORTED_MODULE_7__.handleTelegramSystemMessage)(event);
-            return;
+            return true;
         }
         // Handle reset command
         if ((0,_system_message_handler__WEBPACK_IMPORTED_MODULE_7__.isResetCommand)(event)) {
             logger.log(`[EDGE CASE] Reset command received from chatId: ${chatId}`);
             (0,_inbound_decision__WEBPACK_IMPORTED_MODULE_4__.markInbound)(event, "handled", "reset-command", "command");
             await (0,_system_message_handler__WEBPACK_IMPORTED_MODULE_7__.handleResetCommand)(event);
-            return;
+            return true;
         }
         // PRIORITY 3: Handle remaining private messages (text-only)
         if ((0,_private_message_handler__WEBPACK_IMPORTED_MODULE_6__.shouldHandlePrivateMessage)(event)) {
             await _private_message_handler__WEBPACK_IMPORTED_MODULE_6__.handlePrivateMessage.call(this, event);
-            return;
+            return true;
         }
         if (event.isPrivate)
             (0,_inbound_decision__WEBPACK_IMPORTED_MODULE_4__.markInbound)(event, "ignored", "replies-disabled (globalCanReply off)");
+        return true;
     }
     catch (error) {
         (0,_inbound_decision__WEBPACK_IMPORTED_MODULE_4__.markInbound)(event, "error", `exception: ${error?.message ?? String(error)}`.slice(0, 160));
         logger.error(`[ERROR] Error in handleEvents for chatId ${chatId ?? "unknown"}:`, error);
         (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_1__.parseError)(error, "Error occurred");
+        return false;
     }
     finally {
         if (event.isPrivate)
@@ -95066,7 +95133,7 @@ class JobManager {
                     }
                     const telegramManager = _telegram_client_access__WEBPACK_IMPORTED_MODULE_16__.TelegramManager.getInstance();
                     // Chats an earlier process had buffered but not answered go first (they are still unread).
-                    await (0,_telegram_mark_as_read__WEBPACK_IMPORTED_MODULE_13__.MarkAsRead)(telegramManager.client, true, await (0,_conversation_inbound_event_aggregation__WEBPACK_IMPORTED_MODULE_14__.takeRestoredInboundChats)());
+                    await (0,_telegram_mark_as_read__WEBPACK_IMPORTED_MODULE_13__.catchUpUnreadAfterBoot)(telegramManager.client, await (0,_conversation_inbound_event_aggregation__WEBPACK_IMPORTED_MODULE_14__.takeRestoredInboundChats)());
                     const promotor = telegramManager.promotorInstance;
                     if (promotor) {
                         await promotor.startPromotion();
@@ -133568,6 +133635,7 @@ async function isTelegramJoinedNotification(client, dialog, dialogManager) {
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   MarkAsRead: () => (/* binding */ MarkAsRead),
+/* harmony export */   catchUpUnreadAfterBoot: () => (/* binding */ catchUpUnreadAfterBoot),
 /* harmony export */   getMarkAsReadDiagnostics: () => (/* binding */ getMarkAsReadDiagnostics),
 /* harmony export */   openerHoldReason: () => (/* binding */ openerHoldReason)
 /* harmony export */ });
@@ -133585,12 +133653,13 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _tg_dialogs__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! @tg/dialogs */ "../../packages/tg-dialogs/src/index.ts");
 /* harmony import */ var _joined_notification__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ./joined-notification */ "./src/telegram/joined-notification.ts");
 /* harmony import */ var _client_access__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ./client-access */ "./src/telegram/client-access.ts");
-/* harmony import */ var _outbound_chat_voice__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../outbound/chat-voice */ "./src/outbound/chat-voice.ts");
-/* harmony import */ var _payments_payment_chat_guard__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../payments/payment-chat-guard */ "./src/payments/payment-chat-guard.ts");
-/* harmony import */ var _payments_open_ask__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../payments/open-ask */ "./src/payments/open-ask.ts");
-/* harmony import */ var _conversation_reply_switch__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../conversation/reply-switch */ "./src/conversation/reply-switch.ts");
-/* harmony import */ var _tg_core_utils_telegram_error_parser__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! @tg/core/utils/telegram-error-parser */ "../../packages/tg-core/src/utils/telegram-error-parser.ts");
-/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _conversation_inbound_boot_catch_up__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../conversation/inbound/boot-catch-up */ "./src/conversation/inbound/boot-catch-up.ts");
+/* harmony import */ var _outbound_chat_voice__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../outbound/chat-voice */ "./src/outbound/chat-voice.ts");
+/* harmony import */ var _payments_payment_chat_guard__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../payments/payment-chat-guard */ "./src/payments/payment-chat-guard.ts");
+/* harmony import */ var _payments_open_ask__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../payments/open-ask */ "./src/payments/open-ask.ts");
+/* harmony import */ var _conversation_reply_switch__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../conversation/reply-switch */ "./src/conversation/reply-switch.ts");
+/* harmony import */ var _tg_core_utils_telegram_error_parser__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! @tg/core/utils/telegram-error-parser */ "../../packages/tg-core/src/utils/telegram-error-parser.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
 
 
 
@@ -133609,18 +133678,19 @@ __webpack_require__.r(__webpack_exports__);
 
 
 
-const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_17__.Logger("tg-aut:mark-as-read");
+
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_18__.Logger("tg-aut:mark-as-read");
 /**
  * Why the sweep must not send its canned opener to this chat, or null when it may: the user wrote less than a minute
  * ago (the live handler answers), or the chat is mid-payment (a screenshot, gate answer or credit in the last 30 min, or
  * an open fake-warning / details-page ask).
  */
 async function openerHoldReason(chatId, db) {
-    if (!(0,_outbound_chat_voice__WEBPACK_IMPORTED_MODULE_12__.decide)(chatId, 'nudge').send)
+    if (!(0,_outbound_chat_voice__WEBPACK_IMPORTED_MODULE_13__.decide)(chatId, 'nudge').send)
         return 'the user just wrote';
-    if ((0,_payments_payment_chat_guard__WEBPACK_IMPORTED_MODULE_13__.recentPaymentActivity)(chatId))
+    if ((0,_payments_payment_chat_guard__WEBPACK_IMPORTED_MODULE_14__.recentPaymentActivity)(chatId))
         return 'mid-payment';
-    if (await (0,_payments_open_ask__WEBPACK_IMPORTED_MODULE_14__.hasOpenPaymentAsk)(db, chatId))
+    if (await (0,_payments_open_ask__WEBPACK_IMPORTED_MODULE_15__.hasOpenPaymentAsk)(db, chatId))
         return 'open payment ask';
     return null;
 }
@@ -133672,6 +133742,22 @@ async function withFirst(dialogsManager, dialogs, first) {
 }
 /** `first`: chats to handle ahead of the newest 25 (boot: chats an earlier process had buffered, still unread). */
 async function MarkAsRead(client, markAll, first = []) {
+    return sweepUnread(client, markAll, first);
+}
+/**
+ * Boot: each unread chat's messages (what arrived while the process was down) go to the inbound handler, no opener.
+ * `first` as in MarkAsRead. A handler failure (handleIncoming resolves false) or a Telegram error throws to the sweep's
+ * per-chat catch; the chat stays unread.
+ */
+async function catchUpUnreadAfterBoot(client, first = []) {
+    return sweepUnread(client, true, first, async (chat) => {
+        await (0,_conversation_inbound_boot_catch_up__WEBPACK_IMPORTED_MODULE_12__.catchUpChat)(client, chat, (event) => _client_access__WEBPACK_IMPORTED_MODULE_11__.TelegramManager.getInstance().handleIncoming(event));
+        markAsReadDiagnostics.replyableUnread += 1;
+        markAsReadDiagnostics.markedRead += 1;
+    });
+}
+/** `handleUnread`: replaces the opener-and-mark-read step for each replyable chat (boot catch-up). */
+async function sweepUnread(client, markAll, first, handleUnread) {
     const now = Date.now();
     const nowSeconds = Math.floor(now / 1000);
     if (!client || (now - lastMarkedAt < 60000)) {
@@ -133682,7 +133768,7 @@ async function MarkAsRead(client, markAll, first = []) {
         logger.log(`Skipping markAsRead - local PEER_FLOOD backoff active for ${Math.ceil((markAsReadBackoffUntil - now) / 1000)}s.`);
         return;
     }
-    if (!_conversation_reply_switch__WEBPACK_IMPORTED_MODULE_15__.globalCanReply) {
+    if (!_conversation_reply_switch__WEBPACK_IMPORTED_MODULE_16__.globalCanReply) {
         logger.log("Skipping markAsRead - globalCanReply disabled.");
         return;
     }
@@ -133780,7 +133866,10 @@ async function MarkAsRead(client, markAll, first = []) {
                 // 
                 // IMPORTANT: canReply === 0 means user is blocked/blacklisted - DO NOT mark as read
                 const shouldMark = markAll || !user || (user.canReply !== 0 && user.limitTime < now);
-                if (shouldMark) {
+                if (handleUnread) {
+                    await handleUnread(chat);
+                }
+                else if (shouldMark) {
                     markAsReadDiagnostics.replyableUnread += 1;
                     logger.log(`Responding and MarkingAsRead:`, chat.title);
                     // Send response if:
@@ -133830,7 +133919,7 @@ async function MarkAsRead(client, markAll, first = []) {
                 await (0,telegram_Helpers__WEBPACK_IMPORTED_MODULE_8__.sleep)(Math.floor(Math.random() * 2000) + 3000); // 3–5s delay between chats
             }
             catch (err) {
-                const parsed = (0,_tg_core_utils_telegram_error_parser__WEBPACK_IMPORTED_MODULE_16__.parseTelegramError)(err);
+                const parsed = (0,_tg_core_utils_telegram_error_parser__WEBPACK_IMPORTED_MODULE_17__.parseTelegramError)(err);
                 if (parsed.type === 'PEER_FLOOD') {
                     const haltMs = 60 * 60 * 1000; // 1 hour
                     markAsReadBackoffUntil = Math.max(markAsReadBackoffUntil, Date.now() + haltMs);
