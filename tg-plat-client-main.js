@@ -11133,52 +11133,6 @@ function isRedisLike(value) {
 
 /***/ },
 
-/***/ "../../packages/tg-channel-state/src/channel-message-promotions/config/feature-flags.ts"
-/*!**********************************************************************************************!*\
-  !*** ../../packages/tg-channel-state/src/channel-message-promotions/config/feature-flags.ts ***!
-  \**********************************************************************************************/
-(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
-
-"use strict";
-__webpack_require__.r(__webpack_exports__);
-/* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   readPromotionFeatureFlags: () => (/* binding */ readPromotionFeatureFlags)
-/* harmony export */ });
-function readPromotionFeatureFlags(_env) {
-    // Feature flags removed: channel scoring, conversion attribution, and Redis channel locks are
-    // ALWAYS ON. Message selection is pool-led; there is no parallel bandit toggle.
-    // The env argument is ignored — kept only for call-site compatibility.
-    // NOTE: Redis-backed features (locks, attribution) still no-op gracefully at the
-    // runtime layer when Redis is unavailable; enabling them here never crashes a
-    // Redis-less instance (see dbservice: Redis absence warns-and-continues).
-    return {
-        channelScoring: true,
-        conversionAttribution: true,
-        redisChannelLock: true,
-        runtimeRequired: true,
-    };
-}
-
-
-/***/ },
-
-/***/ "../../packages/tg-channel-state/src/channel-message-promotions/config/index.ts"
-/*!**************************************************************************************!*\
-  !*** ../../packages/tg-channel-state/src/channel-message-promotions/config/index.ts ***!
-  \**************************************************************************************/
-(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
-
-"use strict";
-__webpack_require__.r(__webpack_exports__);
-/* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   readPromotionFeatureFlags: () => (/* reexport safe */ _feature_flags__WEBPACK_IMPORTED_MODULE_0__.readPromotionFeatureFlags)
-/* harmony export */ });
-/* harmony import */ var _feature_flags__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ./feature-flags */ "../../packages/tg-channel-state/src/channel-message-promotions/config/feature-flags.ts");
-
-
-
-/***/ },
-
 /***/ "../../packages/tg-channel-state/src/channel-message-promotions/config/promo-app-config.ts"
 /*!*************************************************************************************************!*\
   !*** ../../packages/tg-channel-state/src/channel-message-promotions/config/promo-app-config.ts ***!
@@ -11367,155 +11321,152 @@ function readPromoFlagsV3(redis, app, log, nowMs) {
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   ACCOUNT_CAP_LIMITED: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.ACCOUNT_CAP_LIMITED),
-/* harmony export */   ACCOUNT_CAP_MAX: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.ACCOUNT_CAP_MAX),
-/* harmony export */   ACCOUNT_CAP_MIN: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.ACCOUNT_CAP_MIN),
-/* harmony export */   ACCOUNT_HEALTH_DELETION_WEIGHT: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.ACCOUNT_HEALTH_DELETION_WEIGHT),
-/* harmony export */   ACCOUNT_HEALTH_FAILURE_WEIGHT: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.ACCOUNT_HEALTH_FAILURE_WEIGHT),
-/* harmony export */   ACCOUNT_HEALTH_MIN_DELETION_SAMPLES: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.ACCOUNT_HEALTH_MIN_DELETION_SAMPLES),
-/* harmony export */   ACCOUNT_HEALTH_MIN_FAILURE_SAMPLES: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.ACCOUNT_HEALTH_MIN_FAILURE_SAMPLES),
-/* harmony export */   ACCOUNT_HEALTH_MIN_FLEET_SIZE: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.ACCOUNT_HEALTH_MIN_FLEET_SIZE),
-/* harmony export */   ACCOUNT_SEND_KEY_TTL_MS: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.ACCOUNT_SEND_KEY_TTL_MS),
-/* harmony export */   ACCOUNT_SEND_WINDOW_MS: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.ACCOUNT_SEND_WINDOW_MS),
+/* harmony export */   ACCOUNT_CAP_LIMITED: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.ACCOUNT_CAP_LIMITED),
+/* harmony export */   ACCOUNT_CAP_MAX: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.ACCOUNT_CAP_MAX),
+/* harmony export */   ACCOUNT_CAP_MIN: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.ACCOUNT_CAP_MIN),
+/* harmony export */   ACCOUNT_HEALTH_DELETION_WEIGHT: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.ACCOUNT_HEALTH_DELETION_WEIGHT),
+/* harmony export */   ACCOUNT_HEALTH_FAILURE_WEIGHT: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.ACCOUNT_HEALTH_FAILURE_WEIGHT),
+/* harmony export */   ACCOUNT_HEALTH_MIN_DELETION_SAMPLES: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.ACCOUNT_HEALTH_MIN_DELETION_SAMPLES),
+/* harmony export */   ACCOUNT_HEALTH_MIN_FAILURE_SAMPLES: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.ACCOUNT_HEALTH_MIN_FAILURE_SAMPLES),
+/* harmony export */   ACCOUNT_HEALTH_MIN_FLEET_SIZE: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.ACCOUNT_HEALTH_MIN_FLEET_SIZE),
+/* harmony export */   ACCOUNT_SEND_KEY_TTL_MS: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.ACCOUNT_SEND_KEY_TTL_MS),
+/* harmony export */   ACCOUNT_SEND_WINDOW_MS: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.ACCOUNT_SEND_WINDOW_MS),
 /* harmony export */   CHANNEL_INTELLIGENCE_INDEX_DEFINITIONS: () => (/* reexport safe */ _channel_intelligence__WEBPACK_IMPORTED_MODULE_1__.CHANNEL_INTELLIGENCE_INDEX_DEFINITIONS),
 /* harmony export */   CHANNEL_INTELLIGENCE_ROOT_FIELDS: () => (/* reexport safe */ _channel_intelligence__WEBPACK_IMPORTED_MODULE_1__.CHANNEL_INTELLIGENCE_ROOT_FIELDS),
 /* harmony export */   ChannelIntelligenceService: () => (/* reexport safe */ _channel_intelligence__WEBPACK_IMPORTED_MODULE_1__.ChannelIntelligenceService),
 /* harmony export */   ConversionAttributionService: () => (/* reexport safe */ _attribution__WEBPACK_IMPORTED_MODULE_0__.ConversionAttributionService),
-/* harmony export */   DM2H_APP_MIN_DELIVERED: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.DM2H_APP_MIN_DELIVERED),
-/* harmony export */   DM2H_MIN_DELIVERED: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.DM2H_MIN_DELIVERED),
-/* harmony export */   DM2H_WINDOW_MS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.DM2H_WINDOW_MS),
-/* harmony export */   DM_BAN_PRIOR_ATTEMPTS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.DM_BAN_PRIOR_ATTEMPTS),
-/* harmony export */   DM_BAN_PRIOR_BANS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.DM_BAN_PRIOR_BANS),
-/* harmony export */   DM_BASE_RATE: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.DM_BASE_RATE),
-/* harmony export */   DM_EXPLORE_SHARE: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.DM_EXPLORE_SHARE),
-/* harmony export */   DM_FALLBACK_BAN_MIN_ATTEMPTS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.DM_FALLBACK_BAN_MIN_ATTEMPTS),
-/* harmony export */   DM_FALLBACK_SCALE_MIN: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.DM_FALLBACK_SCALE_MIN),
-/* harmony export */   DM_FALLBACK_SCALE_MIN_DN: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.DM_FALLBACK_SCALE_MIN_DN),
-/* harmony export */   DM_FALLBACK_SCALE_MIN_DOCS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.DM_FALLBACK_SCALE_MIN_DOCS),
-/* harmony export */   DM_LOW_TRY_DELIVERED: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.DM_LOW_TRY_DELIVERED),
-/* harmony export */   DM_SCORE_K: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.DM_SCORE_K),
-/* harmony export */   DM_SCORE_VERSION: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.DM_SCORE_VERSION),
-/* harmony export */   EXPLORE_EXIT_BANS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.EXPLORE_EXIT_BANS),
-/* harmony export */   EXPLORE_EXIT_TRIES: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.EXPLORE_EXIT_TRIES),
-/* harmony export */   MESSAGE_ARMS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.MESSAGE_ARMS),
-/* harmony export */   MESSAGE_SAFETY: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.MESSAGE_SAFETY),
-/* harmony export */   MESSAGE_SOURCES: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.MESSAGE_SOURCES),
-/* harmony export */   PICK_MODE_DM: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.PICK_MODE_DM),
-/* harmony export */   POOL: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.POOL),
+/* harmony export */   DM2H_APP_MIN_DELIVERED: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.DM2H_APP_MIN_DELIVERED),
+/* harmony export */   DM2H_MIN_DELIVERED: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.DM2H_MIN_DELIVERED),
+/* harmony export */   DM2H_WINDOW_MS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.DM2H_WINDOW_MS),
+/* harmony export */   DM_BAN_PRIOR_ATTEMPTS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.DM_BAN_PRIOR_ATTEMPTS),
+/* harmony export */   DM_BAN_PRIOR_BANS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.DM_BAN_PRIOR_BANS),
+/* harmony export */   DM_BASE_RATE: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.DM_BASE_RATE),
+/* harmony export */   DM_EXPLORE_SHARE: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.DM_EXPLORE_SHARE),
+/* harmony export */   DM_FALLBACK_BAN_MIN_ATTEMPTS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.DM_FALLBACK_BAN_MIN_ATTEMPTS),
+/* harmony export */   DM_FALLBACK_SCALE_MIN: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.DM_FALLBACK_SCALE_MIN),
+/* harmony export */   DM_FALLBACK_SCALE_MIN_DN: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.DM_FALLBACK_SCALE_MIN_DN),
+/* harmony export */   DM_FALLBACK_SCALE_MIN_DOCS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.DM_FALLBACK_SCALE_MIN_DOCS),
+/* harmony export */   DM_LOW_TRY_DELIVERED: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.DM_LOW_TRY_DELIVERED),
+/* harmony export */   DM_SCORE_K: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.DM_SCORE_K),
+/* harmony export */   DM_SCORE_VERSION: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.DM_SCORE_VERSION),
+/* harmony export */   EXPLORE_EXIT_BANS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.EXPLORE_EXIT_BANS),
+/* harmony export */   EXPLORE_EXIT_TRIES: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.EXPLORE_EXIT_TRIES),
+/* harmony export */   MESSAGE_ARMS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.MESSAGE_ARMS),
+/* harmony export */   MESSAGE_SAFETY: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.MESSAGE_SAFETY),
+/* harmony export */   MESSAGE_SOURCES: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.MESSAGE_SOURCES),
+/* harmony export */   PICK_MODE_DM: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.PICK_MODE_DM),
+/* harmony export */   POOL: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.POOL),
 /* harmony export */   PROMOTION_MESSAGE_STRATEGIES: () => (/* reexport safe */ _channel_intelligence__WEBPACK_IMPORTED_MODULE_1__.PROMOTION_MESSAGE_STRATEGIES),
-/* harmony export */   PROMOTION_VERIFICATION_TTL_SECONDS: () => (/* reexport safe */ _redis__WEBPACK_IMPORTED_MODULE_7__.PROMOTION_VERIFICATION_TTL_SECONDS),
-/* harmony export */   PROMO_LOG_DEBUG: () => (/* reexport safe */ _logging__WEBPACK_IMPORTED_MODULE_3__.PROMO_LOG_DEBUG),
+/* harmony export */   PROMOTION_VERIFICATION_TTL_SECONDS: () => (/* reexport safe */ _redis__WEBPACK_IMPORTED_MODULE_6__.PROMOTION_VERIFICATION_TTL_SECONDS),
+/* harmony export */   PROMO_LOG_DEBUG: () => (/* reexport safe */ _logging__WEBPACK_IMPORTED_MODULE_2__.PROMO_LOG_DEBUG),
 /* harmony export */   PercentileEngine: () => (/* reexport safe */ _channel_intelligence__WEBPACK_IMPORTED_MODULE_1__.PercentileEngine),
-/* harmony export */   PromoLogger: () => (/* reexport safe */ _logging__WEBPACK_IMPORTED_MODULE_3__.PromoLogger),
-/* harmony export */   PromotionAccountContext: () => (/* reexport safe */ _runtime__WEBPACK_IMPORTED_MODULE_8__.PromotionAccountContext),
-/* harmony export */   PromotionFlowRunner: () => (/* reexport safe */ _orchestrator__WEBPACK_IMPORTED_MODULE_4__.PromotionFlowRunner),
-/* harmony export */   PromotionMessageQueue: () => (/* reexport safe */ _orchestrator__WEBPACK_IMPORTED_MODULE_4__.PromotionMessageQueue),
-/* harmony export */   PromotionRunnerSupervisor: () => (/* reexport safe */ _orchestrator__WEBPACK_IMPORTED_MODULE_4__.PromotionRunnerSupervisor),
-/* harmony export */   PromotionRuntime: () => (/* reexport safe */ _runtime__WEBPACK_IMPORTED_MODULE_8__.PromotionRuntime),
-/* harmony export */   RESTRICT_AFTER_UNPROVEN_BANS: () => (/* reexport safe */ _redis__WEBPACK_IMPORTED_MODULE_7__.RESTRICT_AFTER_UNPROVEN_BANS),
-/* harmony export */   ROUTE_PENDING_TTL_SECONDS: () => (/* reexport safe */ _redis__WEBPACK_IMPORTED_MODULE_7__.ROUTE_PENDING_TTL_SECONDS),
-/* harmony export */   RedisAccountChannelBlock: () => (/* reexport safe */ _redis__WEBPACK_IMPORTED_MODULE_7__.RedisAccountChannelBlock),
-/* harmony export */   RedisAccountExploration: () => (/* reexport safe */ _redis__WEBPACK_IMPORTED_MODULE_7__.RedisAccountExploration),
-/* harmony export */   RedisAccountHealthStore: () => (/* reexport safe */ _redis__WEBPACK_IMPORTED_MODULE_7__.RedisAccountHealthStore),
-/* harmony export */   RedisAccountSendCap: () => (/* reexport safe */ _redis__WEBPACK_IMPORTED_MODULE_7__.RedisAccountSendCap),
-/* harmony export */   RedisPromotionTracker: () => (/* reexport safe */ _redis__WEBPACK_IMPORTED_MODULE_7__.RedisPromotionTracker),
-/* harmony export */   RedisPromotionVerificationQueue: () => (/* reexport safe */ _redis__WEBPACK_IMPORTED_MODULE_7__.RedisPromotionVerificationQueue),
-/* harmony export */   SWITCHBACK_SALT: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.SWITCHBACK_SALT),
-/* harmony export */   TEMP_BLOCK_TTL_SECONDS: () => (/* reexport safe */ _redis__WEBPACK_IMPORTED_MODULE_7__.TEMP_BLOCK_TTL_SECONDS),
-/* harmony export */   UNPROVEN_PER_HOUR_WHEN_RESTRICTED: () => (/* reexport safe */ _redis__WEBPACK_IMPORTED_MODULE_7__.UNPROVEN_PER_HOUR_WHEN_RESTRICTED),
-/* harmony export */   V2_ANCHOR_MS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.V2_ANCHOR_MS),
-/* harmony export */   V2_DEAD_MIN_ATTEMPTED: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.V2_DEAD_MIN_ATTEMPTED),
-/* harmony export */   V2_DEFAULT_MU: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.V2_DEFAULT_MU),
-/* harmony export */   V2_FAST_DELETE_MS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.V2_FAST_DELETE_MS),
-/* harmony export */   V2_HALF_LIFE_MS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.V2_HALF_LIFE_MS),
-/* harmony export */   V2_RECENT_RING_SIZE: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.V2_RECENT_RING_SIZE),
-/* harmony export */   ZERO_DM_LEAVE_MIN_DELIVERED: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.ZERO_DM_LEAVE_MIN_DELIVERED),
-/* harmony export */   ZERO_DM_LEAVE_QUIET_MS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.ZERO_DM_LEAVE_QUIET_MS),
-/* harmony export */   addPoolOutcomeTotals: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.addPoolOutcomeTotals),
-/* harmony export */   aggregateArmStats: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.aggregateArmStats),
-/* harmony export */   anchoredWeight: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.anchoredWeight),
-/* harmony export */   annotatePicks: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.annotatePicks),
-/* harmony export */   appCountersOf: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.appCountersOf),
-/* harmony export */   arm: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.arm),
-/* harmony export */   buildInsertIfAbsentUpdate: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.buildInsertIfAbsentUpdate),
-/* harmony export */   buildOutcomeUpdate: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.buildOutcomeUpdate),
-/* harmony export */   buildPercentileBuckets: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.buildPercentileBuckets),
-/* harmony export */   buildSentUpdate: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.buildSentUpdate),
-/* harmony export */   calculateFollowUpDelay: () => (/* reexport safe */ _policy__WEBPACK_IMPORTED_MODULE_5__.calculateFollowUpDelay),
-/* harmony export */   calculateHealthBasedPromotionDelay: () => (/* reexport safe */ _policy__WEBPACK_IMPORTED_MODULE_5__.calculateHealthBasedPromotionDelay),
-/* harmony export */   calculatePromotionBatchLimit: () => (/* reexport safe */ _policy__WEBPACK_IMPORTED_MODULE_5__.calculatePromotionBatchLimit),
-/* harmony export */   classifyChannelState: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.classifyChannelState),
-/* harmony export */   classifyPoolError: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.classifyPoolError),
-/* harmony export */   compactMessagePool: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.compactMessagePool),
-/* harmony export */   computeAccountDeletionRate: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.computeAccountDeletionRate),
-/* harmony export */   computeAccountFailureRate: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.computeAccountFailureRate),
-/* harmony export */   computeAccountHealth: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.computeAccountHealth),
-/* harmony export */   computeDmScore: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.computeDmScore),
-/* harmony export */   computePercentileRank: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.computePercentileRank),
-/* harmony export */   countPoolSurvivors: () => (/* reexport safe */ _policy__WEBPACK_IMPORTED_MODULE_5__.countPoolSurvivors),
-/* harmony export */   createPoolMessageIndex: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.createPoolMessageIndex),
-/* harmony export */   createPromotionRuntime: () => (/* reexport safe */ _runtime__WEBPACK_IMPORTED_MODULE_8__.createPromotionRuntime),
-/* harmony export */   decayAnchored: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.decayAnchored),
-/* harmony export */   deletionRate: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.deletionRate),
-/* harmony export */   deriveProvenBySource: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.deriveProvenBySource),
-/* harmony export */   dmChannelScore: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.dmChannelScore),
-/* harmony export */   dmDeliveredCount: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.dmDeliveredCount),
-/* harmony export */   dmExploreShareFor: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.dmExploreShareFor),
-/* harmony export */   dmFallbackScale: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.dmFallbackScale),
-/* harmony export */   dmScoreConfigFor: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.dmScoreConfigFor),
-/* harmony export */   dmScoreParts: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.dmScoreParts),
-/* harmony export */   evaluateDeletionPolicy: () => (/* reexport safe */ _policy__WEBPACK_IMPORTED_MODULE_5__.evaluateDeletionPolicy),
-/* harmony export */   evaluateFollowUpScheduling: () => (/* reexport safe */ _policy__WEBPACK_IMPORTED_MODULE_5__.evaluateFollowUpScheduling),
-/* harmony export */   evaluatePromotionChannelEligibility: () => (/* reexport safe */ _policy__WEBPACK_IMPORTED_MODULE_5__.evaluatePromotionChannelEligibility),
-/* harmony export */   failureRate: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.failureRate),
-/* harmony export */   flagOn: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.flagOn),
-/* harmony export */   fnv1a32: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.fnv1a32),
-/* harmony export */   formatFields: () => (/* reexport safe */ _logging__WEBPACK_IMPORTED_MODULE_3__.formatFields),
-/* harmony export */   hasDeletionRateEvidence: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.hasDeletionRateEvidence),
-/* harmony export */   hasFailureRateEvidence: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.hasFailureRateEvidence),
-/* harmony export */   hasV2Data: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.hasV2Data),
+/* harmony export */   PromoLogger: () => (/* reexport safe */ _logging__WEBPACK_IMPORTED_MODULE_2__.PromoLogger),
+/* harmony export */   PromotionAccountContext: () => (/* reexport safe */ _runtime__WEBPACK_IMPORTED_MODULE_7__.PromotionAccountContext),
+/* harmony export */   PromotionFlowRunner: () => (/* reexport safe */ _orchestrator__WEBPACK_IMPORTED_MODULE_3__.PromotionFlowRunner),
+/* harmony export */   PromotionMessageQueue: () => (/* reexport safe */ _orchestrator__WEBPACK_IMPORTED_MODULE_3__.PromotionMessageQueue),
+/* harmony export */   PromotionRunnerSupervisor: () => (/* reexport safe */ _orchestrator__WEBPACK_IMPORTED_MODULE_3__.PromotionRunnerSupervisor),
+/* harmony export */   PromotionRuntime: () => (/* reexport safe */ _runtime__WEBPACK_IMPORTED_MODULE_7__.PromotionRuntime),
+/* harmony export */   RESTRICT_AFTER_UNPROVEN_BANS: () => (/* reexport safe */ _redis__WEBPACK_IMPORTED_MODULE_6__.RESTRICT_AFTER_UNPROVEN_BANS),
+/* harmony export */   ROUTE_PENDING_TTL_SECONDS: () => (/* reexport safe */ _redis__WEBPACK_IMPORTED_MODULE_6__.ROUTE_PENDING_TTL_SECONDS),
+/* harmony export */   RedisAccountChannelBlock: () => (/* reexport safe */ _redis__WEBPACK_IMPORTED_MODULE_6__.RedisAccountChannelBlock),
+/* harmony export */   RedisAccountExploration: () => (/* reexport safe */ _redis__WEBPACK_IMPORTED_MODULE_6__.RedisAccountExploration),
+/* harmony export */   RedisAccountHealthStore: () => (/* reexport safe */ _redis__WEBPACK_IMPORTED_MODULE_6__.RedisAccountHealthStore),
+/* harmony export */   RedisAccountSendCap: () => (/* reexport safe */ _redis__WEBPACK_IMPORTED_MODULE_6__.RedisAccountSendCap),
+/* harmony export */   RedisPromotionTracker: () => (/* reexport safe */ _redis__WEBPACK_IMPORTED_MODULE_6__.RedisPromotionTracker),
+/* harmony export */   RedisPromotionVerificationQueue: () => (/* reexport safe */ _redis__WEBPACK_IMPORTED_MODULE_6__.RedisPromotionVerificationQueue),
+/* harmony export */   SWITCHBACK_SALT: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.SWITCHBACK_SALT),
+/* harmony export */   TEMP_BLOCK_TTL_SECONDS: () => (/* reexport safe */ _redis__WEBPACK_IMPORTED_MODULE_6__.TEMP_BLOCK_TTL_SECONDS),
+/* harmony export */   UNPROVEN_PER_HOUR_WHEN_RESTRICTED: () => (/* reexport safe */ _redis__WEBPACK_IMPORTED_MODULE_6__.UNPROVEN_PER_HOUR_WHEN_RESTRICTED),
+/* harmony export */   V2_ANCHOR_MS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.V2_ANCHOR_MS),
+/* harmony export */   V2_DEAD_MIN_ATTEMPTED: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.V2_DEAD_MIN_ATTEMPTED),
+/* harmony export */   V2_DEFAULT_MU: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.V2_DEFAULT_MU),
+/* harmony export */   V2_FAST_DELETE_MS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.V2_FAST_DELETE_MS),
+/* harmony export */   V2_HALF_LIFE_MS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.V2_HALF_LIFE_MS),
+/* harmony export */   V2_RECENT_RING_SIZE: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.V2_RECENT_RING_SIZE),
+/* harmony export */   ZERO_DM_LEAVE_MIN_DELIVERED: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.ZERO_DM_LEAVE_MIN_DELIVERED),
+/* harmony export */   ZERO_DM_LEAVE_QUIET_MS: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.ZERO_DM_LEAVE_QUIET_MS),
+/* harmony export */   addPoolOutcomeTotals: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.addPoolOutcomeTotals),
+/* harmony export */   aggregateArmStats: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.aggregateArmStats),
+/* harmony export */   anchoredWeight: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.anchoredWeight),
+/* harmony export */   annotatePicks: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.annotatePicks),
+/* harmony export */   appCountersOf: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.appCountersOf),
+/* harmony export */   arm: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.arm),
+/* harmony export */   buildInsertIfAbsentUpdate: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.buildInsertIfAbsentUpdate),
+/* harmony export */   buildOutcomeUpdate: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.buildOutcomeUpdate),
+/* harmony export */   buildPercentileBuckets: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.buildPercentileBuckets),
+/* harmony export */   buildSentUpdate: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.buildSentUpdate),
+/* harmony export */   calculateFollowUpDelay: () => (/* reexport safe */ _policy__WEBPACK_IMPORTED_MODULE_4__.calculateFollowUpDelay),
+/* harmony export */   calculateHealthBasedPromotionDelay: () => (/* reexport safe */ _policy__WEBPACK_IMPORTED_MODULE_4__.calculateHealthBasedPromotionDelay),
+/* harmony export */   calculatePromotionBatchLimit: () => (/* reexport safe */ _policy__WEBPACK_IMPORTED_MODULE_4__.calculatePromotionBatchLimit),
+/* harmony export */   classifyChannelState: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.classifyChannelState),
+/* harmony export */   classifyPoolError: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.classifyPoolError),
+/* harmony export */   compactMessagePool: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.compactMessagePool),
+/* harmony export */   computeAccountDeletionRate: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.computeAccountDeletionRate),
+/* harmony export */   computeAccountFailureRate: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.computeAccountFailureRate),
+/* harmony export */   computeAccountHealth: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.computeAccountHealth),
+/* harmony export */   computeDmScore: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.computeDmScore),
+/* harmony export */   computePercentileRank: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.computePercentileRank),
+/* harmony export */   countPoolSurvivors: () => (/* reexport safe */ _policy__WEBPACK_IMPORTED_MODULE_4__.countPoolSurvivors),
+/* harmony export */   createPoolMessageIndex: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.createPoolMessageIndex),
+/* harmony export */   createPromotionRuntime: () => (/* reexport safe */ _runtime__WEBPACK_IMPORTED_MODULE_7__.createPromotionRuntime),
+/* harmony export */   decayAnchored: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.decayAnchored),
+/* harmony export */   deletionRate: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.deletionRate),
+/* harmony export */   deriveProvenBySource: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.deriveProvenBySource),
+/* harmony export */   dmChannelScore: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.dmChannelScore),
+/* harmony export */   dmDeliveredCount: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.dmDeliveredCount),
+/* harmony export */   dmExploreShareFor: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.dmExploreShareFor),
+/* harmony export */   dmFallbackScale: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.dmFallbackScale),
+/* harmony export */   dmScoreConfigFor: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.dmScoreConfigFor),
+/* harmony export */   dmScoreParts: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.dmScoreParts),
+/* harmony export */   evaluateDeletionPolicy: () => (/* reexport safe */ _policy__WEBPACK_IMPORTED_MODULE_4__.evaluateDeletionPolicy),
+/* harmony export */   evaluateFollowUpScheduling: () => (/* reexport safe */ _policy__WEBPACK_IMPORTED_MODULE_4__.evaluateFollowUpScheduling),
+/* harmony export */   evaluatePromotionChannelEligibility: () => (/* reexport safe */ _policy__WEBPACK_IMPORTED_MODULE_4__.evaluatePromotionChannelEligibility),
+/* harmony export */   failureRate: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.failureRate),
+/* harmony export */   flagOn: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.flagOn),
+/* harmony export */   fnv1a32: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.fnv1a32),
+/* harmony export */   formatFields: () => (/* reexport safe */ _logging__WEBPACK_IMPORTED_MODULE_2__.formatFields),
+/* harmony export */   hasDeletionRateEvidence: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.hasDeletionRateEvidence),
+/* harmony export */   hasFailureRateEvidence: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.hasFailureRateEvidence),
+/* harmony export */   hasV2Data: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.hasV2Data),
 /* harmony export */   isChannelIntelligence: () => (/* reexport safe */ _channel_intelligence__WEBPACK_IMPORTED_MODULE_1__.isChannelIntelligence),
-/* harmony export */   isDm2hSourced: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.isDm2hSourced),
-/* harmony export */   isExploreExited: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.isExploreExited),
-/* harmony export */   isLifetimeDeadChannel: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.isLifetimeDeadChannel),
-/* harmony export */   isMessageArm: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.isMessageArm),
-/* harmony export */   isMessageSource: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.isMessageSource),
-/* harmony export */   isPoolEntry: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.isPoolEntry),
-/* harmony export */   isPoolMessageIndex: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.isPoolMessageIndex),
-/* harmony export */   isZeroDmLeaveChannel: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.isZeroDmLeaveChannel),
-/* harmony export */   istDayOf: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.istDayOf),
-/* harmony export */   legacyChannelScore: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.legacyChannelScore),
-/* harmony export */   legacyChannelScoreV2Safety: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.legacyChannelScoreV2Safety),
-/* harmony export */   messageIndexToStrategy: () => (/* reexport safe */ _policy__WEBPACK_IMPORTED_MODULE_5__.messageIndexToStrategy),
+/* harmony export */   isDm2hSourced: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.isDm2hSourced),
+/* harmony export */   isExploreExited: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.isExploreExited),
+/* harmony export */   isLifetimeDeadChannel: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.isLifetimeDeadChannel),
+/* harmony export */   isMessageArm: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.isMessageArm),
+/* harmony export */   isMessageSource: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.isMessageSource),
+/* harmony export */   isPoolEntry: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.isPoolEntry),
+/* harmony export */   isPoolMessageIndex: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.isPoolMessageIndex),
+/* harmony export */   isZeroDmLeaveChannel: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.isZeroDmLeaveChannel),
+/* harmony export */   istDayOf: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.istDayOf),
+/* harmony export */   legacyChannelScore: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.legacyChannelScore),
+/* harmony export */   legacyChannelScoreV2Safety: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.legacyChannelScoreV2Safety),
+/* harmony export */   messageIndexToStrategy: () => (/* reexport safe */ _policy__WEBPACK_IMPORTED_MODULE_4__.messageIndexToStrategy),
 /* harmony export */   normalizeAttributionChannelIds: () => (/* reexport safe */ _attribution__WEBPACK_IMPORTED_MODULE_0__.normalizeAttributionChannelIds),
-/* harmony export */   normalizePoolMessageText: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.normalizePoolMessageText),
-/* harmony export */   normalizeRing: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.normalizeRing),
-/* harmony export */   parsePoolMessageIndex: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.parsePoolMessageIndex),
-/* harmony export */   poolEntryKey: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.poolEntryKey),
-/* harmony export */   poolOutcomeTotals: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.poolOutcomeTotals),
-/* harmony export */   promotionErrorToken: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.promotionErrorToken),
-/* harmony export */   rawScore: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.rawScore),
-/* harmony export */   readPickerMu: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.readPickerMu),
-/* harmony export */   readPromotionFeatureFlags: () => (/* reexport safe */ _config__WEBPACK_IMPORTED_MODULE_2__.readPromotionFeatureFlags),
-/* harmony export */   resolveAccountDailyCap: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.resolveAccountDailyCap),
-/* harmony export */   scoreCandidates: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.scoreCandidates),
-/* harmony export */   selectPromotionChannels: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.selectPromotionChannels),
-/* harmony export */   selectPromotionMessageCandidates: () => (/* reexport safe */ _policy__WEBPACK_IMPORTED_MODULE_5__.selectPromotionMessageCandidates),
-/* harmony export */   shouldRetainPoolCandidate: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.shouldRetainPoolCandidate),
-/* harmony export */   survivalRate: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_6__.survivalRate),
-/* harmony export */   v2CountersOf: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_9__.v2CountersOf)
+/* harmony export */   normalizePoolMessageText: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.normalizePoolMessageText),
+/* harmony export */   normalizeRing: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.normalizeRing),
+/* harmony export */   parsePoolMessageIndex: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.parsePoolMessageIndex),
+/* harmony export */   poolEntryKey: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.poolEntryKey),
+/* harmony export */   poolOutcomeTotals: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.poolOutcomeTotals),
+/* harmony export */   promotionErrorToken: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.promotionErrorToken),
+/* harmony export */   rawScore: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.rawScore),
+/* harmony export */   readPickerMu: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.readPickerMu),
+/* harmony export */   resolveAccountDailyCap: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.resolveAccountDailyCap),
+/* harmony export */   scoreCandidates: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.scoreCandidates),
+/* harmony export */   selectPromotionChannels: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.selectPromotionChannels),
+/* harmony export */   selectPromotionMessageCandidates: () => (/* reexport safe */ _policy__WEBPACK_IMPORTED_MODULE_4__.selectPromotionMessageCandidates),
+/* harmony export */   shouldRetainPoolCandidate: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.shouldRetainPoolCandidate),
+/* harmony export */   survivalRate: () => (/* reexport safe */ _pool__WEBPACK_IMPORTED_MODULE_5__.survivalRate),
+/* harmony export */   v2CountersOf: () => (/* reexport safe */ _selection__WEBPACK_IMPORTED_MODULE_8__.v2CountersOf)
 /* harmony export */ });
 /* harmony import */ var _attribution__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ./attribution */ "../../packages/tg-channel-state/src/channel-message-promotions/attribution/index.ts");
 /* harmony import */ var _channel_intelligence__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ./channel-intelligence */ "../../packages/tg-channel-state/src/channel-message-promotions/channel-intelligence/index.ts");
-/* harmony import */ var _config__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ./config */ "../../packages/tg-channel-state/src/channel-message-promotions/config/index.ts");
-/* harmony import */ var _logging__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ./logging */ "../../packages/tg-channel-state/src/channel-message-promotions/logging/index.ts");
-/* harmony import */ var _orchestrator__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ./orchestrator */ "../../packages/tg-channel-state/src/channel-message-promotions/orchestrator/index.ts");
-/* harmony import */ var _policy__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ./policy */ "../../packages/tg-channel-state/src/channel-message-promotions/policy/index.ts");
-/* harmony import */ var _pool__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ./pool */ "../../packages/tg-channel-state/src/channel-message-promotions/pool/index.ts");
-/* harmony import */ var _redis__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ./redis */ "../../packages/tg-channel-state/src/channel-message-promotions/redis/index.ts");
-/* harmony import */ var _runtime__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ./runtime */ "../../packages/tg-channel-state/src/channel-message-promotions/runtime/index.ts");
-/* harmony import */ var _selection__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ./selection */ "../../packages/tg-channel-state/src/channel-message-promotions/selection/index.ts");
-
+/* harmony import */ var _logging__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ./logging */ "../../packages/tg-channel-state/src/channel-message-promotions/logging/index.ts");
+/* harmony import */ var _orchestrator__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ./orchestrator */ "../../packages/tg-channel-state/src/channel-message-promotions/orchestrator/index.ts");
+/* harmony import */ var _policy__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ./policy */ "../../packages/tg-channel-state/src/channel-message-promotions/policy/index.ts");
+/* harmony import */ var _pool__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ./pool */ "../../packages/tg-channel-state/src/channel-message-promotions/pool/index.ts");
+/* harmony import */ var _redis__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ./redis */ "../../packages/tg-channel-state/src/channel-message-promotions/redis/index.ts");
+/* harmony import */ var _runtime__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ./runtime */ "../../packages/tg-channel-state/src/channel-message-promotions/runtime/index.ts");
+/* harmony import */ var _selection__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ./selection */ "../../packages/tg-channel-state/src/channel-message-promotions/selection/index.ts");
 
 
 
@@ -13094,7 +13045,6 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   normalizeMessageStrategy: () => (/* binding */ normalizeMessageStrategy),
 /* harmony export */   normalizeMessageText: () => (/* binding */ normalizeMessageText),
 /* harmony export */   normalizePoolMode: () => (/* binding */ normalizePoolMode),
-/* harmony export */   normalizePositiveInt: () => (/* binding */ normalizePositiveInt),
 /* harmony export */   normalizeReadyMessages: () => (/* binding */ normalizeReadyMessages),
 /* harmony export */   normalizeSendResult: () => (/* binding */ normalizeSendResult),
 /* harmony export */   normalizeStats: () => (/* binding */ normalizeStats),
@@ -13277,11 +13227,6 @@ function normalizeReadyMessages(value) {
 }
 function safeNonNegativeInt(value) {
     return Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
-}
-function normalizePositiveInt(value) {
-    return typeof value === 'number' && Number.isFinite(value) && value > 0
-        ? Math.floor(value)
-        : null;
 }
 function normalizeMessageSource(value) {
     return (0,_pool_pool_types__WEBPACK_IMPORTED_MODULE_2__.isMessageSource)(value) ? value : null;
@@ -25298,7 +25243,6 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   promotionErrorToken: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.promotionErrorToken),
 /* harmony export */   rawScore: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.rawScore),
 /* harmony export */   readPickerMu: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.readPickerMu),
-/* harmony export */   readPromotionFeatureFlags: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.readPromotionFeatureFlags),
 /* harmony export */   resetPromoteRestartStateForTests: () => (/* reexport safe */ _channel_message_promotions_promotion_engine_BasePromotionEngine__WEBPACK_IMPORTED_MODULE_1__.resetPromoteRestartStateForTests),
 /* harmony export */   resolveAccountDailyCap: () => (/* reexport safe */ _channel_message_promotions__WEBPACK_IMPORTED_MODULE_0__.resolveAccountDailyCap),
 /* harmony export */   resolveChannelHydrationNeed: () => (/* reexport safe */ _channel_state__WEBPACK_IMPORTED_MODULE_6__.resolveChannelHydrationNeed),
@@ -44757,7 +44701,6 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   NEAR_HASH_SCAN_LIMIT: () => (/* binding */ NEAR_HASH_SCAN_LIMIT),
 /* harmony export */   PAYMENT_PROOF_KEY_INDEX: () => (/* binding */ PAYMENT_PROOF_KEY_INDEX),
 /* harmony export */   PAYMENT_PROOF_MAX_REASONS: () => (/* binding */ PAYMENT_PROOF_MAX_REASONS),
-/* harmony export */   PAYMENT_PROOF_OLD_KEY_INDEX: () => (/* binding */ PAYMENT_PROOF_OLD_KEY_INDEX),
 /* harmony export */   PAYMENT_PROOF_TTL_INDEX: () => (/* binding */ PAYMENT_PROOF_TTL_INDEX),
 /* harmony export */   PAYMENT_PROOF_TTL_SECONDS: () => (/* binding */ PAYMENT_PROOF_TTL_SECONDS),
 /* harmony export */   PaymentProofsRepository: () => (/* binding */ PaymentProofsRepository),
@@ -44791,8 +44734,6 @@ const PAYMENT_PROOF_TTL_INDEX = 'createdAt_ttl';
 const PAYMENT_PROOF_MAX_REASONS = 6;
 /** The unique per-screenshot index (ProofKey). */
 const PAYMENT_PROOF_KEY_INDEX = 'chatId_1_profile_1_clientId_1_mobile_1_telegramMsgId_1_unique';
-/** The live (pre-2026-11-19) unique index without clientId and mobile; dropped by scripts/payment-proofs-key-index.cjs. */
-const PAYMENT_PROOF_OLD_KEY_INDEX = 'chatId_1_profile_1_telegramMsgId_1_unique';
 /** Rows scanned for a near-duplicate hash. Bounded so one lookup never walks the collection. */
 const NEAR_HASH_SCAN_LIMIT = 200;
 /** Default Hamming radius (of 256 bits) for "same image, re-encoded". */
@@ -66309,8 +66250,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "5ddff0c49cd04014f89dea2f934096d9e5c5b6e7" : 0;
-    const builtAt =  true ? "2026-12-01T06:21:58.795Z" : 0;
+    const sha =  true ? "bdcad63669f1fc58df26d2ff4c24a5fecb516011" : 0;
+    const builtAt =  true ? "2026-12-01T07:20:51.991Z" : 0;
     return { sha, builtAt };
 }
 
@@ -86298,9 +86239,8 @@ class UserDataDtoCrud {
         return this.client.db('tgclients').collection('events');
     }
     async initializePromotionRuntime() {
-        const promotionFlags = (0,_tg_channel_state__WEBPACK_IMPORTED_MODULE_10__.readPromotionFeatureFlags)(process.env);
         try {
-            logger.log(`Promotion runtime init starting; scoring=${promotionFlags.channelScoring} poolLearning=true locks=${promotionFlags.redisChannelLock} attribution=${promotionFlags.conversionAttribution}`);
+            logger.log('Promotion runtime init starting; scoring=true poolLearning=true locks=true attribution=true');
             const { default: Redis } = await Promise.resolve(/*! import() */).then(__webpack_require__.t.bind(__webpack_require__, /*! ioredis */ "ioredis", 23));
             const redisUrl = process.env.REDIS_URI?.trim() || undefined;
             let redis;
@@ -86341,9 +86281,9 @@ class UserDataDtoCrud {
                 channelIntelligenceCollection: runtimeCollections.channelIntelligence,
                 activeChannelCollection: runtimeCollections.activeChannels,
                 redis,
-                enableLocks: promotionFlags.redisChannelLock,
-                enableAttribution: promotionFlags.conversionAttribution,
-                enablePercentiles: promotionFlags.channelScoring,
+                enableLocks: true,
+                enableAttribution: true,
+                enablePercentiles: true,
                 enableDurableVerification: true,
             });
             logger.log('Promotion runtime initialized; collections=channelIntelligence,activeChannels');
