@@ -23246,173 +23246,77 @@ let BufferClientService = BufferClientService_1 = class BufferClientService exte
     constructor(bufferClientModel, telegramService, usersService, activeChannelsService, clientService, channelsService, promoteClientServiceRef, sessionService, botsService, joinRequestModel) {
         super(telegramService, usersService, activeChannelsService, clientService, channelsService, sessionService, botsService, BufferClientService_1.name);
         this.bufferClientModel = bufferClientModel;
-        this.MAX_HEALTHY_BUFFER_CLIENTS_PER_CLIENT = pool_profile_1.BUFFER_PROFILE.legacyHealthyCap;
+        this.MAX_HEALTHY_BUFFER_CLIENTS_PER_CLIENT = buffer_supply_1.BUFFER_CLIENT_DOC_CAP;
         this.readyRotationInProgress = false;
         this.promoteClientService = promoteClientServiceRef;
         this.joinRequestModel = joinRequestModel;
     }
-    isHealthyBufferClientForCap(doc, _now) {
-        return (0, pool_profile_1.isHealthyForLegacyCap)(doc, this.operationalFloor, this.MAX_FAILED_ATTEMPTS);
-    }
-    getBufferSupplyConfig() {
-        return (0, buffer_supply_1.readBufferSupplyConfig)(process.env, (0, buffer_supply_1.engineWeeklyCeiling)(this.MAX_SENSITIVE_ACTIONS_PER_CYCLE, this.WARMUP_RUNS_PER_DAY));
-    }
-    async buildBufferSupplyPlan(clients, now = Date.now()) {
-        const { config, invalid } = this.getBufferSupplyConfig();
-        const operationalFloor = this.config.operationalChannelThreshold ?? 200;
-        const classifyOptions = (0, buffer_supply_1.classifyOptionsFromConfig)(config, operationalFloor, this.MAX_FAILED_ATTEMPTS);
+    async buildBufferSupplyPlan(clients, _now = Date.now()) {
         const assigned = await this.bufferClientModel
-            .find({ clientId: { $exists: true, $ne: null }, status: 'active' }, {
-            mobile: 1, clientId: 1, warmupPhase: 1, channels: 1, failedUpdateAttempts: 1, inUse: 1,
-            spamStatus: 1, limitedUntil: 1, spamCheckedAt: 1,
-        })
+            .find({ clientId: { $exists: true, $ne: null }, status: 'active' }, { mobile: 1, clientId: 1, warmupPhase: 1, spamStatus: 1, limitedUntil: 1, spamCheckedAt: 1 })
             .exec();
-        const healthMode = config.mode === 'legacy' ? 'off' : (0, account_facet_read_1.accountFacetReadMode)('health', 'R2');
-        const healthViews = healthMode === 'off' ? null : await (0, account_facet_read_1.resolveAccountHealthViews)((0, account_facet_read_1.accountFacetReadCollectionOf)(this.bufferClientModel, account_facet_read_1.ACCOUNT_HEALTH_READ_COLLECTION), 'R2', assigned.map((doc) => ({ mobile: doc.mobile, doc: doc })), { mode: healthMode, logger: this.logger });
-        const healthByDoc = healthViews ? new Map(assigned.map((doc, i) => [doc, healthViews[i]])) : null;
-        const countedPerClient = new Map();
+        const healthMode = (0, account_facet_read_1.accountFacetReadMode)('health', 'R2');
+        const healthViews = healthMode === 'off' ? null : await (0, account_facet_read_1.resolveAccountHealthViews)((0, account_facet_read_1.accountFacetReadCollectionOf)(this.bufferClientModel, account_facet_read_1.ACCOUNT_HEALTH_READ_COLLECTION), 'R2', assigned.map((doc) => ({ mobile: doc.mobile, doc })), { mode: healthMode, logger: this.logger });
         const heldPerClient = new Map();
-        const capPerClient = new Map();
-        const perClient = new Map();
+        const harshPerClient = new Map();
+        const warmingPerClient = new Map();
         let fleetWarming = 0;
-        for (const doc of assigned) {
+        assigned.forEach((doc, i) => {
             if (!doc.clientId)
-                continue;
-            let bucket = perClient.get(doc.clientId);
-            if (!bucket) {
-                bucket = { counted: { usable: 0, limited_soon: 0, pipeline: 0 }, excluded: {}, needsSpamCheck: [] };
-                perClient.set(doc.clientId, bucket);
-            }
-            if (config.mode === 'legacy') {
-                if (this.isHealthyBufferClientForCap(doc, now)) {
-                    countedPerClient.set(doc.clientId, (countedPerClient.get(doc.clientId) || 0) + 1);
-                    heldPerClient.set(doc.clientId, (heldPerClient.get(doc.clientId) || 0) + 1);
-                }
-                continue;
-            }
-            const health = healthByDoc?.get(doc);
-            const verdict = (0, buffer_supply_1.classifyBufferForCap)(health?.source === 'accountHealth'
-                ? { warmupPhase: doc.warmupPhase, channels: doc.channels, failedUpdateAttempts: doc.failedUpdateAttempts, inUse: doc.inUse, ...(0, account_facet_read_1.poolHealthFields)(health) }
-                : doc, now, classifyOptions);
-            if ('kind' in verdict) {
-                bucket.counted[verdict.kind] += 1;
-                heldPerClient.set(doc.clientId, (heldPerClient.get(doc.clientId) || 0) + 1);
-                if (verdict.kind === 'usable')
-                    countedPerClient.set(doc.clientId, (countedPerClient.get(doc.clientId) || 0) + 1);
-                if (verdict.kind === 'pipeline')
-                    fleetWarming += 1;
+                return;
+            const health = healthViews?.[i];
+            const spamStatus = health?.source === 'accountHealth' ? (0, account_facet_read_1.poolHealthFields)(health).spamStatus : doc.spamStatus;
+            if (spamStatus === 'harsh') {
+                harshPerClient.set(doc.clientId, (harshPerClient.get(doc.clientId) || 0) + 1);
             }
             else {
-                const reason = verdict.reason;
-                bucket.excluded[reason] = (bucket.excluded[reason] || 0) + 1;
-                if ((reason === 'never_checked' || reason === 'stale_free') && doc.mobile) {
-                    bucket.needsSpamCheck.push(doc.mobile);
-                }
+                heldPerClient.set(doc.clientId, (heldPerClient.get(doc.clientId) || 0) + 1);
             }
-        }
-        const consumedPerClient = new Map();
-        let enrolledLast7d = 0;
-        if (config.mode === 'dynamic') {
-            const since = new Date(now - config.consumptionWindowDays * this.ONE_DAY_MS);
-            const consumedRows = await this.bufferClientModel.aggregate([
-                { $match: { clientId: { $exists: true, $ne: null }, lastUsed: { $gte: since } } },
-                { $group: { _id: '$clientId', count: { $sum: 1 } } },
-            ]);
-            for (const row of consumedRows || [])
-                consumedPerClient.set(row._id, row.count);
-            enrolledLast7d = await this.bufferClientModel.countDocuments({ enrolledAt: { $gte: new Date(now - 7 * this.ONE_DAY_MS) } });
-        }
+            if (doc.warmupPhase && doc.warmupPhase !== base_client_service_1.WarmupPhase.READY && doc.warmupPhase !== base_client_service_1.WarmupPhase.SESSION_ROTATED) {
+                fleetWarming += 1;
+                warmingPerClient.set(doc.clientId, (warmingPerClient.get(doc.clientId) || 0) + 1);
+            }
+        });
+        const capPerClient = new Map();
         const entries = [];
         for (const client of clients) {
             const availability = await this.calculateAvailabilityBasedNeedsForCurrentState(client.clientId);
-            const counted = countedPerClient.get(client.clientId) || 0;
             const held = heldPerClient.get(client.clientId) || 0;
-            const bucket = perClient.get(client.clientId) || { counted: { usable: 0, limited_soon: 0, pipeline: 0 }, excluded: {}, needsSpamCheck: [] };
-            if (config.mode === 'legacy') {
-                const cap = buffer_supply_1.LEGACY_HEALTHY_CAP;
-                const remaining = Math.max(0, cap - counted);
-                const need = Math.min(availability.totalNeeded, remaining);
-                capPerClient.set(client.clientId, cap);
-                entries.push({
-                    clientId: client.clientId, counted, held, countedByKind: bucket.counted, excluded: bucket.excluded,
-                    needsSpamCheck: [], consumed: 0, ratePerDay: 0, target: this.config.minTotalClients, cap,
-                    windowNeed: availability.totalNeeded, need, allocated: 0, priority: availability.priority,
-                    reason: need < availability.totalNeeded
-                        ? `${availability.calculationReason}; capped to remaining healthy capacity ${remaining}/${cap}`
-                        : availability.calculationReason,
-                    availability,
-                });
-                continue;
-            }
-            const consumed = consumedPerClient.get(client.clientId) || 0;
-            const target = (0, buffer_supply_1.computeClientSupplyTarget)({ consumed, counted }, config);
-            const remaining = Math.max(0, target.cap - held);
-            const need = Math.min(remaining, Math.max(target.need, availability.totalNeeded));
-            capPerClient.set(client.clientId, target.cap);
+            const harsh = harshPerClient.get(client.clientId) || 0;
+            const warming = warmingPerClient.get(client.clientId) || 0;
+            const need = (0, buffer_supply_1.bufferClientNeed)(held);
+            capPerClient.set(client.clientId, buffer_supply_1.BUFFER_CLIENT_DOC_CAP);
             entries.push({
-                clientId: client.clientId, counted, held, countedByKind: bucket.counted, excluded: bucket.excluded,
-                needsSpamCheck: bucket.needsSpamCheck, consumed, ratePerDay: target.ratePerDay, target: target.target,
-                cap: target.cap, windowNeed: availability.totalNeeded, need, allocated: 0, priority: availability.priority,
-                reason: `supply ${counted} usable/${target.target} (+${bucket.counted.limited_soon} limited, ${bucket.counted.pipeline} warming; held ${held}/cap ${target.cap}; ${consumed} swaps in ${config.consumptionWindowDays}d)`,
+                clientId: client.clientId, held, harsh, warming, cap: buffer_supply_1.BUFFER_CLIENT_DOC_CAP, need, allocated: 0,
+                priority: availability.priority,
+                reason: `held ${held}/${buffer_supply_1.BUFFER_CLIENT_DOC_CAP} active non-harsh (${warming} warming, ${harsh} harsh not counted)`,
                 availability,
             });
         }
-        let fleet;
-        if (config.mode === 'legacy') {
-            let left = this.config.maxNewClientsPerTrigger;
-            for (const entry of [...entries].sort((a, b) => a.priority - b.priority)) {
-                if (left <= 0)
-                    break;
-                if (entry.need <= 0)
-                    continue;
-                entry.allocated = Math.min(entry.need, left);
-                left -= entry.allocated;
-            }
-            fleet = { budget: this.config.maxNewClientsPerTrigger, weeklyRemaining: null, pipelineCapacity: null, pipelineRemaining: null, enrolledLast7d: null, fleetWarming: null, weeklyCeiling: null };
-        }
-        else {
-            const budget = (0, buffer_supply_1.computeFleetEnrollmentBudget)({
-                maxNewPerRun: this.config.maxNewClientsPerTrigger,
-                weeklyCeiling: config.fleetWeeklyCeiling,
-                enrolledLast7d,
-                fleetWarming,
-                leadTimeDays: config.leadTimeDays,
-            });
-            const allocation = (0, buffer_supply_1.allocateByNeed)(entries.map((e) => ({ clientId: e.clientId, need: e.need, target: e.target })), budget.budget);
-            for (const entry of entries)
-                entry.allocated = allocation.get(entry.clientId) || 0;
-            fleet = { ...budget, enrolledLast7d, fleetWarming, weeklyCeiling: config.fleetWeeklyCeiling };
-        }
-        const ordered = config.mode === 'legacy' ? [...entries].sort((a, b) => a.priority - b.priority) : [...entries].sort((a, b) => (b.allocated / Math.max(1, b.target)) - (a.allocated / Math.max(1, a.target))
-            || b.need - a.need
-            || a.priority - b.priority
-            || a.clientId.localeCompare(b.clientId));
-        return { mode: config.mode, invalidConfig: invalid, config, fleet, entries: ordered, countedPerClient, heldPerClient, capPerClient };
+        const budget = (0, buffer_supply_1.bufferEnrolBudget)(fleetWarming, this.config.maxNewClientsPerTrigger);
+        const allocation = (0, buffer_supply_1.allocateByNeed)(entries.map((e) => ({ clientId: e.clientId, need: e.need, target: e.cap })), budget);
+        for (const entry of entries)
+            entry.allocated = allocation.get(entry.clientId) || 0;
+        const ordered = [...entries].sort((a, b) => b.allocated - a.allocated || b.need - a.need || a.priority - b.priority || a.clientId.localeCompare(b.clientId));
+        return {
+            fleet: { warming: fleetWarming, gate: buffer_supply_1.BUFFER_ENROL_WARMING_GATE, budget },
+            entries: ordered, heldPerClient, capPerClient,
+        };
     }
     logBufferSupplyPlan(plan) {
-        if (plan.invalidConfig.length) {
-            this.logger.warn(`Buffer supply config invalid, using legacy enrolment: ${plan.invalidConfig.join(', ')}`);
-        }
         for (const entry of plan.entries) {
             this.logger.info(`[${entry.clientId}] Buffer supply plan`, {
-                mode: plan.mode,
-                counted: entry.counted,
                 held: entry.held,
-                countedByKind: entry.countedByKind,
-                excluded: entry.excluded,
-                needsSpamCheck: entry.needsSpamCheck,
-                consumed: entry.consumed,
-                ratePerDay: Number(entry.ratePerDay.toFixed(2)),
-                target: entry.target,
+                harsh: entry.harsh,
+                warming: entry.warming,
                 cap: entry.cap,
-                windowNeed: entry.windowNeed,
                 need: entry.need,
                 allocated: entry.allocated,
             });
         }
         this.logger.info('Buffer supply plan (fleet)', {
-            mode: plan.mode,
             ...plan.fleet,
+            gateOpen: plan.fleet.warming < plan.fleet.gate,
             totalNeed: plan.entries.reduce((sum, e) => sum + e.need, 0),
             totalAllocated: plan.entries.reduce((sum, e) => sum + e.allocated, 0),
         });
@@ -23811,15 +23715,14 @@ let BufferClientService = BufferClientService_1 = class BufferClientService exte
         const perClientDecisions = [];
         const allocations = [];
         let totalSlotsNeeded = 0;
+        const gateClosed = plan.fleet.warming >= plan.fleet.gate;
         for (const entry of plan.entries) {
             const availabilityNeeds = entry.availability;
-            const remainingCapacity = Math.max(0, entry.cap - entry.held);
             const decision = {
                 clientId: entry.clientId,
-                healthyCount: entry.counted,
                 heldCount: entry.held,
                 healthyCap: entry.cap,
-                remainingCapacity,
+                remainingCapacity: entry.need,
                 readyActive: availabilityNeeds.readyActive,
                 warmingPipeline: availabilityNeeds.warmingPipeline,
                 totalActive: availabilityNeeds.totalActive,
@@ -23828,33 +23731,22 @@ let BufferClientService = BufferClientService_1 = class BufferClientService exte
                 priority: availabilityNeeds.priority,
                 replenishmentWindows: availabilityNeeds.replenishmentWindowNeeds,
                 shortTermWindows: availabilityNeeds.windowNeeds,
-                supply: {
-                    countedByKind: entry.countedByKind,
-                    excluded: entry.excluded,
-                    needsSpamCheck: entry.needsSpamCheck,
-                    consumed: entry.consumed,
-                    ratePerDay: entry.ratePerDay,
-                    target: entry.target,
-                    windowNeed: entry.windowNeed,
-                },
+                supply: { harsh: entry.harsh, warming: entry.warming },
                 wouldEnroll: entry.allocated,
             };
-            const wanted = Math.max(entry.windowNeed, plan.mode === 'dynamic' ? Math.max(0, entry.target - entry.counted) : 0);
             if (entry.allocated > 0) {
-                decision.cappedReason = entry.allocated < entry.need
-                    ? `capped from ${entry.need} to ${entry.allocated} by the fleet enrolment budget`
-                    : entry.need < wanted ? `capped from ${wanted} to ${entry.need} by healthy cap` : null;
+                decision.cappedReason = entry.allocated < entry.need ? `capped from ${entry.need} to ${entry.allocated} by the gate room this run` : null;
                 allocations.push({ clientId: entry.clientId, allocated: entry.allocated, priority: entry.priority });
                 totalSlotsNeeded += entry.allocated;
             }
-            else if (wanted > 0 && remainingCapacity <= 0) {
-                decision.blockedReason = `healthy cap reached (${entry.held}/${entry.cap} held, ${entry.counted} usable)`;
+            else if (entry.need <= 0) {
+                decision.blockedReason = `client cap reached (${entry.held}/${entry.cap} active non-harsh)`;
             }
-            else if (entry.need > 0) {
-                decision.blockedReason = `fleet enrolment budget exhausted (${plan.fleet.budget} this run)`;
+            else if (gateClosed) {
+                decision.blockedReason = `enrolment gate closed (${plan.fleet.warming} warming, gate ${plan.fleet.gate})`;
             }
             else {
-                decision.blockedReason = 'no deficit in replenishment windows';
+                decision.blockedReason = `gate room used by other clients (${plan.fleet.budget} this run)`;
             }
             perClientDecisions.push(decision);
         }
@@ -23875,10 +23767,7 @@ let BufferClientService = BufferClientService_1 = class BufferClientService exte
         return {
             maxNewClientsPerTrigger: this.config.maxNewClientsPerTrigger,
             minTotalClients: this.config.minTotalClients,
-            healthyCapPerClient: plan.mode === 'legacy' ? buffer_supply_1.LEGACY_HEALTHY_CAP : Object.fromEntries(plan.capPerClient),
-            supplyMode: plan.mode,
-            supplyConfig: plan.config,
-            supplyConfigInvalid: plan.invalidConfig,
+            healthyCapPerClient: Object.fromEntries(plan.capPerClient),
             fleetBudget: plan.fleet,
             totalClientsNeedingEnrollment: clientsNeedingBufferClients.length,
             totalSlotsRequested: clientsNeedingBufferClients.reduce((s, c) => s + c.need, 0),
@@ -24373,22 +24262,17 @@ let BufferClientService = BufferClientService_1 = class BufferClientService exte
             return null;
         const rows = plan.entries.map((e) => [
             e.clientId,
-            String(e.counted),
-            `${e.countedByKind.limited_soon}l/${e.countedByKind.pipeline}w`,
-            String(e.excluded.harsh || 0),
-            String((e.excluded.never_checked || 0) + (e.excluded.stale_free || 0)),
-            String(e.consumed),
-            `${e.target}/${e.cap}`,
+            `${e.held}/${e.cap}`,
+            String(e.warming),
+            String(e.harsh),
             String(e.need),
             String(e.allocated),
         ]);
         const fleet = plan.fleet;
-        const budgetNote = plan.mode === 'legacy'
-            ? `legacy${plan.invalidConfig.length ? `, bad config: ${plan.invalidConfig.join(',')}` : ''}`
-            : `budget ${fleet.budget}, 7d enrolled ${fleet.enrolledLast7d}/${fleet.weeklyCeiling}, warming ${fleet.fleetWarming}/${fleet.pipelineCapacity}`;
+        const gate = fleet.warming >= fleet.gate ? 'closed' : `open, ${fleet.budget} this run`;
         return {
-            title: `Supply plan (${budgetNote})`,
-            columns: ['Client', 'Usable', 'Limited/Warming', 'Harsh', 'Unchecked', 'Swaps', 'Target/Cap', 'Need', 'Enrol'],
+            title: `Supply plan (warming ${fleet.warming}/${fleet.gate}, gate ${gate})`,
+            columns: ['Client', 'Held/Cap', 'Warming', 'Harsh', 'Need', 'Enrol'],
             rows,
         };
     }
@@ -24426,83 +24310,35 @@ exports.BufferClientService = BufferClientService = BufferClientService_1 = __de
 /*!********************************************************!*\
   !*** ./src/components/buffer-clients/buffer-supply.ts ***!
   \********************************************************/
-(__unused_webpack_module, exports) {
+(__unused_webpack_module, exports, __webpack_require__) {
 
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.BUFFER_SUPPLY_HARD_CAP_MAX = exports.BUFFER_SUPPLY_ENV = exports.LEGACY_HEALTHY_CAP = exports.ENGINE_SENSITIVE_HEADROOM_PCT = exports.SENSITIVE_ACTIONS_PER_ACCOUNT = void 0;
-exports.classifyBufferForCap = classifyBufferForCap;
+exports.BUFFER_SUPPLY_HARD_CAP_MAX = exports.ENGINE_SENSITIVE_HEADROOM_PCT = exports.SENSITIVE_ACTIONS_PER_ACCOUNT = exports.BUFFER_CLIENT_DOC_CAP = exports.BUFFER_ENROL_WARMING_GATE = void 0;
+exports.bufferEnrolBudget = bufferEnrolBudget;
+exports.bufferClientNeed = bufferClientNeed;
 exports.engineWeeklyCeiling = engineWeeklyCeiling;
 exports.defaultBufferSupplyConfig = defaultBufferSupplyConfig;
-exports.readBufferSupplyConfig = readBufferSupplyConfig;
-exports.classifyOptionsFromConfig = classifyOptionsFromConfig;
 exports.computeClientSupplyTarget = computeClientSupplyTarget;
 exports.computeFleetEnrollmentBudget = computeFleetEnrollmentBudget;
 exports.allocateByNeed = allocateByNeed;
-const TERMINAL_PHASES = new Set(['ready', 'session_rotated']);
-const DAY_MS = 24 * 60 * 60 * 1000;
-function toMs(value) {
-    if (value === null || value === undefined || value === '')
-        return NaN;
-    const ms = new Date(value).getTime();
-    return Number.isFinite(ms) ? ms : NaN;
+const pool_profile_1 = 0;
+exports.BUFFER_ENROL_WARMING_GATE = 120;
+exports.BUFFER_CLIENT_DOC_CAP = __webpack_require__(/*! ../shared/onboarding/pool-profile */ "./src/components/shared/onboarding/pool-profile.ts").BUFFER_PROFILE.legacyHealthyCap;
+function bufferEnrolBudget(fleetWarming, maxNewPerRun) {
+    return Math.max(0, Math.min(Math.floor(maxNewPerRun), exports.BUFFER_ENROL_WARMING_GATE - Math.max(0, fleetWarming)));
 }
-function classifyBufferForCap(doc, now, opts) {
-    const phase = doc.warmupPhase;
-    if (!phase)
-        return { counted: false, reason: 'no_phase' };
-    if (!TERMINAL_PHASES.has(phase)) {
-        if ((doc.failedUpdateAttempts || 0) >= opts.maxFailedAttempts)
-            return { counted: false, reason: 'failed_attempts' };
-        return { counted: true, kind: 'pipeline' };
-    }
-    if (doc.inUse === true)
-        return { counted: false, reason: 'in_use' };
-    if ((doc.channels || 0) < opts.operationalFloor)
-        return { counted: false, reason: 'below_channel_floor' };
-    const status = doc.spamStatus;
-    if (status === 'harsh')
-        return { counted: false, reason: 'harsh' };
-    if (status === null || status === undefined || status === '')
-        return { counted: false, reason: 'never_checked' };
-    if (status === 'free') {
-        const checkedAt = toMs(doc.spamCheckedAt);
-        if (!Number.isFinite(checkedAt) || now - checkedAt > opts.freeFreshMs)
-            return { counted: false, reason: 'stale_free' };
-        return { counted: true, kind: 'usable' };
-    }
-    if (status === 'limited') {
-        const until = toMs(doc.limitedUntil);
-        if (!Number.isFinite(until))
-            return { counted: false, reason: 'limited_no_date' };
-        if (until - now > opts.limitedWindowMs)
-            return { counted: false, reason: 'limited_outside_window' };
-        return { counted: true, kind: 'limited_soon' };
-    }
-    return { counted: false, reason: 'unknown_spam_status' };
+function bufferClientNeed(held) {
+    return Math.max(0, exports.BUFFER_CLIENT_DOC_CAP - Math.max(0, held));
 }
 exports.SENSITIVE_ACTIONS_PER_ACCOUNT = 3;
 exports.ENGINE_SENSITIVE_HEADROOM_PCT = 85;
 function engineWeeklyCeiling(maxSensitivePerRun, runsPerDay) {
     return Math.floor((maxSensitivePerRun * runsPerDay * 7 * exports.ENGINE_SENSITIVE_HEADROOM_PCT) / (exports.SENSITIVE_ACTIONS_PER_ACCOUNT * 100));
 }
-exports.LEGACY_HEALTHY_CAP = 20;
-exports.BUFFER_SUPPLY_ENV = {
-    mode: 'BUFFER_SUPPLY_MODE',
-    consumptionWindowDays: 'BUFFER_SUPPLY_CONSUMPTION_WINDOW_DAYS',
-    leadTimeDays: 'BUFFER_SUPPLY_LEAD_TIME_DAYS',
-    safetyMargin: 'BUFFER_SUPPLY_SAFETY_MARGIN',
-    minTarget: 'BUFFER_SUPPLY_MIN_TARGET',
-    maxTarget: 'BUFFER_SUPPLY_MAX_TARGET',
-    capHeadroom: 'BUFFER_SUPPLY_CAP_HEADROOM',
-    hardCap: 'BUFFER_SUPPLY_HARD_CAP',
-    freeFreshDays: 'BUFFER_SUPPLY_FREE_FRESH_DAYS',
-    fleetWeeklyCeiling: 'BUFFER_SUPPLY_FLEET_WEEKLY_CEILING',
-};
 exports.BUFFER_SUPPLY_HARD_CAP_MAX = 60;
 function defaultBufferSupplyConfig(engineCeiling) {
     return {
-        mode: 'dynamic',
         consumptionWindowDays: 14,
         leadTimeDays: 30,
         safetyMargin: 2,
@@ -24510,54 +24346,7 @@ function defaultBufferSupplyConfig(engineCeiling) {
         maxTarget: 40,
         capHeadroom: 5,
         hardCap: 50,
-        freeFreshDays: 14,
         fleetWeeklyCeiling: engineCeiling,
-    };
-}
-function readBufferSupplyConfig(env, engineCeiling) {
-    const config = defaultBufferSupplyConfig(engineCeiling);
-    const invalid = [];
-    const ranges = {
-        consumptionWindowDays: [3, 60],
-        leadTimeDays: [7, 90],
-        safetyMargin: [0, 20],
-        minTarget: [0, 40],
-        maxTarget: [1, exports.BUFFER_SUPPLY_HARD_CAP_MAX],
-        capHeadroom: [0, 30],
-        hardCap: [1, exports.BUFFER_SUPPLY_HARD_CAP_MAX],
-        freeFreshDays: [1, 60],
-        fleetWeeklyCeiling: [0, Math.max(0, engineCeiling)],
-    };
-    const rawMode = (env[exports.BUFFER_SUPPLY_ENV.mode] ?? '').trim().toLowerCase();
-    if (rawMode === 'legacy')
-        config.mode = 'legacy';
-    else if (rawMode !== '' && rawMode !== 'dynamic')
-        invalid.push(exports.BUFFER_SUPPLY_ENV.mode);
-    for (const key of Object.keys(ranges)) {
-        const raw = (env[exports.BUFFER_SUPPLY_ENV[key]] ?? '').trim();
-        if (raw === '')
-            continue;
-        const [lo, hi] = ranges[key];
-        const value = /^-?\d+$/.test(raw) ? Number(raw) : NaN;
-        if (!Number.isInteger(value) || value < lo || value > hi) {
-            invalid.push(exports.BUFFER_SUPPLY_ENV[key]);
-            continue;
-        }
-        config[key] = value;
-    }
-    if (config.minTarget > config.maxTarget)
-        invalid.push(`${exports.BUFFER_SUPPLY_ENV.minTarget}>${exports.BUFFER_SUPPLY_ENV.maxTarget}`);
-    if (invalid.length) {
-        return { config: { ...defaultBufferSupplyConfig(engineCeiling), mode: 'legacy' }, invalid };
-    }
-    return { config, invalid };
-}
-function classifyOptionsFromConfig(config, operationalFloor, maxFailedAttempts) {
-    return {
-        operationalFloor,
-        maxFailedAttempts,
-        freeFreshMs: config.freeFreshDays * DAY_MS,
-        limitedWindowMs: config.leadTimeDays * DAY_MS,
     };
 }
 function computeClientSupplyTarget(input, config) {
@@ -45265,7 +45054,7 @@ __decorate([
         summary: 'Payment health of one IST day (default yesterday): credited proofs vs payment_event rows (missing / extra / voided), ' +
             'possible double credits, holds and fake flags by reason, tg-aut processes not on the newest build. Read-only; never sends.',
     }),
-    (0, swagger_1.ApiQuery)({ name: 'day', required: false, description: 'IST day YYYY-MM-DD (paymentProofs keeps 60 days)' }),
+    (0, swagger_1.ApiQuery)({ name: 'day', required: false, description: 'IST day YYYY-MM-DD (paymentProofs keeps 7 days until the cleanup raises it to 60)' }),
     __param(0, (0, common_1.Query)('day')),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [String]),
@@ -53399,6 +53188,7 @@ class BaseClientService {
         this.JOIN_CANDIDATE_FETCH_LIMIT = 1000;
         this.lastJoinServedAt = new Map();
         this.joinCandidatePhase = new Map();
+        this.joinCandidateChannels = new Map();
         this.joinPendingSkipped = 0;
         this.JOIN_RECOVERY_SHARE_PCT = 50;
         this.JOIN_SUPPLY_SHARE_PCT = 25;
@@ -54083,6 +53873,10 @@ class BaseClientService {
             if (!this.joinChannelMap.has(mobile))
                 this.joinCandidatePhase.delete(mobile);
         }
+        for (const mobile of [...this.joinCandidateChannels.keys()]) {
+            if (!this.joinChannelMap.has(mobile))
+                this.joinCandidateChannels.delete(mobile);
+        }
         const served = (mobile) => this.lastJoinServedAt.get(mobile) ?? 0;
         const isSupply = (doc) => this.isChannelSupplyDoc(doc);
         const isRecovery = (doc) => !isSupply(doc) && (doc.warmupPhase === warmup_phases_1.WarmupPhase.READY || doc.warmupPhase === warmup_phases_1.WarmupPhase.SESSION_ROTATED);
@@ -54101,7 +53895,7 @@ class BaseClientService {
             .map((entry) => entry.doc);
         const warming = ranked
             .filter((entry) => !isRecovery(entry.doc))
-            .sort((a, b) => (served(a.doc.mobile) - served(b.doc.mobile)) || (a.rank - b.rank))
+            .sort((a, b) => (this.joinsLeftToFloor(a.doc.channels) - this.joinsLeftToFloor(b.doc.channels)) || (a.rank - b.rank))
             .map((entry) => entry.doc);
         const reserve = Math.ceil((Math.max(0, slots) * this.JOIN_RECOVERY_SHARE_PCT) / 100);
         const supplyReserve = Math.ceil((Math.max(0, slots) * this.JOIN_SUPPLY_SHARE_PCT) / 100);
@@ -54112,9 +53906,22 @@ class BaseClientService {
             ...recovery.slice(reserve),
             ...supply.slice(supplyReserve),
         ].slice(0, limit);
-        for (const doc of ordered)
+        for (const doc of ordered) {
             this.joinCandidatePhase.set(doc.mobile, doc.warmupPhase || warmup_phases_1.WarmupPhase.ENROLLED);
+            this.joinCandidateChannels.set(doc.mobile, doc.channels || 0);
+        }
         return ordered;
+    }
+    joinsLeftToFloor(channels) {
+        return Math.max(0, this.operationalFloor - (channels || 0));
+    }
+    orderJoinRound(keys) {
+        const left = (mobile) => this.joinsLeftToFloor(this.joinCandidateChannels.get(mobile));
+        const supply = (mobile) => (this.supplyMobiles.has(mobile) ? 1 : 0);
+        return keys
+            .map((mobile, index) => ({ mobile, index }))
+            .sort((a, b) => (supply(a.mobile) - supply(b.mobile)) || (left(a.mobile) - left(b.mobile)) || (a.index - b.index))
+            .map((entry) => entry.mobile);
     }
     formatJoinByPhase(mobiles) {
         const counts = {};
@@ -54184,6 +53991,7 @@ class BaseClientService {
                 client = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false });
                 const channels = await (0, channelinfo_1.channelInfo)(client.client, true);
                 await this.update(doc.mobile, { channels: channels.ids.length });
+                this.joinCandidateChannels.set(doc.mobile, channels.ids.length);
                 if (this.isTerminalOperationalAfterRefresh(doc, channels.ids.length)) {
                     if (this.isChannelSupplyDoc(doc) && await this.queueChannelSupply(doc.mobile, channels)) {
                         added++;
@@ -54344,6 +54152,7 @@ class BaseClientService {
                 const channels = await (0, channelinfo_1.channelInfo)(client.client, true);
                 await this.pace(pacing.afterChannelInfo);
                 await this.update(mobile, { channels: channels.ids.length });
+                this.joinCandidateChannels.set(mobile, channels.ids.length);
                 if (this.isTerminalOperationalAfterRefresh(document, channels.ids.length)) {
                     if (this.isChannelSupplyDoc(document) && !this.joinChannelMap.has(mobile) && await this.queueChannelSupply(mobile, channels)) {
                         joinSet.add(mobile);
@@ -55719,7 +55528,7 @@ class BaseClientService {
     }
     async processJoinChannelSequentially() {
         this.resetDailyJoinCountersIfNeeded();
-        const keys = Array.from(this.joinChannelMap.keys());
+        const keys = this.orderJoinRound(Array.from(this.joinChannelMap.keys()));
         this.logger.debug(`Processing join channel queue for ${keys.length} clients (round-robin, ${this.config.joinsPerMobilePerRound}/mobile)`);
         const roundStart = Date.now();
         const processed = [];
@@ -55802,11 +55611,13 @@ class BaseClientService {
                     catch (incError) {
                         this.logger.warn(`Failed to increment channel count for ${(0, monitor_util_1.maskMobile)(mobile)} (+${joinCount}): ${this.getErrorText(incError)}`);
                     }
+                    this.joinCandidateChannels.set(mobile, optimisticCount ?? ((this.joinCandidateChannels.get(mobile) || 0) + joinCount));
                     if (optimisticCount !== null && optimisticCount >= warmup_phases_1.MIN_CHANNELS_FOR_MATURING) {
                         try {
                             const channelsInfo = await this.telegramService.getChannelInfo(mobile, true);
                             if (typeof channelsInfo?.ids?.length === 'number' && channelsInfo.ids.length !== optimisticCount) {
                                 await this.update(mobile, { channels: channelsInfo.ids.length });
+                                this.joinCandidateChannels.set(mobile, channelsInfo.ids.length);
                                 this.logger.debug(`Reconciled channel count for ${(0, monitor_util_1.maskMobile)(mobile)}: optimistic=${optimisticCount} → actual=${channelsInfo.ids.length}`);
                             }
                         }
@@ -55832,6 +55643,7 @@ class BaseClientService {
                     this.incrementDailyJoinCount(mobile);
                     await this.recordJoinRequest(mobile, currentChannel);
                     if (joinCount > 0) {
+                        this.joinCandidateChannels.set(mobile, (this.joinCandidateChannels.get(mobile) || 0) + joinCount);
                         try {
                             await this.model.updateOne({ mobile }, { $inc: { channels: joinCount } });
                         }
@@ -55864,6 +55676,7 @@ class BaseClientService {
                 }
                 else {
                     if (joinCount > 0) {
+                        this.joinCandidateChannels.set(mobile, (this.joinCandidateChannels.get(mobile) || 0) + joinCount);
                         try {
                             await this.model.updateOne({ mobile }, { $inc: { channels: joinCount } });
                         }
@@ -55894,15 +55707,6 @@ class BaseClientService {
                 if (i < keys.length - 1) {
                     await (0, Helpers_1.sleep)(this.config.clientProcessingDelay + Math.random() * 5000);
                 }
-            }
-        }
-        if (round.budgetStop) {
-            for (const mobile of processed) {
-                const queued = this.joinChannelMap.get(mobile);
-                if (!queued)
-                    continue;
-                this.joinChannelMap.delete(mobile);
-                this.joinChannelMap.set(mobile, queued);
             }
         }
         this.logger.log(`join-sweep kind=round pool=${this.clientType} picked=${keys.length} processed=${processed.length} ` +
@@ -58299,7 +58103,7 @@ exports.BUFFER_PROFILE = Object.freeze({
     collection: 'bufferClients',
     label: 'Buffer',
     operationalFloor: 200,
-    legacyHealthyCap: 20,
+    legacyHealthyCap: 25,
     minTotalClients: 10,
     maxNewClientsPerTrigger: 10,
     channelTarget: 350,
