@@ -42399,7 +42399,7 @@ function parseUpiWindow(window) {
         return 'today';
     if (monitor_upi_1.UPI_WINDOWS.includes(window))
         return window;
-    throw new common_1.BadRequestException(`window must be one of ${monitor_upi_1.UPI_WINDOWS.join('|')} (paymentProofs keep 7 days)`);
+    throw new common_1.BadRequestException(`window must be one of ${monitor_upi_1.UPI_WINDOWS.join('|')} (the account history reads 7 days)`);
 }
 function parseUpiRowKey(key) {
     const k = String(key ?? '').trim();
@@ -45265,7 +45265,7 @@ __decorate([
         summary: 'Payment health of one IST day (default yesterday): credited proofs vs payment_event rows (missing / extra / voided), ' +
             'possible double credits, holds and fake flags by reason, tg-aut processes not on the newest build. Read-only; never sends.',
     }),
-    (0, swagger_1.ApiQuery)({ name: 'day', required: false, description: 'IST day YYYY-MM-DD (paymentProofs keeps 7 days)' }),
+    (0, swagger_1.ApiQuery)({ name: 'day', required: false, description: 'IST day YYYY-MM-DD (paymentProofs keeps 60 days)' }),
     __param(0, (0, common_1.Query)('day')),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [String]),
@@ -46163,7 +46163,7 @@ __decorate([
         summary: 'Every payment screenshot (state=all, newest first): filtered, cursor-paged, with counts and userData/client join',
         description: 'Since 2026-11-07 the only state is all and the only sort time; the per-state lists and the risk order were removed ' +
             '(the views replace them). counts: flagged, not_credited, credited, marked, reviewed, all. ' +
-            'Items carry risk (0-100), atRiskAmount, strong, repeat, reusedFrom (signals from the whole 7-day collection; ' +
+            'Items carry risk (0-100), atRiskAmount, strong, repeat, reusedFrom (signals from the whole 7-day window; ' +
             'strong: fake reason code, fakeScore >= 40, fakeSignals, chat sent a fake receipt, same image in another chat, reused ' +
             'UTR of an earlier receipt, same receipt credited before, payer of a marked-fake chat). Not sent since 2026-11-08 ' +
             '(no reader): reviewModel, riskReasons, imageSha256, ocr, time. ' +
@@ -46174,7 +46174,7 @@ __decorate([
             'the chat (same amount within 48 h; not two different real UTRs, not two printed clocks > 1 min apart), else null. ' +
             'A signal for a human check only: nothing is uncredited.',
     }),
-    (0, swagger_1.ApiQuery)({ name: 'since', required: false, description: 'ISO date; default now - 7 days (the TTL)' }),
+    (0, swagger_1.ApiQuery)({ name: 'since', required: false, description: 'ISO date; default now - 7 days (rows live 60 days)' }),
     (0, swagger_1.ApiQuery)({ name: 'client', required: false, description: 'clientId' }),
     (0, swagger_1.ApiQuery)({ name: 'chat', required: false, description: 'chatId: only this chat (counts too)' }),
     (0, swagger_1.ApiQuery)({ name: 'state', required: false, enum: payment_proofs_classify_1.PROOF_STATES, description: 'default all' }),
@@ -46829,7 +46829,7 @@ let PaymentProofsService = PaymentProofsService_1 = class PaymentProofsService {
         const review = { decision, at: now };
         const res = await this.proofModel.updateMany(filter, { $set: { review } }).exec();
         if (!res.matchedCount)
-            throw new common_1.NotFoundException('no such proof of this chat (gone after the 7-day TTL?)');
+            throw new common_1.NotFoundException('no such proof of this chat');
         await this.patchWindows(`stamp chat ${id}`, () => this.rereadChat(id));
         return { chatId: id, decision, stamped: res.matchedCount };
     }
@@ -47483,7 +47483,7 @@ let PaymentUncreditService = PaymentUncreditService_1 = class PaymentUncreditSer
             throw new common_1.BadRequestException('proofId must be <clientId>-<chatId>-<telegramMsgId>');
         const rows = await this.proofs.find({ chatId: key.chatId, clientId: key.clientId, telegramMsgId: key.telegramMsgId }, { projection: { shadow: 0, ocr: 0, imageHash: 0 }, limit: 2 }).toArray();
         if (!rows.length)
-            throw new common_1.NotFoundException('no such proof (gone after the 7-day TTL?)');
+            throw new common_1.NotFoundException('no such proof');
         if (rows.length > 1) {
             this.logger.warn(`[proof-lookup] ambiguous_proof client ${key.clientId} chat ****${String(key.chatId).slice(-4)} msg ${key.telegramMsgId}: 2+ rows (receiving accounts), refused 409`);
             throw new common_1.ConflictException({
