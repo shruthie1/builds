@@ -37753,322 +37753,6 @@ class ParkedControlRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
 
 /***/ },
 
-/***/ "../../packages/tg-db/src/collections/payment-proof-ledger.repository.ts"
-/*!*******************************************************************************!*\
-  !*** ../../packages/tg-db/src/collections/payment-proof-ledger.repository.ts ***!
-  \*******************************************************************************/
-(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
-
-__webpack_require__.r(__webpack_exports__);
-/* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   LEDGER_ATTEMPT_FIELDS: () => (/* binding */ LEDGER_ATTEMPT_FIELDS),
-/* harmony export */   LEDGER_KEY_INDEX: () => (/* binding */ LEDGER_KEY_INDEX),
-/* harmony export */   LEDGER_LOOKUP_LIMIT: () => (/* binding */ LEDGER_LOOKUP_LIMIT),
-/* harmony export */   LEDGER_MAX_REASONS: () => (/* binding */ LEDGER_MAX_REASONS),
-/* harmony export */   LEDGER_PENDING_INDEX: () => (/* binding */ LEDGER_PENDING_INDEX),
-/* harmony export */   LEDGER_UTR_CREDIT_INDEX: () => (/* binding */ LEDGER_UTR_CREDIT_INDEX),
-/* harmony export */   PAYMENT_PROOF_LEDGER_COLLECTION: () => (/* binding */ PAYMENT_PROOF_LEDGER_COLLECTION),
-/* harmony export */   PaymentProofLedgerRepository: () => (/* binding */ PaymentProofLedgerRepository),
-/* harmony export */   maskTail: () => (/* binding */ maskTail)
-/* harmony export */ });
-/* harmony import */ var _base_repository__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../base-repository */ "../../packages/tg-db/src/base-repository.ts");
-/* harmony import */ var _payment_reference__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ./payment-reference */ "../../packages/tg-db/src/collections/payment-reference.ts");
-
-
-const PAYMENT_PROOF_LEDGER_COLLECTION = 'paymentProofLedger';
-const LEDGER_KEY_INDEX = 'proofId_1_mobile_1_unique';
-const LEDGER_UTR_CREDIT_INDEX = 'utr_1_verdict_1_credit_unique';
-/** Matches returned per lookup (the gate needs one; a few let it pick the classifying row). */
-const LEDGER_LOOKUP_LIMIT = 5;
-const LEDGER_PENDING_INDEX = 'clientId_1_lastSweptAt_1_claimedAt_1_pending';
-const LEDGER_MAX_REASONS = 8;
-/**
- * Per-attempt fields a write removes when the new attempt does not supply them (Codex round 10 #3): an earlier
- * attempt's UTR / txn id / file must not survive into this one's pending or credit doc and block another payment.
- */
-const LEDGER_ATTEMPT_FIELDS = ['utr', 'utrRaw', 'txnId', 'imageSha256', 'dupCreditedAt', 'dupCreditAmount'];
-const HEX64 = /^[0-9a-f]{64}$/;
-/** A driver error for a log line: code and index name only. E11000 messages carry the key VALUE (a UTR). */
-function redact(error) {
-    const e = error;
-    const index = /index: (\S+)/.exec(String(e?.message ?? ''))?.[1];
-    return [e?.name, e?.code ?? e?.codeName, index].filter((v) => v !== undefined && v !== '').join(' ') || 'error';
-}
-function isDuplicateKey(error) {
-    const e = error;
-    return e?.code === 11000 || /E11000|duplicate key/i.test(String(e?.message ?? ''));
-}
-/** Which unique index an E11000 hit (driver: keyPattern / message). */
-function duplicateIndex(error) {
-    const e = error;
-    const kp = e?.keyPattern ? Object.keys(e.keyPattern) : [];
-    const msg = String(e?.message ?? '');
-    if (kp.includes('proofId') || msg.includes(LEDGER_KEY_INDEX))
-        return 'key';
-    if (kp.includes('utr') || msg.includes(LEDGER_UTR_CREDIT_INDEX))
-        return 'utr';
-    return 'other';
-}
-/** Last 4 characters, for logs only ("••••1234"). */
-function maskTail(v) {
-    const s = String(v ?? '');
-    return s ? `••••${s.slice(-4)}` : '-';
-}
-class PaymentProofLedgerRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_0__.BaseRepository {
-    constructor() {
-        super(...arguments);
-        this.collectionName = PAYMENT_PROOF_LEDGER_COLLECTION;
-    }
-    /**
-     * Store one screenshot's ledger doc. Idempotent per (proofId, mobile); a later verdict of the same screenshot
-     * replaces an earlier non-credit one (a held screenshot credited on its re-check), but a credit doc is never
-     * downgraded. A credit whose UTR another screenshot already holds as credited is stored as 'duplicate'
-     * (its creditedAt moved to dupCreditedAt: it WAS credited, by a path that missed the lookup, but it never blocks). Never throws.
-     */
-    async record(input) {
-        const proofId = String(input?.proofId ?? '').trim();
-        if (!proofId)
-            return 'error';
-        const mobile = typeof input.mobile === 'string' ? input.mobile.trim() : '';
-        const now = new Date();
-        const doc = {};
-        const expectClaimId = typeof input.expectClaimId === 'string' && input.expectClaimId ? input.expectClaimId : null;
-        for (const [k, v] of Object.entries(input)) {
-            if (v === undefined || v === null || v === '' || k === '_id' || k === 'createdAt' || k === 'expectClaimId')
-                continue;
-            doc[k] = v;
-        }
-        doc.proofId = proofId;
-        doc.mobile = mobile;
-        // Round 13 #2: a write under a claim stores that claim (an inserted doc carries it for the sweep's fence).
-        if (expectClaimId)
-            doc.claimId = expectClaimId;
-        doc.reasons = (input.reasons ?? []).slice(0, LEDGER_MAX_REASONS);
-        if (typeof doc.imageSha256 === 'string' && !HEX64.test(doc.imageSha256))
-            delete doc.imageSha256;
-        // Only a real, non-degenerate reference is a key (payment-reference.ts); the raw text stays in utrRaw.
-        if (doc.utr !== undefined && !(0,_payment_reference__WEBPACK_IMPORTED_MODULE_1__.isLedgerReference)(doc.utr))
-            delete doc.utr;
-        if (doc.txnId !== undefined) {
-            const t = (0,_payment_reference__WEBPACK_IMPORTED_MODULE_1__.ledgerTxnIdOf)(doc.txnId);
-            if (t)
-                doc.txnId = t;
-            else
-                delete doc.txnId;
-        }
-        // creditedAt / creditAmount belong to verdict 'credit' only.
-        if (doc.verdict !== 'credit') {
-            delete doc.creditedAt;
-            delete doc.creditAmount;
-        }
-        doc.updatedAt = now;
-        const createdAt = input.createdAt ?? now;
-        // Which doc of this key a write may replace (a doc it may not: the upsert hits the key index -> 'kept'). Never a
-        // credit. Under a claim (the recorder's expectClaimId, or the claim doc's own claimId): any non-pending doc, the
-        // pending doc holding that claim, or (a pending write with its claimedAt) an OLDER claim's pending doc; never a
-        // newer claim's live 'pending' (round 13 #2: a late write of an earlier generation never replaces the newer
-        // claim, while a newer claim takes over a pending doc its predecessor could not resolve). Any other unclaimed
-        // write (a delayed reject / hold recorder of an earlier pass) never a live 'pending' claim (Codex round 6 #3).
-        // Round 14 #1: the gate's own claim-doc write (a pending doc with its claimId, no expectClaimId) is bounded but
-        // not cancelled: landing late, it never replaces that claim's terminal reject (the release / sweep / recorder
-        // reject written meanwhile), or a released claim would block the next resend until the sweep.
-        // Round 14 #4: a credit under a claim carries claimedAt too, so it takes over an older claim's pending doc.
-        const token = expectClaimId ?? (doc.verdict === 'pending' && typeof doc.claimId === 'string' && doc.claimId ? doc.claimId : null);
-        const claimedAt = (doc.verdict === 'pending' || (doc.verdict === 'credit' && token)) && doc.claimedAt instanceof Date && Number.isFinite(doc.claimedAt.getTime()) ? doc.claimedAt : null;
-        const claimWrite = !expectClaimId && doc.verdict === 'pending' && !!token;
-        const replaceable = token
-            ? { verdict: { $ne: 'credit' }, $or: [{ verdict: { $ne: 'pending' } }, { claimId: token }, ...(claimedAt ? [{ claimedAt: { $lt: claimedAt } }] : [])], ...(claimWrite ? { $nor: [{ claimId: token, verdict: 'reject' }] } : {}) }
-            : doc.verdict === 'pending' ? { verdict: { $ne: 'credit' } } : { verdict: { $nin: ['credit', 'pending'] } };
-        const write = async (fields) => {
-            const stale = Object.fromEntries(LEDGER_ATTEMPT_FIELDS.filter((k) => !(k in fields)).map((k) => [k, '']));
-            await this.collection.updateOne({ proofId, mobile, ...replaceable }, { $set: fields, ...(Object.keys(stale).length ? { $unset: stale } : {}), $setOnInsert: { createdAt } }, { upsert: true });
-        };
-        try {
-            await write(doc);
-            return 'written';
-        }
-        catch (error) {
-            if (!isDuplicateKey(error)) {
-                this.logger.error(`[${this.collectionName}] record(${maskTail(proofId)}) failed: ${redact(error)}`);
-                return 'error';
-            }
-            const which = duplicateIndex(error);
-            // The credit doc of this very screenshot exists (filter skipped it, the upsert hit the key): it stays.
-            if (which === 'key')
-                return 'kept';
-            if (which === 'utr' && doc.verdict === 'credit') {
-                const reasons = [...doc.reasons, 'LEDGER_DUP_CREDIT'].slice(0, LEDGER_MAX_REASONS);
-                const { creditedAt, creditAmount, ...rest } = doc;
-                try {
-                    await write({
-                        ...rest, verdict: 'duplicate', reasons,
-                        ...(creditedAt !== undefined ? { dupCreditedAt: creditedAt } : {}),
-                        ...(creditAmount !== undefined ? { dupCreditAmount: creditAmount } : {}),
-                    });
-                    return 'dup_credit';
-                }
-                catch (again) {
-                    if (isDuplicateKey(again) && duplicateIndex(again) === 'key')
-                        return 'kept';
-                    this.logger.error(`[${this.collectionName}] record(${maskTail(proofId)}) as duplicate failed: ${redact(again)}`);
-                    return 'error';
-                }
-            }
-            this.logger.error(`[${this.collectionName}] record(${maskTail(proofId)}) duplicate key: ${redact(error)}`);
-            return 'error';
-        }
-    }
-    /**
-     * Earlier CREDITED screenshots (verdict credit) with this UTR, transaction id or file, in any chat, persona or
-     * client, with no time limit. A reference is looked up in both `utr` and `txnId` (one payment prints the bank RRN on
-     * one screen and the app's id on another, and the model reads either as "utr"). null = the lookup failed (the
-     * caller falls back to the 7-day checks; never blocks a credit on a ledger outage).
-     */
-    async findCreditedMatches(q) {
-        const refs = [...new Set([q.utr, q.txnId].filter((v) => typeof v === 'string' && ((0,_payment_reference__WEBPACK_IMPORTED_MODULE_1__.isLedgerReference)(v) || (0,_payment_reference__WEBPACK_IMPORTED_MODULE_1__.ledgerTxnIdOf)(v) === v)))];
-        const sha = typeof q.imageSha256 === 'string' && HEX64.test(q.imageSha256) ? q.imageSha256 : null;
-        if (refs.length === 0 && !sha)
-            return [];
-        const or = [];
-        if (refs.length)
-            or.push({ utr: { $in: refs } }, { txnId: { $in: refs } });
-        if (sha)
-            or.push({ imageSha256: sha });
-        // Two bounded reads (Codex round 3 #2): the BLOCKING docs ('credit', 'pending') first, then the inferred ones
-        // (the gate's weak log only). One read sorted on creditedAt ranked pending and inferred docs (no creditedAt)
-        // alike, so inferred docs could push a pending claim out of the limit. A stray creditedAt on any other verdict
-        // never blocks.
-        const filterOf = (verdicts) => {
-            const f = { $and: [{ $or: or }, { verdict: { $in: verdicts } }] };
-            if (q.excludeProofId)
-                f.$nor = [{ proofId: q.excludeProofId, mobile: typeof q.excludeMobile === 'string' ? q.excludeMobile : '' }];
-            return f;
-        };
-        return this.guard('findCreditedMatches', null, async () => {
-            const blocking = await this.collection
-                .find(filterOf(['credit', 'pending']), { sort: { creditedAt: -1, claimedAt: -1 } })
-                .limit(LEDGER_LOOKUP_LIMIT)
-                .toArray();
-            return blocking.map((doc) => ({ by: matchBy(doc, q.utr ?? null, q.txnId ?? null, sha), doc: doc }));
-        });
-    }
-    /**
-     * Inferred credits ('credit_inferred', backfill) with this UTR / txn id / file: the gate's weak log only, never a
-     * block. Its own read and guard (Codex round 5 #3): a failure here never hides a blocking match. null = failed.
-     */
-    async findInferredMatches(q) {
-        const refs = [...new Set([q.utr, q.txnId].filter((v) => typeof v === 'string' && ((0,_payment_reference__WEBPACK_IMPORTED_MODULE_1__.isLedgerReference)(v) || (0,_payment_reference__WEBPACK_IMPORTED_MODULE_1__.ledgerTxnIdOf)(v) === v)))];
-        const sha = typeof q.imageSha256 === 'string' && HEX64.test(q.imageSha256) ? q.imageSha256 : null;
-        if (refs.length === 0 && !sha)
-            return [];
-        const or = [];
-        if (refs.length)
-            or.push({ utr: { $in: refs } }, { txnId: { $in: refs } });
-        if (sha)
-            or.push({ imageSha256: sha });
-        const f = { $and: [{ $or: or }, { verdict: 'credit_inferred' }] };
-        if (q.excludeProofId)
-            f.$nor = [{ proofId: q.excludeProofId, mobile: typeof q.excludeMobile === 'string' ? q.excludeMobile : '' }];
-        return this.guard('findInferredMatches', null, async () => (await this.collection
-            .find(f, { sort: { inferredCreditAt: -1 } })
-            .limit(LEDGER_LOOKUP_LIMIT)
-            .toArray()).map((doc) => ({ by: matchBy(doc, q.utr ?? null, q.txnId ?? null, sha), doc: doc })));
-    }
-    /**
-     * This client's 'pending' claim docs claimed before `before` (the tg-aut resolve sweep): never-swept docs first, then
-     * the least recently swept, oldest claim first within each. null = read failed.
-     */
-    async findPendingClaims(clientId, before, limit) {
-        if (!clientId || !(before instanceof Date) || !Number.isFinite(before.getTime()))
-            return [];
-        const n = Math.max(1, Math.min(100, Math.floor(limit) || 1));
-        return this.guard('findPendingClaims', null, async () => (await this.collection
-            // Round 13 #2: only a doc with a claim id (the sweep writes nothing without one, so an unfenced doc would
-            // be re-read first on every tick).
-            .find({ verdict: 'pending', clientId, claimedAt: { $lt: before }, claimId: { $type: 'string' } }, { sort: { lastSweptAt: 1, claimedAt: 1 } })
-            .limit(n)
-            .toArray()));
-    }
-    /**
-     * Turn one doc that is STILL 'pending' into 'credit' or 'reject' (a finish that already wrote the doc wins: 'gone').
-     * A credit whose UTR another doc holds as credited is stored as 'duplicate' (dupCreditedAt), as record() does.
-     * `claimId` is required (round 13 #2): without it nothing is written ('gone'). `expectReasons` (round 13 #3): the
-     * reasons the caller read; a doc whose reasons changed since (a marker written mid-sweep) is 'gone' for it.
-     */
-    async resolvePending(proofId, mobile, verdict, reasons, credit, claimId, expectReasons) {
-        if (!proofId)
-            return 'error';
-        if (typeof claimId !== 'string' || !claimId)
-            return 'gone';
-        // claimId: only the claim the caller saw (a newer claim of the same message is 'gone' for it).
-        const filter = {
-            proofId, mobile: typeof mobile === 'string' ? mobile.trim() : '', verdict: 'pending', claimId,
-            ...(expectReasons ? (expectReasons.length ? { reasons: { $eq: expectReasons } } : { $or: [{ reasons: { $eq: [] } }, { reasons: { $exists: false } }] }) : {}),
-        };
-        const now = new Date();
-        const rs = reasons.slice(0, LEDGER_MAX_REASONS);
-        const set = (fields) => this.collection.updateOne(filter, { $set: { ...fields, updatedAt: now } });
-        const creditFields = verdict === 'credit' && credit
-            ? { creditedAt: credit.at, ...(typeof credit.amount === 'number' && credit.amount > 0 ? { creditAmount: credit.amount } : {}) }
-            : {};
-        try {
-            const res = await set({ verdict, reasons: rs, ...creditFields });
-            return res.matchedCount > 0 ? 'resolved' : 'gone';
-        }
-        catch (error) {
-            if (isDuplicateKey(error) && duplicateIndex(error) === 'utr' && verdict === 'credit') {
-                try {
-                    const dup = {
-                        verdict: 'duplicate', reasons: [...rs, 'LEDGER_DUP_CREDIT'].slice(0, LEDGER_MAX_REASONS),
-                        ...(credit ? { dupCreditedAt: credit.at } : {}),
-                        ...(typeof credit?.amount === 'number' && credit.amount > 0 ? { dupCreditAmount: credit.amount } : {}),
-                    };
-                    const res = await set(dup);
-                    return res.matchedCount > 0 ? 'dup_credit' : 'gone';
-                }
-                catch (again) {
-                    this.logger.error(`[${this.collectionName}] resolvePending(${maskTail(proofId)}) as duplicate failed: ${redact(again)}`);
-                    return 'error';
-                }
-            }
-            this.logger.error(`[${this.collectionName}] resolvePending(${maskTail(proofId)}) failed: ${redact(error)}`);
-            return 'error';
-        }
-    }
-    /** Stamp a 'pending' doc the sweep could not decide (lastSweptAt), under the claim it saw. Never throws; false = not stamped. */
-    async markSwept(proofId, mobile, claimId) {
-        if (!proofId || typeof claimId !== 'string' || !claimId)
-            return false;
-        const filter = { proofId, mobile: typeof mobile === 'string' ? mobile.trim() : '', verdict: 'pending', claimId };
-        return this.guard('markSwept', false, async () => (await this.collection.updateOne(filter, { $set: { lastSweptAt: new Date() } })).matchedCount > 0);
-    }
-    async ensureIndexes() {
-        const c = this.collection;
-        await this.guardWrite('ensureIndexes(proofId,mobile unique)', () => c.createIndex({ proofId: 1, mobile: 1 }, { name: LEDGER_KEY_INDEX, unique: true }));
-        // One credit per reference. Key {utr, verdict} (not {utr}) so it never collides with the non-unique utr index.
-        await this.guardWrite('ensureIndexes(utr credit unique)', () => c.createIndex({ utr: 1, verdict: 1 }, { name: LEDGER_UTR_CREDIT_INDEX, unique: true, partialFilterExpression: { verdict: 'credit', utr: { $type: 'string' } } }));
-        await this.guardWrite('ensureIndexes(utr)', () => c.createIndex({ utr: 1 }, { name: 'utr_1', partialFilterExpression: { utr: { $exists: true } } }));
-        await this.guardWrite('ensureIndexes(txnId)', () => c.createIndex({ txnId: 1 }, { name: 'txnId_1', partialFilterExpression: { txnId: { $exists: true } } }));
-        await this.guardWrite('ensureIndexes(imageSha256)', () => c.createIndex({ imageSha256: 1 }, { name: 'imageSha256_1', partialFilterExpression: { imageSha256: { $exists: true } } }));
-        await this.guardWrite('ensureIndexes(clientId,chatId)', () => c.createIndex({ clientId: 1, chatId: 1 }, { name: 'clientId_1_chatId_1' }));
-        // The resolve sweep's read: pending docs only (a handful at any time), so the partial index stays tiny.
-        await this.guardWrite('ensureIndexes(pending claims)', () => c.createIndex({ clientId: 1, lastSweptAt: 1, claimedAt: 1 }, { name: LEDGER_PENDING_INDEX, partialFilterExpression: { verdict: 'pending' } }));
-    }
-}
-function matchBy(doc, utr, txnId, sha) {
-    const refs = [utr, txnId].filter(Boolean);
-    if (utr && (doc.utr === utr || doc.txnId === utr))
-        return 'utr';
-    if (refs.some((r) => doc.utr === r || doc.txnId === r))
-        return 'txn';
-    if (sha && doc.imageSha256 === sha)
-        return 'image';
-    return 'utr';
-}
-
-
-/***/ },
-
 /***/ "../../packages/tg-db/src/collections/payment-proofs.repository.ts"
 /*!*************************************************************************!*\
   !*** ../../packages/tg-db/src/collections/payment-proofs.repository.ts ***!
@@ -38081,6 +37765,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   NEAR_HASH_SCAN_LIMIT: () => (/* binding */ NEAR_HASH_SCAN_LIMIT),
 /* harmony export */   PAYMENT_PROOF_KEY_INDEX: () => (/* binding */ PAYMENT_PROOF_KEY_INDEX),
 /* harmony export */   PAYMENT_PROOF_MAX_REASONS: () => (/* binding */ PAYMENT_PROOF_MAX_REASONS),
+/* harmony export */   PAYMENT_PROOF_RECENT_MS: () => (/* binding */ PAYMENT_PROOF_RECENT_MS),
 /* harmony export */   PAYMENT_PROOF_TTL_INDEX: () => (/* binding */ PAYMENT_PROOF_TTL_INDEX),
 /* harmony export */   PAYMENT_PROOF_TTL_SECONDS: () => (/* binding */ PAYMENT_PROOF_TTL_SECONDS),
 /* harmony export */   PaymentProofsRepository: () => (/* binding */ PaymentProofsRepository),
@@ -38089,8 +37774,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   hexHamming: () => (/* binding */ hexHamming),
 /* harmony export */   isRealPaymentReference: () => (/* binding */ isRealPaymentReference),
 /* harmony export */   otherRealReference: () => (/* binding */ otherRealReference),
-/* harmony export */   proofKeyFilter: () => (/* binding */ proofKeyFilter),
-/* harmony export */   servedRefsOf: () => (/* binding */ servedRefsOf)
+/* harmony export */   proofKeyFilter: () => (/* binding */ proofKeyFilter)
 /* harmony export */ });
 /* harmony import */ var _base_repository__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../base-repository */ "../../packages/tg-db/src/base-repository.ts");
 /* harmony import */ var _payment_reference__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ./payment-reference */ "../../packages/tg-db/src/collections/payment-reference.ts");
@@ -38102,14 +37786,21 @@ __webpack_require__.r(__webpack_exports__);
  *
  * Not stored here (size): image bytes and the full OCR text; those live on the VM disk (tg-aut payments/proof-archive,
  * owner scope 2026-11-03). Rows carry short review fields (`proofId`, `verdict`, `image`, `ocr`, about 0.5 KB more) and
- * the TTL index (7 days) is what keeps the collection bounded.
+ * the TTL index (60 days) is what keeps the collection bounded. This is the one proof store (owner 2026-12-01): the
+ * credited-reuse lookups (servedCandidates utr / file / servedRefs) cover the whole 60 days. Every "recent" read
+ * (fake marks, asks, this chat's rows) has an explicit PAYMENT_PROOF_RECENT_MS bound: it was the 7-day TTL before.
  * Never write rows before ensureIndexes() has created the TTL index (registered in ensureAllIndexes).
  *
  * `mode: 'record'` rows are written only for the review screen (recordReview: a screenshot the proof gate wrote no row
  * for, e.g. not ours / not a receipt / over the credit limit). The gate's reads (recentForChat, findReuse) skip them, so
  * the gate sees exactly the rows it saw before they existed; insert() upgrades one to the gate's row.
  */
-const PAYMENT_PROOF_TTL_SECONDS = 7 * 24 * 60 * 60; // 604_800 (was 45 days; see ensureTtlIndex migration)
+const PAYMENT_PROOF_TTL_SECONDS = 60 * 24 * 60 * 60; // 5_184_000 (was 7 days). ensureTtlIndex creates it only when missing; scripts/payment-proof-store-cleanup.cjs --apply raises an existing index
+/**
+ * The window of every "recent" read (fake marks, open/held asks of other chats, this chat's rows): the old 7-day TTL,
+ * kept as an explicit createdAt bound so those checks forget old rows exactly as before the TTL became 60 days.
+ */
+const PAYMENT_PROOF_RECENT_MS = 7 * 24 * 60 * 60000;
 const PAYMENT_PROOF_TTL_INDEX = 'createdAt_ttl';
 const PAYMENT_PROOF_MAX_REASONS = 6;
 /** The unique per-screenshot index (ProofKey). */
@@ -38122,11 +37813,6 @@ const NEAR_HASH_MAX_DISTANCE = 4;
 const NOT_RECORD_ONLY = { mode: { $ne: 'record' } };
 /** The review fields recordReview sets (always $set: they describe the final outcome). */
 const REVIEW_FIELDS = ['proofId', 'verdict', 'image', 'ocr'];
-/** One normalisation for both fields (= the ledger lookup's tokens): a T-id read as UTR is the same token. */
-function servedRefsOf(c) {
-    const one = (v) => (0,_payment_reference__WEBPACK_IMPORTED_MODULE_1__.ledgerTxnIdOf)(v) ?? (0,_payment_reference__WEBPACK_IMPORTED_MODULE_1__.ledgerReferenceOf)(v);
-    return [...new Set([one(c.utr), one(c.txnId)].filter((v) => !!v))];
-}
 function proofKeyFilter(key) {
     const chatId = String(key?.chatId || '').trim();
     if (!chatId || !key.profile)
@@ -38182,6 +37868,12 @@ function hexHamming(a, b) {
     return bits;
 }
 const HEX64 = /^[0-9a-f]{64}$/;
+/** A recent-window bound as a Date; throws (the caller's guard turns it into a failed read) so a read is never unbounded. */
+function sinceOf(since) {
+    if (!(since instanceof Date) || !Number.isFinite(since.getTime()))
+        throw new Error('recent-window bound (since) missing or invalid');
+    return since;
+}
 const INDEX_CONFLICT = /IndexOptionsConflict|IndexKeySpecsConflict|same name|already exists with different options/i;
 function isIndexConflict(error) {
     const e = error;
@@ -38226,6 +37918,7 @@ class PaymentProofsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
         delete doc.servedMin;
         delete doc.servedRefs;
         delete doc.servedClaim;
+        delete doc.claimOpenAt;
         delete doc.creditAmount; // credit state too: only markServed writes it (at the credit decision)
         for (const k of REVIEW_FIELDS)
             delete doc[k]; // review fields: recordReview only
@@ -38279,7 +37972,7 @@ class PaymentProofsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
         if (typeof base.imageSha256 === 'string' && !HEX64.test(base.imageSha256))
             delete base.imageSha256;
         // 'review' = the operator's stamp: written by CMS only, never by tg-aut.
-        for (const k of ['servedAt', 'servedService', 'servedUtr', 'servedSha', 'servedMin', 'servedRefs', 'servedClaim', 'creditAmount', 'ask', 'proof', 'review'])
+        for (const k of ['servedAt', 'servedService', 'servedUtr', 'servedSha', 'servedMin', 'servedRefs', 'servedClaim', 'claimOpenAt', 'creditAmount', 'ask', 'proof', 'review'])
             delete base[k];
         return this.guardWrite(`recordReview(${chatId})`, async () => {
             try {
@@ -38315,9 +38008,10 @@ class PaymentProofsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
         const elsewhere = [{ chatId: { $ne: chatId } }, { profile: { $ne: profile } }];
         // NOT_RECORD_ONLY rides along in every lookup below (review-only rows are not proofs the gate knows).
         return this.guard(`findReuse(${chatId})`, null, async () => {
+            const recent = { createdAt: { $gte: sinceOf(query.since) } };
             if (query.utr) {
                 const doc = await this.collection
-                    .find({ utr: query.utr, $or: elsewhere, ...NOT_RECORD_ONLY })
+                    .find({ utr: query.utr, $or: elsewhere, ...recent, ...NOT_RECORD_ONLY })
                     .limit(1)
                     .next();
                 if (doc)
@@ -38325,7 +38019,7 @@ class PaymentProofsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
             }
             if (query.imageHash && HEX64.test(query.imageHash)) {
                 const max = query.maxHamming ?? NEAR_HASH_MAX_DISTANCE;
-                const near = await this.nearHashRows({ imageHash: { $exists: true }, $or: elsewhere, ...NOT_RECORD_ONLY }, query.imageHash, max, NEAR_HASH_SCAN_LIMIT);
+                const near = await this.nearHashRows({ imageHash: { $exists: true }, $or: elsewhere, ...recent, ...NOT_RECORD_ONLY }, query.imageHash, max, NEAR_HASH_SCAN_LIMIT);
                 let best = null;
                 for (const { distance, doc } of near) {
                     if (!best || distance < best.distance)
@@ -38348,13 +38042,14 @@ class PaymentProofsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
             return null;
         return this.guard(`servedStateOf(${key.chatId})`, null, () => this.collection.findOne({ ...key, ...NOT_RECORD_ONLY }, { projection: { _id: 0, servedAt: 1, servedClaim: 1 } }));
     }
-    async recentForChat(chatId, limit = 20) {
+    /** This chat's newest rows (every persona) created at or after `since` (the 7-day recent window), newest first. */
+    async recentForChat(chatId, limit, since) {
         const id = String(chatId || '').trim();
         if (!id)
             return [];
         const n = Math.max(1, Math.min(100, Math.floor(limit)));
-        return this.guard(`recentForChat(${id})`, [], () => this.collection
-            .find({ chatId: id, ...NOT_RECORD_ONLY })
+        return this.guard(`recentForChat(${id})`, [], async () => this.collection
+            .find({ chatId: id, createdAt: { $gte: sinceOf(since) }, ...NOT_RECORD_ONLY })
             .sort({ createdAt: -1 })
             .limit(n)
             .toArray());
@@ -38379,18 +38074,19 @@ class PaymentProofsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
      * This chat's NOT credited rows (every persona) whose reasons (`reasons`, `verdict.reasons` or `ask.reasons`) hold one
      * of `reasons` (exact codes or prefixes as RegExp), or that carry a fake warning (`ask.kind` 'fraud'); newest first,
      * without the image / OCR fields. The gate's fake-streak and chat-memory checks (tg-aut proof-gate/chat-fakes.ts).
-     * Uses chatId_1_createdAt_-1 (chatId + createdAt sort); the rest is filtered on that one chat's rows (7-day TTL).
+     * Uses chatId_1_createdAt_-1 (chatId + createdAt range); only rows created at or after `since` (the 7-day recent
+     * window: an old fake mark is forgotten, as under the old 7-day TTL).
      * null on a failure (the gate fails closed), like creditedForChat.
      */
-    async suspectRowsForChat(chatId, reasons, limit = 100) {
+    async suspectRowsForChat(chatId, reasons, limit, since) {
         const id = String(chatId || '').trim();
         if (!id)
             return [];
         const n = Math.max(1, Math.min(100, Math.floor(limit)));
         const codes = [...reasons];
-        return this.guard(`suspectRowsForChat(${id})`, null, () => this.collection
+        return this.guard(`suspectRowsForChat(${id})`, null, async () => this.collection
             .find({
-            chatId: id, servedAt: { $exists: false }, ...NOT_RECORD_ONLY,
+            chatId: id, createdAt: { $gte: sinceOf(since) }, servedAt: { $exists: false }, ...NOT_RECORD_ONLY,
             $or: [{ reasons: { $in: codes } }, { 'verdict.reasons': { $in: codes } }, { 'ask.reasons': { $in: codes } }, { 'ask.kind': 'fraud' }],
         }, { projection: { image: 0, ocr: 0 } })
             .sort({ createdAt: -1 })
@@ -38422,9 +38118,10 @@ class PaymentProofsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
         if (!chatId)
             return null;
         const self = proofKeyFilter({ ...query, chatId }) ?? { chatId, profile: query.profile, telegramMsgId: query.telegramMsgId };
-        const served = { servedAt: { $exists: true }, $nor: [self] };
         const wrap = (by, distance, doc) => ({ by, distance, doc, sameChat: doc.chatId === chatId && doc.profile === query.profile });
         return this.guard(`findServedDuplicate(${chatId})`, null, async () => {
+            // The 7-day recent window (shadow telemetry only; the gate's own reuse reads are servedCandidates).
+            const served = { servedAt: { $exists: true }, $nor: [self], createdAt: { $gte: sinceOf(query.since) } };
             if (query.utr) {
                 const doc = await this.collection.find({ utr: query.utr, ...served }).limit(1).next();
                 if (doc)
@@ -38517,15 +38214,16 @@ class PaymentProofsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
         try {
             const filter = key;
             const credit = Number(creditAmount);
-            const refs = claim ? servedRefsOf(claim) : [];
+            const refs = claim ? (0,_payment_reference__WEBPACK_IMPORTED_MODULE_1__.servedRefsOf)(claim) : [];
+            const at = new Date();
             const own = claim
                 ? { utr: claim.utr ? { $literal: claim.utr } : '$$REMOVE', servedUtr: claim.utr ? { $literal: claim.utr } : '$$REMOVE',
-                    ...(refs.length ? { servedRefs: { $literal: refs } } : {}), ...(claim.claim ? { servedClaim: { $literal: claim.claim } } : {}) }
+                    ...(refs.length ? { servedRefs: { $literal: refs } } : {}), ...(claim.claim ? { servedClaim: { $literal: claim.claim }, claimOpenAt: at } : {}) }
                 : { servedUtr: '$utr' };
             const res = await this.collection.updateOne({ ...filter, servedAt: { $exists: false } }, 
             // Pipeline update so servedUtr copies this row's own utr (absent when the row has none). creditAmount is
             // set here, at the credit decision, never at insert ($literal: a pipeline value is never a field path).
-            [{ $set: { servedAt: new Date(), servedService: service, ...own, servedSha: '$imageSha256',
+            [{ $set: { servedAt: at, servedService: service, ...own, servedSha: '$imageSha256',
                         ...(Number.isFinite(credit) && credit > 0 ? { creditAmount: { $literal: credit } } : {}),
                         ...(minuteKey ? { servedMin: { $literal: minuteKey } } : {}) } }]);
             if (res.matchedCount > 0)
@@ -38541,12 +38239,13 @@ class PaymentProofsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
         }
     }
     /**
-     * Every SERVED row (any chat, any persona) that shares this screenshot's UTR or exact bytes, or whose picture is
-     * within NEAR_HASH_MAX_DISTANCE bits. The caller classifies them (repeat / edited / unrelated). The row of the
-     * message being judged is excluded. Null when the store failed (callers fail open).
+     * Every SERVED row (any chat, any persona, any age up to the 60-day TTL) that shares this screenshot's UTR or exact
+     * bytes, holds its UTR / txn id in servedRefs (the reuse check that replaced paymentProofLedger, owner 2026-12-01),
+     * or whose picture is within NEAR_HASH_MAX_DISTANCE bits. The caller classifies them (repeat / edited / unrelated).
+     * The row of the message being judged is excluded. Null when the store failed (the gate fails closed).
      * The UTR, exact-file and payment-minute lookups also return rows of OTHER chats that the gate held with an ask and
-     * never credited (gate review 2026-11-14 F3): a copy of a receipt already seen in any chat is not credited. Never
-     * the picture-hash lookup (dHash across chats is ruled out).
+     * never credited (gate review 2026-11-14 F3), created since `askSince`: a copy of a receipt seen in any chat is not
+     * credited. Never the picture-hash lookup (dHash across chats is ruled out).
      */
     async servedCandidates(query) {
         const chatId = String(query.chatId || '').trim();
@@ -38554,8 +38253,16 @@ class PaymentProofsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
             return [];
         const self = proofKeyFilter({ ...query, chatId }) ?? { chatId, profile: query.profile, telegramMsgId: query.telegramMsgId };
         const served = { servedAt: { $exists: true }, $nor: [self] };
+        let askSince;
+        try {
+            askSince = sinceOf(query.askSince);
+        }
+        catch (error) {
+            this.logger.error(`[${this.collectionName}] servedCandidates(${chatId}) failed: ${String(error.message)}`);
+            return null;
+        }
         const seenAnywhere = {
-            $or: [{ servedAt: { $exists: true } }, { chatId: { $ne: chatId }, ask: { $exists: true }, ...NOT_RECORD_ONLY }],
+            $or: [{ servedAt: { $exists: true } }, { chatId: { $ne: chatId }, ask: { $exists: true }, ...NOT_RECORD_ONLY, createdAt: { $gte: askSince } }],
             $nor: [self],
         };
         // Three independent lookups, each guarded on its own: a slow / failing near-picture scan must not hide an
@@ -38568,6 +38275,14 @@ class PaymentProofsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
                 docs: (await this.collection.find({ utr, ...seenAnywhere }).limit(10).toArray()).map((doc) => ({ distance: 0, doc })),
             })));
         }
+        const refs = (0,_payment_reference__WEBPACK_IMPORTED_MODULE_1__.servedRefsOf)({ utr: query.utr, txnId: query.txnId });
+        if (refs.length) {
+            // servedRefs_unique (multikey): a token claimed as UTR or as txn id by any served row, at any age.
+            lookups.push(this.guard(`servedCandidates.refs(${chatId})`, null, async () => ({
+                by: 'utr',
+                docs: (await this.collection.find({ servedRefs: { $in: refs }, ...served }).limit(10).toArray()).map((doc) => ({ distance: 0, doc })),
+            })));
+        }
         if (query.imageSha256 && HEX64.test(query.imageSha256)) {
             const sha = query.imageSha256;
             lookups.push(this.guard(`servedCandidates.sha(${chatId})`, null, async () => ({
@@ -38577,8 +38292,11 @@ class PaymentProofsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
         }
         if (query.imageHash && HEX64.test(query.imageHash)) {
             const hash = query.imageHash;
+            // Near pictures stay on the 7-day recent window (askSince): a look-alike layout is weak evidence, and an older
+            // served row would flag a genuine new receipt as EDITED_PICTURE (codex review 2026-12-01). Exact UTR, refs and
+            // bytes keep the full 60-day TTL above.
             lookups.push(this.guard(`servedCandidates.near(${chatId})`, null, async () => {
-                const docs = await this.nearHashRows({ imageHash: { $exists: true }, ...served }, hash, NEAR_HASH_MAX_DISTANCE, SERVED_NEAR_SCAN_LIMIT, SERVED_NEAR_SCAN_MAX_MS);
+                const docs = await this.nearHashRows({ imageHash: { $exists: true }, ...served, createdAt: { $gte: askSince } }, hash, NEAR_HASH_MAX_DISTANCE, SERVED_NEAR_SCAN_LIMIT, SERVED_NEAR_SCAN_MAX_MS);
                 return { by: 'imageHash', docs };
             }));
         }
@@ -38698,24 +38416,72 @@ class PaymentProofsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
     /**
      * Undo markServed when the credit itself failed (service never started), so the payer's retry of the same payment
      * is judged again instead of being called a repeat. true = released; false = nothing held (no row, or no
-     * servedAt); null = the write failed (the caller keeps the claim pending and retries: the ledger resolve sweep).
+     * servedAt); null = the write failed (the row stays served: a retry of that payment is judged a repeat).
      * `claim`: only that claim generation is released (Codex round 11 #1: a late or stale release never strips a
      * newer claim of the same message).
+     * `openAt` (the stale-claim sweep only): also requires claimOpenAt to equal the value the sweep read, so a settle or
+     * re-queue that lands between the sweep's read and this write wins (round 2 N3).
      */
-    async releaseServed(proof, claim) {
+    async releaseServed(proof, claim, openAt) {
         const key = proofKeyFilter(proof);
         // Round 13 #2: a release always names its claim generation (servedClaim); without one nothing is released.
         if (!key || typeof claim !== 'string' || !claim)
             return false;
+        if (openAt !== undefined && !(openAt instanceof Date && Number.isFinite(openAt.getTime())))
+            return false;
         return this.guard(`releaseServed(${key.chatId})`, null, async () => {
-            const res = await this.collection.updateOne({ ...key, servedAt: { $exists: true }, servedClaim: claim }, { $unset: { servedAt: '', servedService: '', servedUtr: '', servedSha: '', servedMin: '', servedRefs: '', servedClaim: '', creditAmount: '' } });
+            const res = await this.collection.updateOne({ ...key, servedAt: { $exists: true }, servedClaim: claim, ...(openAt ? { claimOpenAt: openAt } : {}) }, { $unset: { servedAt: '', servedService: '', servedUtr: '', servedSha: '', servedMin: '', servedRefs: '', servedClaim: '', creditAmount: '', claimOpenAt: '' } });
             return res.matchedCount > 0;
         });
     }
     /**
-     * Create the TTL index, migrating an existing one whose expireAfterSeconds differs (it was 45 days):
-     * createIndex throws IndexOptionsConflict, so run collMod; if that is unavailable, drop and recreate.
-     * Idempotent: a second run finds the same spec and createIndex is a no-op.
+     * The credit of this claim generation applied: remove claimOpenAt (the claim stays served). true = settled; false =
+     * not this open claim (already settled, released or another generation); null = store failure.
+     */
+    async settleClaim(proof, claim) {
+        const key = proofKeyFilter(proof);
+        if (!key || typeof claim !== 'string' || !claim)
+            return false;
+        return this.guard(`settleClaim(${key.chatId})`, null, async () => {
+            const res = await this.collection.updateOne({ ...key, servedClaim: claim, claimOpenAt: { $exists: true } }, { $unset: { claimOpenAt: '' } });
+            return res.matchedCount > 0;
+        });
+    }
+    /**
+     * Move an open claim the sweep could not judge (unknown credit evidence, or a failed release) to the back of the
+     * queue: claimOpenAt = `now`, fenced by the claim generation and the claimOpenAt the sweep read (round 2 codex P3:
+     * otherwise 20 permanent unknowns, read oldest first, would block every newer stale claim). true = moved; false =
+     * changed since the read; null = store failure.
+     */
+    async requeueClaim(proof, claim, openAt, now) {
+        const key = proofKeyFilter(proof);
+        if (!key || typeof claim !== 'string' || !claim)
+            return false;
+        if (!(openAt instanceof Date && Number.isFinite(openAt.getTime())) || !(now instanceof Date && Number.isFinite(now.getTime())))
+            return false;
+        return this.guard(`requeueClaim(${key.chatId})`, null, async () => {
+            const res = await this.collection.updateOne({ ...key, servedClaim: claim, claimOpenAt: openAt }, { $set: { claimOpenAt: now } });
+            return res.matchedCount > 0;
+        });
+    }
+    /**
+     * This client's served rows whose claim is still open (claimOpenAt) since at or before `before`, oldest first
+     * (claimOpenAt_1, sparse: only open claims are in it). null = the read failed.
+     */
+    async openClaimRows(clientId, before, limit) {
+        if (!clientId)
+            return [];
+        return this.guard(`openClaimRows(${clientId})`, null, () => this.collection
+            .find({ claimOpenAt: { $lte: before }, clientId, servedAt: { $exists: true } }, { projection: { image: 0, ocr: 0 } })
+            .sort({ claimOpenAt: 1 })
+            .limit(limit)
+            .toArray());
+    }
+    /**
+     * Create the TTL index at 60 days only when it is missing. An existing one is never changed here (no collMod, no
+     * drop): old builds of tg-aut and promote-clients still set it to 7 days on every boot, so a boot-time change would
+     * flip-flop and delete 7-60-day rows. Its value is logged. Raising the live index to 60 days is a step of
+     * scripts/payment-proof-store-cleanup.cjs (--apply, after the whole fleet runs this build).
      */
     async ensureTtlIndex() {
         const spec = { name: PAYMENT_PROOF_TTL_INDEX, expireAfterSeconds: PAYMENT_PROOF_TTL_SECONDS };
@@ -38727,16 +38493,13 @@ class PaymentProofsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
             if (!isIndexConflict(error))
                 throw error;
         }
+        let current = 'unknown';
         try {
-            await this.connection.rawDb().command({
-                collMod: this.collectionName,
-                index: { name: PAYMENT_PROOF_TTL_INDEX, expireAfterSeconds: PAYMENT_PROOF_TTL_SECONDS },
-            });
+            const idx = (await this.collection.indexes()).find((i) => i.name === PAYMENT_PROOF_TTL_INDEX);
+            current = idx?.expireAfterSeconds ?? 'none';
         }
-        catch {
-            await this.collection.dropIndex(PAYMENT_PROOF_TTL_INDEX);
-            await this.collection.createIndex({ createdAt: 1 }, spec);
-        }
+        catch { /* the value is only logged */ }
+        this.logger.warn(`[${this.collectionName}] ${PAYMENT_PROOF_TTL_INDEX} kept as is: expireAfterSeconds=${String(current)} (this build creates ${PAYMENT_PROOF_TTL_SECONDS} only when missing; raise it with payment-proof-store-cleanup.cjs)`);
     }
     async ensureIndexes() {
         const c = this.collection;
@@ -38763,6 +38526,8 @@ class PaymentProofsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
         // Same guard per payment reference (Codex round 10 #2, round 11 #4): UTR and transaction id in one multikey set,
         // so one token is claimed once whichever field it was read in.
         await this.guardWrite('ensureIndexes(servedRefs unique)', () => c.createIndex({ servedRefs: 1 }, { name: 'servedRefs_unique', unique: true, partialFilterExpression: { servedRefs: { $exists: true } } }));
+        // The stale-claim sweep's queue (openClaimRows): sparse, so it holds only rows whose claim is still open.
+        await this.guardWrite('ensureIndexes(claimOpenAt)', () => c.createIndex({ claimOpenAt: 1 }, { name: 'claimOpenAt_1', sparse: true }));
         await this.guardWrite('ensureIndexes(ttl)', () => this.ensureTtlIndex());
     }
 }
@@ -38778,25 +38543,22 @@ class PaymentProofsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
 
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   isDegenerateReference: () => (/* binding */ isDegenerateReference),
-/* harmony export */   isLedgerReference: () => (/* binding */ isLedgerReference),
-/* harmony export */   ledgerReferenceOf: () => (/* binding */ ledgerReferenceOf),
-/* harmony export */   ledgerTxnIdOf: () => (/* binding */ ledgerTxnIdOf),
-/* harmony export */   normalizeLedgerReference: () => (/* binding */ normalizeLedgerReference)
+/* harmony export */   paymentReferenceOf: () => (/* binding */ paymentReferenceOf),
+/* harmony export */   paymentTxnIdOf: () => (/* binding */ paymentTxnIdOf),
+/* harmony export */   servedRefsOf: () => (/* binding */ servedRefsOf)
 /* harmony export */ });
 /**
- * The ONE validator for every `paymentProofLedger` key (Codex review 2026-11-27 #3): tg-aut's ledger lookup
- * (proof-gate/ledger.ts), the recorder's write and the repository (payment-proof-ledger.repository.ts), and
- * scripts/payment-proof-ledger-backfill.cjs (which imports this file). No imports: the backfill loads it with Node's
- * type stripping.
+ * The ONE validator for the payment references the proof gate claims and looks up (paymentProofs `servedRefs`, unique
+ * index servedRefs_unique; Codex review 2026-11-27 #3). No imports.
  *
- * A ledger key blocks a payer forever, so an OCR misread must never become one. Format rules are the gate's
- * (tg-aut proof-gate/decide.ts normalizeUtr + isRealReference: 12-digit RRN, 18-digit Paytm id, PhonePe T + 20-22
- * digits, a 12-35 character letters+digits id). On top of them a DEGENERATE value is never a key: fewer than 3 distinct
- * digits ("000000000000", "T00000000000000000000") or a run of 8+ identical characters ("T2611230000000000000000").
+ * A claimed reference blocks a reuse for the whole 60-day paymentProofs TTL, so an OCR misread must never become one.
+ * Format rules are the gate's (tg-aut proof-gate/decide.ts normalizeUtr + isRealReference: 12-digit RRN, 18-digit Paytm
+ * id, PhonePe T + 20-22 digits, a 12-35 character letters+digits id). On top of them a DEGENERATE value is never a key:
+ * fewer than 3 distinct digits ("000000000000", "T00000000000000000000") or a run of 8+ identical characters
+ * ("T2611230000000000000000").
  */
 /** Uppercase, separators removed. Null for masked ("XXXX", "****"), too short, or no digits at all (= decide.ts normalizeUtr). */
-function normalizeLedgerReference(raw) {
+function normalizeReference(raw) {
     if (typeof raw !== 'string')
         return null;
     const u = raw.replace(/[\s\-.:]/g, '').toUpperCase();
@@ -38811,25 +38573,31 @@ function isDegenerateReference(ref) {
         return true;
     return /(.)\1{7,}/.test(ref);
 }
-/** A normalised reference that may be a ledger key (real format, not degenerate). */
-function isLedgerReference(ref) {
-    if (typeof ref !== 'string')
-        return false;
+/** A normalised reference that may be a claim key (real format, not degenerate). */
+function isReferenceKey(ref) {
     const real = /^\d{12}$/.test(ref) || /^\d{18}$/.test(ref) || /^T?\d{20,22}$/.test(ref)
         || (/^[A-Z0-9]{12,35}$/.test(ref) && /[A-Z]/.test(ref) && /\d/.test(ref) && !/^T\d+$/.test(ref));
     return real && !isDegenerateReference(ref);
 }
-/** The UTR as a ledger key, or null (raw OCR text in). */
-function ledgerReferenceOf(raw) {
-    const u = normalizeLedgerReference(raw);
-    return u && isLedgerReference(u) ? u : null;
+/** The UTR as a claim key, or null (raw OCR text in). */
+function paymentReferenceOf(raw) {
+    const u = normalizeReference(raw);
+    return u && isReferenceKey(u) ? u : null;
 }
-/** A PhonePe transaction id (T + 20-24 digits) as a ledger key, or null. */
-function ledgerTxnIdOf(raw) {
+/** A PhonePe transaction id (T + 20-24 digits) as a claim key, or null. */
+function paymentTxnIdOf(raw) {
     if (typeof raw !== 'string')
         return null;
     const t = raw.replace(/\s/g, '').toUpperCase();
     return /^T\d{20,24}$/.test(t) && !isDegenerateReference(t) ? t : null;
+}
+/**
+ * A screenshot's UTR and transaction id as claim keys (paymentProofs servedRefs), one normalisation for both fields: a
+ * T-id read as the UTR is the same token. markServed writes them; servedCandidates looks them up.
+ */
+function servedRefsOf(c) {
+    const one = (v) => paymentTxnIdOf(v) ?? paymentReferenceOf(v);
+    return [...new Set([one(c.utr), one(c.txnId)].filter((v) => !!v))];
 }
 
 
@@ -40187,8 +39955,8 @@ class UserDataRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_2__.B
      */
     /**
      * Does this chat's userData row (chatId only: profile casing differs between writers) hold one of these credit keys (creditKeys, the last CREDIT_KEY_HISTORY
-     * applied keys)? Read only, projection `_id`. null = the read failed. tg-aut proof-gate: credit evidence for a stale
-     * 'pending' paymentProofLedger doc (a crash between the credit and the ledger finish).
+     * applied keys)? Read only, projection `_id`. null = the read failed. tg-aut proof-gate: credit evidence for the
+     * release sweep (a paymentProofs row whose release failed: did the credit apply after all?).
      */
     async hasCreditKey(chatId, keys) {
         const wanted = keys.filter((k) => typeof k === 'string' && k.length > 0);
@@ -41022,15 +40790,13 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _collections_stats_repository__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ./collections/stats.repository */ "../../packages/tg-db/src/collections/stats.repository.ts");
 /* harmony import */ var _collections_payment_proofs_repository__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ./collections/payment-proofs.repository */ "../../packages/tg-db/src/collections/payment-proofs.repository.ts");
 /* harmony import */ var _collections_vision_shadow_repository__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ./collections/vision-shadow.repository */ "../../packages/tg-db/src/collections/vision-shadow.repository.ts");
-/* harmony import */ var _collections_payment_proof_ledger_repository__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ./collections/payment-proof-ledger.repository */ "../../packages/tg-db/src/collections/payment-proof-ledger.repository.ts");
-/* harmony import */ var _collections_reply_failures_repository__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ./collections/reply-failures.repository */ "../../packages/tg-db/src/collections/reply-failures.repository.ts");
-/* harmony import */ var _collections_account_leases_repository__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ./collections/account-leases.repository */ "../../packages/tg-db/src/collections/account-leases.repository.ts");
-/* harmony import */ var _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ./collections/parked-accounts.repository */ "../../packages/tg-db/src/collections/parked-accounts.repository.ts");
-/* harmony import */ var _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ./collections/parked-chats.repository */ "../../packages/tg-db/src/collections/parked-chats.repository.ts");
-/* harmony import */ var _collections_parked_control_repository__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ./collections/parked-control.repository */ "../../packages/tg-db/src/collections/parked-control.repository.ts");
-/* harmony import */ var _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ./collections/account-role-events.repository */ "../../packages/tg-db/src/collections/account-role-events.repository.ts");
-/* harmony import */ var _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ./collections/account-health.repository */ "../../packages/tg-db/src/collections/account-health.repository.ts");
-
+/* harmony import */ var _collections_reply_failures_repository__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ./collections/reply-failures.repository */ "../../packages/tg-db/src/collections/reply-failures.repository.ts");
+/* harmony import */ var _collections_account_leases_repository__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ./collections/account-leases.repository */ "../../packages/tg-db/src/collections/account-leases.repository.ts");
+/* harmony import */ var _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ./collections/parked-accounts.repository */ "../../packages/tg-db/src/collections/parked-accounts.repository.ts");
+/* harmony import */ var _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ./collections/parked-chats.repository */ "../../packages/tg-db/src/collections/parked-chats.repository.ts");
+/* harmony import */ var _collections_parked_control_repository__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ./collections/parked-control.repository */ "../../packages/tg-db/src/collections/parked-control.repository.ts");
+/* harmony import */ var _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ./collections/account-role-events.repository */ "../../packages/tg-db/src/collections/account-role-events.repository.ts");
+/* harmony import */ var _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ./collections/account-health.repository */ "../../packages/tg-db/src/collections/account-health.repository.ts");
 
 
 
@@ -41073,14 +40839,13 @@ function createRepositories(connection, logger) {
         stats: new _collections_stats_repository__WEBPACK_IMPORTED_MODULE_7__.StatsRepository(connection, logger),
         paymentProofs: new _collections_payment_proofs_repository__WEBPACK_IMPORTED_MODULE_8__.PaymentProofsRepository(connection, logger),
         visionShadow: new _collections_vision_shadow_repository__WEBPACK_IMPORTED_MODULE_9__.VisionShadowRepository(connection, logger),
-        paymentProofLedger: new _collections_payment_proof_ledger_repository__WEBPACK_IMPORTED_MODULE_10__.PaymentProofLedgerRepository(connection, logger),
-        replyFailures: new _collections_reply_failures_repository__WEBPACK_IMPORTED_MODULE_11__.ReplyFailuresRepository(connection, logger),
-        accountLeases: new _collections_account_leases_repository__WEBPACK_IMPORTED_MODULE_12__.AccountLeasesRepository(connection, logger),
-        parkedAccounts: new _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_13__.ParkedAccountsRepository(connection, logger),
-        parkedChats: new _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_14__.ParkedChatsRepository(connection, logger),
-        parkedControl: new _collections_parked_control_repository__WEBPACK_IMPORTED_MODULE_15__.ParkedControlRepository(connection, logger),
-        accountRoleEvents: new _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_16__.AccountRoleEventsRepository(connection, logger),
-        accountHealth: new _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_17__.AccountHealthRepository(connection, logger),
+        replyFailures: new _collections_reply_failures_repository__WEBPACK_IMPORTED_MODULE_10__.ReplyFailuresRepository(connection, logger),
+        accountLeases: new _collections_account_leases_repository__WEBPACK_IMPORTED_MODULE_11__.AccountLeasesRepository(connection, logger),
+        parkedAccounts: new _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_12__.ParkedAccountsRepository(connection, logger),
+        parkedChats: new _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_13__.ParkedChatsRepository(connection, logger),
+        parkedControl: new _collections_parked_control_repository__WEBPACK_IMPORTED_MODULE_14__.ParkedControlRepository(connection, logger),
+        accountRoleEvents: new _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_15__.AccountRoleEventsRepository(connection, logger),
+        accountHealth: new _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_16__.AccountHealthRepository(connection, logger),
     };
 }
 /**
@@ -41110,8 +40875,6 @@ async function ensureAllIndexes(repositories, logger) {
         ['stats', repositories.stats],
         ['paymentProofs', repositories.paymentProofs],
         ['visionShadow', repositories.visionShadow],
-        // No TTL; the unique (proofId, mobile) key and the one-credit-per-UTR index (creates the collection on first boot).
-        ['paymentProofLedger', repositories.paymentProofLedger],
         ['replyFailures', repositories.replyFailures],
         // P2 of the parked responder: the gcAt TTL index (creates the collection on first boot).
         ['accountLeases', repositories.accountLeases],
@@ -55667,8 +55430,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "bdcad63669f1fc58df26d2ff4c24a5fecb516011" : 0;
-    const builtAt =  true ? "2026-12-01T07:20:52.512Z" : 0;
+    const sha =  true ? "9e6e81631682e9748e1e0a80785512acc0e1255a" : 0;
+    const builtAt =  true ? "2026-12-02T03:37:33.796Z" : 0;
     return { sha, builtAt };
 }
 
