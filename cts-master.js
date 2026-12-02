@@ -53895,7 +53895,7 @@ class BaseClientService {
             .map((entry) => entry.doc);
         const warming = ranked
             .filter((entry) => !isRecovery(entry.doc))
-            .sort((a, b) => (this.joinsLeftToFloor(a.doc.channels) - this.joinsLeftToFloor(b.doc.channels)) || (a.rank - b.rank))
+            .sort((a, b) => (this.joinOrderKey(a.doc.channels) - this.joinOrderKey(b.doc.channels)) || (a.rank - b.rank))
             .map((entry) => entry.doc);
         const reserve = Math.ceil((Math.max(0, slots) * this.JOIN_RECOVERY_SHARE_PCT) / 100);
         const supplyReserve = Math.ceil((Math.max(0, slots) * this.JOIN_SUPPLY_SHARE_PCT) / 100);
@@ -53915,8 +53915,15 @@ class BaseClientService {
     joinsLeftToFloor(channels) {
         return Math.max(0, this.operationalFloor - (channels || 0));
     }
+    joinOrderKey(channels) {
+        const left = this.joinsLeftToFloor(channels);
+        return left > 0 ? left : Number.MAX_SAFE_INTEGER;
+    }
+    isGrowingAtTarget(doc, channels) {
+        return doc.warmupPhase === warmup_phases_1.WarmupPhase.GROWING && channels >= this.config.channelTarget;
+    }
     orderJoinRound(keys) {
-        const left = (mobile) => this.joinsLeftToFloor(this.joinCandidateChannels.get(mobile));
+        const left = (mobile) => this.joinOrderKey(this.joinCandidateChannels.get(mobile));
         const supply = (mobile) => (this.supplyMobiles.has(mobile) ? 1 : 0);
         return keys
             .map((mobile, index) => ({ mobile, index }))
@@ -53999,6 +54006,8 @@ class BaseClientService {
                     }
                     continue;
                 }
+                if (this.isGrowingAtTarget(doc, channels.ids.length))
+                    continue;
                 if (channels.canSendFalseCount < 10) {
                     const remaining = this.config.maxChannelJoinsPerDay - this.getDailyJoinCount(doc.mobile);
                     const channelsToJoin = await this.fetchJoinCandidates(doc.mobile, channels.ids.length, remaining, this.getJoinedChannelIdsFromInfo(channels));
@@ -54159,6 +54168,8 @@ class BaseClientService {
                     }
                     continue;
                 }
+                if (this.isGrowingAtTarget(document, channels.ids.length))
+                    continue;
                 if (channels.canSendFalseCount < 10) {
                     const excludedIds = this.getJoinedChannelIdsFromInfo(channels);
                     await this.pace(pacing.beforeFetchCandidates);
@@ -58106,7 +58117,7 @@ exports.BUFFER_PROFILE = Object.freeze({
     legacyHealthyCap: 25,
     minTotalClients: 10,
     maxNewClientsPerTrigger: 10,
-    channelTarget: 350,
+    channelTarget: 200,
     excludePrimaryMobiles: true,
     channelSupply: false,
     setAsRequiresClientId: true,
