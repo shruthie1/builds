@@ -1744,6 +1744,9 @@ let AppService = AppService_1 = class AppService {
     async joinBufferClients() {
         await this.bufferClientService.joinchannelForBufferClients();
     }
+    async runBufferReconnectChecks() {
+        await this.bufferClientService.runReconnectChecks();
+    }
     async updateBufferClientInfo() {
         try {
             await (0, bot_notice_1.sendBotNotice)('pppl', { title: 'Updating buffers' });
@@ -24656,6 +24659,10 @@ __decorate([
     __metadata("design:type", Date)
 ], UpdateBufferClientDto.prototype, "lastChecked", void 0);
 __decorate([
+    (0, swagger_1.ApiPropertyOptional)({ description: 'Last successful connect by a join turn or a health/reconnect check.' }),
+    __metadata("design:type", Date)
+], UpdateBufferClientDto.prototype, "lastConnectedAt", void 0);
+__decorate([
     (0, swagger_1.ApiPropertyOptional)({ description: 'Timestamp of the most recent warmup processing attempt.' }),
     __metadata("design:type", Date)
 ], UpdateBufferClientDto.prototype, "lastUpdateAttempt", void 0);
@@ -24856,6 +24863,11 @@ __decorate([
     (0, mongoose_1.Prop)({ required: false, type: Date }),
     __metadata("design:type", Date)
 ], BufferClient.prototype, "lastHealthCheckAttemptAt", void 0);
+__decorate([
+    (0, swagger_1.ApiPropertyOptional)({ description: 'Last successful connect by a join turn or a health/reconnect check (weekly reconnect order).' }),
+    (0, mongoose_1.Prop)({ required: false, type: Date }),
+    __metadata("design:type", Date)
+], BufferClient.prototype, "lastConnectedAt", void 0);
 __decorate([
     (0, swagger_1.ApiProperty)({ description: 'Operational status for the record.', enum: ['active', 'inactive'] }),
     (0, mongoose_1.Prop)({
@@ -48067,6 +48079,10 @@ __decorate([
     __metadata("design:type", Date)
 ], UpdatePromoteClientDto.prototype, "lastChecked", void 0);
 __decorate([
+    (0, swagger_1.ApiPropertyOptional)({ description: 'Last successful connect by a join turn or a health/reconnect check.' }),
+    __metadata("design:type", Date)
+], UpdatePromoteClientDto.prototype, "lastConnectedAt", void 0);
+__decorate([
     (0, swagger_1.ApiPropertyOptional)({ description: 'Timestamp of the most recent warmup processing attempt.' }),
     __metadata("design:type", Date)
 ], UpdatePromoteClientDto.prototype, "lastUpdateAttempt", void 0);
@@ -49577,6 +49593,11 @@ __decorate([
     (0, mongoose_1.Prop)({ required: false, type: Date }),
     __metadata("design:type", Date)
 ], PromoteClient.prototype, "lastHealthCheckAttemptAt", void 0);
+__decorate([
+    (0, swagger_1.ApiPropertyOptional)({ description: 'Last successful connect by a join turn or a health/reconnect check (weekly reconnect order).' }),
+    (0, mongoose_1.Prop)({ required: false, type: Date }),
+    __metadata("design:type", Date)
+], PromoteClient.prototype, "lastConnectedAt", void 0);
 __decorate([
     (0, swagger_1.ApiPropertyOptional)({ description: 'Timestamp of the most recent warmup processing attempt.' }),
     (0, mongoose_1.Prop)({ required: false, type: Date, default: null }),
@@ -52926,8 +52947,9 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.BaseClientService = exports.HEAL_DEFAULT_LIMIT = exports.BACKUP_LOGINS_PER_RUN = exports.performOrganicActivity = exports.calculateWarmupPriority = exports.getWarmupPhaseAction = exports.isAccountWarmingUp = exports.isAccountReady = exports.WarmupPhase = exports.ClientStatus = exports.NEW_LOGIN_SESSION = void 0;
+exports.BaseClientService = exports.RECONNECT_DUE_MS = exports.HEAL_DEFAULT_LIMIT = exports.BACKUP_LOGINS_PER_RUN = exports.performOrganicActivity = exports.calculateWarmupPriority = exports.getWarmupPhaseAction = exports.isAccountWarmingUp = exports.isAccountReady = exports.WarmupPhase = exports.ClientStatus = exports.NEW_LOGIN_SESSION = void 0;
 exports.rotateAfterCursor = rotateAfterCursor;
+exports.reconnectQuota = reconnectQuota;
 const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
 const Helpers_1 = __webpack_require__(/*! telegram/Helpers */ "telegram/Helpers");
 const parseError_1 = __webpack_require__(/*! ../../utils/parseError */ "./src/utils/parseError.ts");
@@ -52992,6 +53014,10 @@ function rotateAfterCursor(docs, cursor) {
     return start > 0 ? [...ordered.slice(start), ...ordered.slice(0, start)] : ordered;
 }
 exports.HEAL_DEFAULT_LIMIT = 50;
+exports.RECONNECT_DUE_MS = 6 * 24 * 60 * 60 * 1000;
+function reconnectQuota(population, due, cap = pool_profile_1.HEALTH_CHECK_CONNECTIONS_PER_RUN) {
+    return Math.min(cap, Math.max(Math.ceil(population / 144), Math.ceil(due / 12)));
+}
 class BaseClientService {
     joinSweepCovers(running, pending) {
         return !running.clientId || running.clientId === pending.clientId;
@@ -53195,8 +53221,8 @@ class BaseClientService {
         this.supplyBackoffUntil = new Map();
         this.supplyMobiles = new Set();
         this.supplyRound = { join: 0, channels: 0, rejoin: 0, skips: {}, rejoinUse: new Map() };
+        this.laneTail = Promise.resolve();
         this.PERIODIC_HEALTH_CHECK_LIMIT = pool_profile_1.HEALTH_CHECK_CONNECTIONS_PER_RUN;
-        this.PERIODIC_HEALTH_CHECK_SPARE = 10;
         this.HEALTH_CHECK_RETRY_AFTER_MS = 24 * 60 * 60 * 1000;
         this.backupRecreating = new Set();
         this.BACKUP_RECREATE_DELAY_MS = 30_000;
@@ -53922,6 +53948,77 @@ class BaseClientService {
     isGrowingAtTarget(doc, channels) {
         return doc.warmupPhase === warmup_phases_1.WarmupPhase.GROWING && channels >= this.config.channelTarget;
     }
+    queueForTurn(doc) {
+        if (this.joinChannelMap.has(doc.mobile))
+            return false;
+        if (this.joinChannelMap.size >= this.config.maxMapSize)
+            return false;
+        this.joinChannelMap.set(doc.mobile, []);
+        if (this.isChannelSupplyDoc(doc))
+            this.supplyMobiles.add(doc.mobile);
+        return true;
+    }
+    async prepareJoinTurn(mobile) {
+        let client = null;
+        try {
+            const current = await this.model
+                .findOne({ mobile }, { warmupPhase: 1, status: 1, inUse: 1 })
+                .lean()
+                .exec();
+            if (!current || current.status !== 'active' || current.inUse === true) {
+                this.removeFromJoinMap(mobile);
+                return;
+            }
+            const phase = current.warmupPhase ?? this.joinCandidatePhase.get(mobile);
+            if (phase)
+                this.joinCandidatePhase.set(mobile, phase);
+            client = await connection_manager_1.connectionManager.getClient(mobile, { autoDisconnect: false, handler: false });
+            const channels = await (0, channelinfo_1.channelInfo)(client.client, true);
+            const count = channels.ids.length;
+            await this.update(mobile, { channels: count, lastConnectedAt: new Date() });
+            this.joinCandidateChannels.set(mobile, count);
+            const doc = { mobile, warmupPhase: phase, channels: count };
+            if (this.isTerminalOperationalAfterRefresh(doc, count)) {
+                const supplyOk = this.isChannelSupplyDoc(doc)
+                    && (this.supplyMobiles.has(mobile) || (await this.filterSupplyCandidates([doc])).length > 0);
+                if (!(supplyOk && await this.queueChannelSupply(mobile, channels)))
+                    this.removeFromJoinMap(mobile);
+                return;
+            }
+            if (this.isGrowingAtTarget(doc, count)) {
+                this.removeFromJoinMap(mobile);
+                return;
+            }
+            if (channels.canSendFalseCount < 10) {
+                await this.pace(pool_profile_1.ONBOARDING_PACING.joinSweep.beforeFetchCandidates);
+                const remaining = this.config.maxChannelJoinsPerDay - this.getDailyJoinCount(mobile);
+                const list = await this.fetchJoinCandidates(mobile, count, remaining, this.getJoinedChannelIdsFromInfo(channels));
+                if (list.length === 0 || !this.safeSetJoinChannelMap(mobile, list))
+                    this.removeFromJoinMap(mobile);
+                return;
+            }
+            this.removeFromJoinMap(mobile);
+            if (!this.leaveChannelMap.has(mobile) && this.queueLeaveChannelsIfAllowed(doc, channels.canSendFalseChats) && !this.leaveChannelIntervalId) {
+                this.createTimeout(() => this.leaveChannelQueue(), this.drawPacing(pool_profile_1.ONBOARDING_PACING.joinSweep.refillLeaveQueueStart));
+            }
+        }
+        catch (error) {
+            this.removeFromJoinMap(mobile);
+            const errorDetails = (0, parseError_1.parseError)(error, `JoinTurnPrepErr: ${mobile}`);
+            if ((0, isPermanentError_1.default)(errorDetails)) {
+                const reason = await this.buildPermanentAccountReason(errorDetails.message, client);
+                await this.deactivateClient(mobile, reason, { permanent: true });
+            }
+        }
+    }
+    async acquireLane() {
+        let release;
+        const held = new Promise((resolve) => { release = resolve; });
+        const previous = this.laneTail;
+        this.laneTail = previous.then(() => held);
+        await previous;
+        return release;
+    }
     orderJoinRound(keys) {
         const left = (mobile) => this.joinOrderKey(this.joinCandidateChannels.get(mobile));
         const supply = (mobile) => (this.supplyMobiles.has(mobile) ? 1 : 0);
@@ -53977,9 +54074,9 @@ class BaseClientService {
         this.joinPendingSkipped = 0;
         const eligible = freeSlots > 0 ? await this.findPrioritizedJoinCandidates(query, freeSlots) : [];
         let added = 0;
-        let leaveAdded = 0;
         let capped = 0;
-        let connects = 0;
+        const connects = 0;
+        const leaveAdded = 0;
         const addedMobiles = [];
         for (const doc of eligible) {
             if (this.isPrimaryClientMobile(doc.mobile, primaryClientMobiles)) {
@@ -53990,57 +54087,15 @@ class BaseClientService {
                 capped++;
                 continue;
             }
-            if (connects >= freeSlots || this.joinChannelMap.size >= this.config.maxMapSize)
+            if (this.joinChannelMap.size >= this.config.maxMapSize)
                 break;
-            connects++;
-            let client = null;
-            try {
-                client = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false });
-                const channels = await (0, channelinfo_1.channelInfo)(client.client, true);
-                await this.update(doc.mobile, { channels: channels.ids.length });
-                this.joinCandidateChannels.set(doc.mobile, channels.ids.length);
-                if (this.isTerminalOperationalAfterRefresh(doc, channels.ids.length)) {
-                    if (this.isChannelSupplyDoc(doc) && await this.queueChannelSupply(doc.mobile, channels)) {
-                        added++;
-                        addedMobiles.push(doc.mobile);
-                    }
-                    continue;
-                }
-                if (this.isGrowingAtTarget(doc, channels.ids.length))
-                    continue;
-                if (channels.canSendFalseCount < 10) {
-                    const remaining = this.config.maxChannelJoinsPerDay - this.getDailyJoinCount(doc.mobile);
-                    const channelsToJoin = await this.fetchJoinCandidates(doc.mobile, channels.ids.length, remaining, this.getJoinedChannelIdsFromInfo(channels));
-                    if (channelsToJoin.length === 0)
-                        continue;
-                    if (this.safeSetJoinChannelMap(doc.mobile, channelsToJoin)) {
-                        added++;
-                        addedMobiles.push(doc.mobile);
-                    }
-                }
-                else if (!this.leaveChannelMap.has(doc.mobile)) {
-                    if (this.queueLeaveChannelsIfAllowed(doc, channels.canSendFalseChats)) {
-                        leaveAdded++;
-                    }
-                }
-            }
-            catch (error) {
-                const errorDetails = (0, parseError_1.parseError)(error, `RefillJoinQueueErr: ${doc.mobile}`);
-                if ((0, isPermanentError_1.default)(errorDetails)) {
-                    const reason = await this.buildPermanentAccountReason(errorDetails.message, client);
-                    await this.deactivateClient(doc.mobile, reason, { permanent: true });
-                }
-            }
-            finally {
-                await this.safeUnregisterClient(doc.mobile);
+            if (this.queueForTurn(doc)) {
+                added++;
+                addedMobiles.push(doc.mobile);
             }
         }
         this.logger.log(`join-sweep kind=select source=refill pool=${this.clientType} free=${Math.max(0, freeSlots)} candidates=${eligible.length} connects=${connects} picked=${added} ` +
             `byPhase=${this.formatJoinByPhase(addedMobiles)} capped=${capped} leave=${leaveAdded} pendingSkipped=${this.joinPendingSkipped}`);
-        this.logSupplySummary('refill');
-        if (leaveAdded > 0 && !this.leaveChannelIntervalId) {
-            this.createTimeout(() => this.leaveChannelQueue(), this.drawPacing(pool_profile_1.ONBOARDING_PACING.joinSweep.refillLeaveQueueStart));
-        }
         return added;
     }
     async runJoinSweep(skipExisting, clientId) {
@@ -54143,71 +54198,21 @@ class BaseClientService {
         const joinSet = new Set();
         const leaveSet = new Set();
         let capped = 0;
-        let connects = 0;
-        for (let i = 0; i < clients.length; i++) {
-            const document = clients[i];
+        const connects = 0;
+        for (const document of clients) {
             const mobile = document.mobile;
             if (this.isMobileDailyCapped(mobile)) {
                 capped++;
                 continue;
             }
-            if (connects >= freeSlots || this.joinChannelMap.size >= this.config.maxMapSize)
+            if (this.joinChannelMap.size >= this.config.maxMapSize)
                 break;
-            connects++;
-            let client = null;
-            try {
-                client = await connection_manager_1.connectionManager.getClient(mobile, { autoDisconnect: false, handler: false });
-                await this.pace(pacing.afterConnect);
-                const channels = await (0, channelinfo_1.channelInfo)(client.client, true);
-                await this.pace(pacing.afterChannelInfo);
-                await this.update(mobile, { channels: channels.ids.length });
-                this.joinCandidateChannels.set(mobile, channels.ids.length);
-                if (this.isTerminalOperationalAfterRefresh(document, channels.ids.length)) {
-                    if (this.isChannelSupplyDoc(document) && !this.joinChannelMap.has(mobile) && await this.queueChannelSupply(mobile, channels)) {
-                        joinSet.add(mobile);
-                    }
-                    continue;
-                }
-                if (this.isGrowingAtTarget(document, channels.ids.length))
-                    continue;
-                if (channels.canSendFalseCount < 10) {
-                    const excludedIds = this.getJoinedChannelIdsFromInfo(channels);
-                    await this.pace(pacing.beforeFetchCandidates);
-                    const remaining = this.config.maxChannelJoinsPerDay - this.getDailyJoinCount(mobile);
-                    const result = await this.fetchJoinCandidates(mobile, channels.ids.length, remaining, excludedIds);
-                    if (!this.joinChannelMap.has(mobile)) {
-                        if (this.safeSetJoinChannelMap(mobile, result)) {
-                            joinSet.add(mobile);
-                        }
-                    }
-                }
-                else {
-                    if (!this.leaveChannelMap.has(mobile)) {
-                        if (this.queueLeaveChannelsIfAllowed(document, channels.canSendFalseChats)) {
-                            leaveSet.add(mobile);
-                        }
-                    }
-                }
-            }
-            catch (error) {
-                const errorDetails = cfg.errorContext
-                    ? (0, parseError_1.parseError)(error, `${cfg.errorContext}: ${mobile}`)
-                    : (0, parseError_1.parseError)(error);
-                if ((0, isPermanentError_1.default)(errorDetails)) {
-                    await this.pace(pacing.beforePermanentHandling);
-                    const reason = await this.buildPermanentAccountReason(errorDetails.message, client);
-                    await this.deactivateClient(mobile, reason, { permanent: true });
-                }
-            }
-            finally {
-                await this.safeUnregisterClient(mobile);
-                await this.pace(pacing.betweenAccounts);
-            }
+            if (this.queueForTurn(document))
+                joinSet.add(mobile);
         }
         await this.pace(pacing.settle);
         this.logger.log(`join-sweep kind=select source=sweep pool=${this.clientType} free=${Math.max(0, freeSlots)} candidates=${clients.length} connects=${connects} picked=${joinSet.size} ` +
             `byPhase=${this.formatJoinByPhase(joinSet)} capped=${capped} leave=${leaveSet.size} preserved=${preservedMobiles.size} pendingSkipped=${this.joinPendingSkipped}`);
-        this.logSupplySummary('sweep');
         if (joinSet.size > 0) {
             this.createTimeout(() => this.joinChannelQueue(), this.drawPacing(pacing.joinQueueStart));
         }
@@ -54593,35 +54598,55 @@ class BaseClientService {
         }
         return busy;
     }
-    async selectHealthCheckCandidates(excludedMobiles, fetchLimit) {
+    getReconnectBusyMobiles() {
+        const busy = new Set(this.leaveChannelMap.keys());
+        if (this.telegramService.hasActiveClientSetup()) {
+            for (const mobile of this.telegramService.getActiveClientSetupMobiles())
+                busy.add(mobile);
+        }
+        return busy;
+    }
+    async selectReconnectCandidates(excludedMobiles) {
         const excluded = Array.from(new Set(excludedMobiles));
-        const base = {
+        const base = this.reconnectPopulationFilter(excluded);
+        const population = await this.model.countDocuments(base);
+        const docs = await this.model.find({ ...base, ...this.reconnectDueFilter(Date.now()) }, { mobile: 1, lastConnectedAt: 1, lastChecked: 1, organicActivityAt: 1 });
+        const ts = (value) => client_helper_utils_1.ClientHelperUtils.getTimestamp(value) || 0;
+        const lastConnect = (doc) => Math.max(ts(doc.lastConnectedAt), ts(doc.lastChecked), ts(doc.organicActivityAt));
+        return { population, due: [...docs].sort((x, y) => lastConnect(x) - lastConnect(y)) };
+    }
+    reconnectPopulationFilter(excluded) {
+        return {
             status: 'active',
-            warmupPhase: { $in: [warmup_phases_1.WarmupPhase.READY, warmup_phases_1.WarmupPhase.SESSION_ROTATED] },
             inUse: { $ne: true },
             ...(excluded.length > 0 ? { mobile: { $nin: excluded } } : {}),
         };
-        const now = Date.now();
-        const notAttemptedRecently = {
-            $or: [{ lastHealthCheckAttemptAt: null }, { lastHealthCheckAttemptAt: { $lt: new Date(now - this.HEALTH_CHECK_RETRY_AFTER_MS) } }],
-        };
-        const neverChecked = await this.model
-            .find({
-            ...base,
+    }
+    reconnectDueFilter(now) {
+        const cut = new Date(now - exports.RECONNECT_DUE_MS);
+        const olderThanCut = (field) => ({ $or: [{ [field]: null }, { [field]: { $lt: cut } }] });
+        return {
             $and: [
-                { $or: [{ lastChecked: null }, { lastChecked: { $exists: false } }] },
-                notAttemptedRecently,
+                olderThanCut('lastConnectedAt'),
+                olderThanCut('lastChecked'),
+                olderThanCut('organicActivityAt'),
+                { $or: [{ lastHealthCheckAttemptAt: null }, { lastHealthCheckAttemptAt: { $lt: new Date(now - this.HEALTH_CHECK_RETRY_AFTER_MS) } }] },
             ],
-        })
-            .sort({ lastHealthCheckAttemptAt: 1, channels: 1 })
-            .limit(fetchLimit);
-        const stale = neverChecked.length < fetchLimit
-            ? await this.model
-                .find({ ...base, $and: [{ lastChecked: { $lt: new Date(now - 5 * this.ONE_DAY_MS) } }, notAttemptedRecently] })
-                .sort({ lastHealthCheckAttemptAt: 1, lastChecked: 1, channels: 1 })
-                .limit(fetchLimit - neverChecked.length)
-            : [];
-        return [...neverChecked, ...stale];
+        };
+    }
+    async isReconnectStillDue(mobile, excludedMobiles) {
+        const excluded = Array.from(new Set(excludedMobiles));
+        if (excluded.includes(mobile))
+            return false;
+        const count = await this.model.countDocuments({ ...this.reconnectPopulationFilter([]), ...this.reconnectDueFilter(Date.now()), mobile });
+        return count > 0;
+    }
+    reconnectQuotaFor(population, due) {
+        return reconnectQuota(population, due, this.PERIODIC_HEALTH_CHECK_LIMIT);
+    }
+    async runReconnectChecks() {
+        const mains = this.poolProfile.excludePrimaryMobiles ? await this.getPrimaryClientMobiles() : new Set();
+        return this.runPeriodicHealthChecks(mains);
     }
     async runPeriodicHealthChecks(extraExcludedMobiles = []) {
         this.healthCheckBackupBudget = { left: exports.BACKUP_LOGINS_PER_RUN };
@@ -54633,26 +54658,44 @@ class BaseClientService {
         }
     }
     async runPeriodicHealthChecksInner(extraExcludedMobiles) {
-        const limit = this.PERIODIC_HEALTH_CHECK_LIMIT;
-        const clients = await this.selectHealthCheckCandidates([...extraExcludedMobiles, ...this.getHealthCheckBusyMobiles()], limit + this.PERIODIC_HEALTH_CHECK_SPARE);
-        const now = Date.now();
-        let checked = 0;
-        for (const client of clients) {
-            if (checked >= limit)
+        const excluded = Array.from(extraExcludedMobiles);
+        const { population, due } = await this.selectReconnectCandidates(excluded);
+        const quota = this.reconnectQuotaFor(population, due.length);
+        let connected = 0;
+        let skipped = 0;
+        for (const doc of due) {
+            if (connected >= quota)
                 break;
-            if (this.getHealthCheckBusyMobiles().has(client.mobile)) {
-                this.logger.debug(`Skipping ${this.clientType} health check for ${(0, monitor_util_1.maskMobile)(client.mobile)}: busy in join/leave queue or client setup`);
-                continue;
-            }
-            if (checked > 0) {
+            if (connected + skipped > 0) {
                 await (0, Helpers_1.sleep)(client_helper_utils_1.ClientHelperUtils.gaussianRandom(16000, 2500, 12000, 20000));
             }
-            const lastChecked = client.lastChecked ? new Date(client.lastChecked).getTime() : 0;
-            const result = await this.performHealthCheck(client.mobile, lastChecked, now);
-            if (result?.performed !== false)
-                checked++;
+            const releaseLane = await this.acquireLane();
+            try {
+                if (this.getReconnectBusyMobiles().has(doc.mobile)) {
+                    skipped++;
+                    continue;
+                }
+                if (!(await this.isReconnectStillDue(doc.mobile, excluded))) {
+                    skipped++;
+                    continue;
+                }
+                const result = await this.runHealthCheck(doc.mobile);
+                if (result.performed)
+                    connected++;
+                else
+                    skipped++;
+            }
+            finally {
+                releaseLane();
+            }
         }
-        return checked;
+        const oldest = due[0];
+        const oldestDays = oldest
+            ? ((Date.now() - Math.max(client_helper_utils_1.ClientHelperUtils.getTimestamp(oldest.lastConnectedAt) || 0, client_helper_utils_1.ClientHelperUtils.getTimestamp(oldest.lastChecked) || 0, client_helper_utils_1.ClientHelperUtils.getTimestamp(oldest.organicActivityAt) || 0)) / this.ONE_DAY_MS)
+            : 0;
+        this.logger.log(`reconnect-check kind=run pool=${this.clientType} population=${population} due=${due.length} quota=${quota} ` +
+            `connected=${connected} skipped=${skipped} oldestDays=${oldest && oldestDays < 10_000 ? oldestDays.toFixed(1) : (oldest ? 'never' : 'none')}`);
+        return { population, due: due.length, quota, connected, skipped };
     }
     async performHealthCheck(mobile, lastChecked, now) {
         const healthCheckIntervalDays = client_helper_utils_1.ClientHelperUtils.gaussianRandom(7, 1.5, 4, 10);
@@ -54719,6 +54762,7 @@ class BaseClientService {
             await this.update(mobile, {
                 channels: channels.ids.length,
                 lastChecked: new Date(),
+                lastConnectedAt: new Date(),
                 organicActivityAt: new Date(),
             });
             this.logger.debug(`Health check passed for ${(0, monitor_util_1.maskMobile)(mobile)}`);
@@ -55566,8 +55610,13 @@ class BaseClientService {
             }
             processed.push(mobile);
             this.lastJoinServedAt.set(mobile, Date.now());
-            const isSupplyTurn = this.supplyMobiles.has(mobile);
+            const releaseLane = await this.acquireLane();
+            let isSupplyTurn = this.supplyMobiles.has(mobile);
             try {
+                if (this.joinChannelMap.get(mobile)?.length === 0) {
+                    await this.prepareJoinTurn(mobile);
+                    isSupplyTurn = this.supplyMobiles.has(mobile);
+                }
                 const channels = this.joinChannelMap.get(mobile);
                 if (!channels || channels.length === 0) {
                     this.removeFromJoinMap(mobile);
@@ -55709,6 +55758,7 @@ class BaseClientService {
             }
             finally {
                 await this.safeUnregisterClient(mobile);
+                releaseLane();
                 if (isSupplyTurn) {
                     const left = this.joinChannelMap.get(mobile)?.length ?? 0;
                     this.logger.log((0, channel_supply_1.formatSupplyLine)('joined', { pool: this.clientType, mobile, joined: joinCount, left }));
@@ -55723,6 +55773,7 @@ class BaseClientService {
         this.logger.log(`join-sweep kind=round pool=${this.clientType} picked=${keys.length} processed=${processed.length} ` +
             `byPhase=${this.formatJoinByPhase(processed)} joined=${round.joined} requested=${round.requested} failed=${round.failed} ` +
             `capped=${round.capped} budgetStop=${round.budgetStop} elapsedMin=${Math.round((Date.now() - roundStart) / 60000)} left=${this.joinChannelMap.size}`);
+        this.logSupplySummary('round');
     }
     async leaveChannelQueue() {
         if (this.isLeaveChannelProcessing) {
@@ -66542,6 +66593,7 @@ let ScheduledJobsService = ScheduledJobsService_1 = class ScheduledJobsService {
             await this.appService.rotateReadyBufferClients();
         });
         this.register('cms-buffer-join', '0 */3 * * *', () => this.appService.joinBufferClients());
+        this.register('cms-buffer-reconnect', '17 * * * *', () => this.appService.runBufferReconnectChecks());
         this.register('cms-analytics-health', '30 2 * * *', () => this.runAnalyticsHealth());
         this.register('cms-pool-snapshot', '3 * * * *', () => this.runPoolSnapshot());
         this.register('cms-payment-health', '0 9 * * *', () => this.runPaymentHealth());
@@ -66573,6 +66625,9 @@ let ScheduledJobsService = ScheduledJobsService_1 = class ScheduledJobsService {
         this.register('maintenance-promote-client-check', '43 4,10,16,22 * * *', () => this.maintenance.checkPromoteClients());
         this.register('maintenance-promote-client-join', '20 */3 * * *', async () => {
             await this.maintenance.preparePromoteClientJoin();
+        });
+        this.register('maintenance-promote-reconnect', '37 * * * *', async () => {
+            await this.maintenance.runPromoteReconnectChecks();
         });
         this.register('maintenance-promote-info-refresh', '25 0 * * *', async () => {
             if (new Date().getUTCDate() % 4 === 0) {
@@ -67012,6 +67067,9 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
     async rotateReadyPromoteClients() {
         this.logger.log('Evaluating one READY promote-client rotation outcome');
         return this.promoteClientService.rotateReadyPromoteClients();
+    }
+    async runPromoteReconnectChecks() {
+        await this.promoteClientService.runReconnectChecks();
     }
     async preparePromoteClientJoin() {
         this.logger.log('Starting UMS-owned promote-client join preparation');
