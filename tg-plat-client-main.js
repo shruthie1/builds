@@ -4964,20 +4964,25 @@ const RETIRED_TABLES = new Set(["cheat_flag"]);
  * 42703; insertBatch re-runs the same batch without them (no row lost) and turns them off for that
  * TABLE for this process (other tables keep theirs) with one warn line (stats().droppedV2 counts rows written without them).
  */
-/** payment_event's trailing nullable columns (2026-11-19 mobile, 2026-11-23 receipt), in table-list order. */
-const PAYMENT_EXTRA_COLUMNS = ["mobile", "utr", "txn_id", "payee_upi", "payee_name", "printed_at", "app", "proof_id"];
+/**
+ * payment_event's trailing nullable columns (2026-11-19 mobile, 2026-11-23 proof_id), in table-list order. The other
+ * 2026-11-23 receipt columns are no longer written (owner 2026-12-01, option B: the receipt lives in paymentProofs;
+ * analytics/upgrade-2026-12-01-drop-payment-receipt-columns.sql drops them). A spool line of an older build carries
+ * them in `x`; the replay takes only this table's own names, so it replays without them.
+ */
+const PAYMENT_EXTRA_COLUMNS = ["mobile", "proof_id"];
 const V2_EXTRA_COLUMNS = {
     promotion_send: ["pick_mode", "pick_reason", "pick_score_legacy", "pick_score_v2", "pick_rank_v2", "channel_state",
         "score_version", "arm", "survival_ms", "delete_reason"],
     conversion_event: ["mobile", "dm_ts"],
     // analytics/upgrade-2026-11-19-payment-mobile.sql: the mobile that counted the payer (fake mark / void read it).
-    // analytics/upgrade-2026-11-23-payment-receipt.sql: the receipt as read (reused-UTR audit). A 42703 on a receipt
-    // column drops only the receipt columns (V2_KEEP_LEVELS): `mobile` keeps writing.
+    // analytics/upgrade-2026-11-23-payment-receipt.sql: proof_id. A 42703 on it drops only proof_id (V2_KEEP_LEVELS):
+    // `mobile` keeps writing.
     payment_event: PAYMENT_EXTRA_COLUMNS,
 };
 /**
  * Partial fallbacks (Codex review 2026-11-27 #4): how many leading V2_EXTRA_COLUMNS may stay when a LATER one is
- * missing. payment_event: `mobile` (live since 2026-11-19) stays when a receipt column (2026-11-23) is missing. A table
+ * missing. payment_event: `mobile` (live since 2026-11-19) stays when proof_id (2026-11-23) is missing. A table
  * not listed here keeps all or none.
  */
 const V2_KEEP_LEVELS = { payment_event: [1] };
@@ -5635,8 +5640,7 @@ class AnalyticsSink {
             values: [
                 row.ts ?? new Date(this.opts.now()),
                 row.chatId, row.clientId, row.personaId, row.amount, row.source ?? null, row.mobile ?? null,
-                row.utr ?? null, row.txnId ?? null, row.payeeUpi ?? null, row.payeeName ?? null,
-                validDateOrNull(row.printedAt), row.app ?? null, row.proofId ?? null,
+                row.proofId ?? null,
             ],
         });
     }
@@ -6202,7 +6206,7 @@ class AnalyticsSink {
             return;
         this.v2KeepByTable.set(table, keep);
         const cols = V2_EXTRA_COLUMNS[table] ?? [];
-        const what = table === "payment_event" ? "receipt" : "later measurement";
+        const what = table === "payment_event" ? "proof_id" : "later measurement";
         this.log("warn", `[analytics] ${table} ${what} columns OFF until restart (${cols.slice(0, keep).join(", ")} kept; rows keep writing; apply ${V2_UPGRADE_FILES[table] ?? "the analytics upgrade that adds them"}): ${describe(err).slice(0, 300)}`);
     }
     /** Turns the daily_channel_reaction writer off for this process (once), with one warn line. */
@@ -66012,8 +66016,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "9e6e81631682e9748e1e0a80785512acc0e1255a" : 0;
-    const builtAt =  true ? "2026-12-02T03:37:33.705Z" : 0;
+    const sha =  true ? "306344ea0433fef2c729709c5a22e34638b223c9" : 0;
+    const builtAt =  true ? "2026-12-02T03:38:10.624Z" : 0;
     return { sha, builtAt };
 }
 
