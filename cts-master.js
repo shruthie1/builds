@@ -52947,7 +52947,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.BaseClientService = exports.RECONNECT_DUE_MS = exports.HEAL_DEFAULT_LIMIT = exports.BACKUP_LOGINS_PER_RUN = exports.performOrganicActivity = exports.calculateWarmupPriority = exports.getWarmupPhaseAction = exports.isAccountWarmingUp = exports.isAccountReady = exports.WarmupPhase = exports.ClientStatus = exports.NEW_LOGIN_SESSION = void 0;
+exports.BaseClientService = exports.RECONNECT_MAX_PER_RUN = exports.RECONNECT_DUE_MS = exports.HEAL_DEFAULT_LIMIT = exports.BACKUP_LOGINS_PER_RUN = exports.performOrganicActivity = exports.calculateWarmupPriority = exports.getWarmupPhaseAction = exports.isAccountWarmingUp = exports.isAccountReady = exports.WarmupPhase = exports.ClientStatus = exports.NEW_LOGIN_SESSION = void 0;
 exports.rotateAfterCursor = rotateAfterCursor;
 exports.reconnectQuota = reconnectQuota;
 const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
@@ -53015,7 +53015,8 @@ function rotateAfterCursor(docs, cursor) {
 }
 exports.HEAL_DEFAULT_LIMIT = 50;
 exports.RECONNECT_DUE_MS = 6 * 24 * 60 * 60 * 1000;
-function reconnectQuota(population, due, cap = pool_profile_1.HEALTH_CHECK_CONNECTIONS_PER_RUN) {
+exports.RECONNECT_MAX_PER_RUN = 7;
+function reconnectQuota(population, due, cap = exports.RECONNECT_MAX_PER_RUN) {
     return Math.min(cap, Math.max(Math.ceil(population / 144), Math.ceil(due / 12)));
 }
 class BaseClientService {
@@ -53222,8 +53223,8 @@ class BaseClientService {
         this.supplyMobiles = new Set();
         this.supplyRound = { join: 0, channels: 0, rejoin: 0, skips: {}, rejoinUse: new Map() };
         this.laneTail = Promise.resolve();
-        this.PERIODIC_HEALTH_CHECK_LIMIT = pool_profile_1.HEALTH_CHECK_CONNECTIONS_PER_RUN;
         this.HEALTH_CHECK_RETRY_AFTER_MS = 24 * 60 * 60 * 1000;
+        this.isReconnectCheckRunning = false;
         this.backupRecreating = new Set();
         this.BACKUP_RECREATE_DELAY_MS = 30_000;
         this.unverifiedLeaseTeardowns = new WeakSet();
@@ -54642,19 +54643,25 @@ class BaseClientService {
         return count > 0;
     }
     reconnectQuotaFor(population, due) {
-        return reconnectQuota(population, due, this.PERIODIC_HEALTH_CHECK_LIMIT);
+        return reconnectQuota(population, due);
     }
     async runReconnectChecks() {
         const mains = this.poolProfile.excludePrimaryMobiles ? await this.getPrimaryClientMobiles() : new Set();
         return this.runPeriodicHealthChecks(mains);
     }
     async runPeriodicHealthChecks(extraExcludedMobiles = []) {
+        if (this.isReconnectCheckRunning) {
+            this.logger.log(`reconnect-check kind=skip pool=${this.clientType} reason=running`);
+            return { population: 0, due: 0, quota: 0, connected: 0, skipped: 0 };
+        }
+        this.isReconnectCheckRunning = true;
         this.healthCheckBackupBudget = { left: exports.BACKUP_LOGINS_PER_RUN };
         try {
             return await this.runPeriodicHealthChecksInner(extraExcludedMobiles);
         }
         finally {
             this.healthCheckBackupBudget = undefined;
+            this.isReconnectCheckRunning = false;
         }
     }
     async runPeriodicHealthChecksInner(extraExcludedMobiles) {
