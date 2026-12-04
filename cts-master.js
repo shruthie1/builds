@@ -1642,6 +1642,7 @@ const utils_1 = __webpack_require__(/*! ./utils */ "./src/utils/index.ts");
 const bot_notice_1 = __webpack_require__(/*! ./utils/bot-notice */ "./src/utils/bot-notice.ts");
 const notice_batch_1 = __webpack_require__(/*! ./utils/notice-batch */ "./src/utils/notice-batch.ts");
 const channel_cycle_1 = __webpack_require__(/*! ./utils/channel-cycle */ "./src/utils/channel-cycle.ts");
+const base_client_service_1 = __webpack_require__(/*! ./components/shared/base-client.service */ "./src/components/shared/base-client.service.ts");
 const account_facet_read_1 = __webpack_require__(/*! ./components/shared/account-facet-read */ "./src/components/shared/account-facet-read.ts");
 const account_health_1 = __webpack_require__(/*! ./components/shared/account-health */ "./src/components/shared/account-health.ts");
 const channel_supply_1 = __webpack_require__(/*! ./components/shared/channel-supply */ "./src/components/shared/channel-supply.ts");
@@ -1745,7 +1746,7 @@ let AppService = AppService_1 = class AppService {
         await this.bufferClientService.joinchannelForBufferClients();
     }
     async runBufferReconnectChecks() {
-        await this.bufferClientService.runReconnectChecks();
+        await this.bufferClientService.runReconnectChecks(base_client_service_1.BUFFER_RECONNECT_RUN);
     }
     async updateBufferClientInfo() {
         try {
@@ -17585,12 +17586,12 @@ let ActiveChannelsService = ActiveChannelsService_1 = class ActiveChannelsServic
             throw this.handleError(error, 'Failed to search channels');
         }
     }
-    async getActiveChannels(limit = this.DEFAULT_LIMIT, skip = this.DEFAULT_SKIP, notIds = []) {
+    async getActiveChannels(limit = this.DEFAULT_LIMIT, skip = this.DEFAULT_SKIP, notIds = [], opts = {}) {
         try {
             if (limit <= 0)
                 return [];
             const queryLimit = Math.min(Math.max(limit * 3, limit), 100);
-            const query = this.buildJoinBaseQuery(notIds);
+            const query = this.buildJoinBaseQuery(notIds, opts);
             const prior = await this.channelIntelligenceReadService.getFleetPrior();
             const buildPipeline = (sortStages) => [
                 { $match: query },
@@ -17635,7 +17636,7 @@ let ActiveChannelsService = ActiveChannelsService_1 = class ActiveChannelsServic
             throw this.handleError(error, 'Failed to fetch active channels');
         }
     }
-    buildJoinBaseQuery(notIds) {
+    buildJoinBaseQuery(notIds, opts = {}) {
         const negativePattern = ActiveChannelsService_1.JOIN_NEGATIVE_KEYWORDS.join('|');
         return {
             $and: [
@@ -17662,6 +17663,7 @@ let ActiveChannelsService = ActiveChannelsService_1 = class ActiveChannelsServic
                     forbidden: { $ne: true },
                     private: { $ne: true },
                     broadcast: { $ne: true },
+                    ...(opts.excludeJoinRequestRequired ? { joinRequestRequired: { $ne: true } } : {}),
                 },
             ],
         };
@@ -24066,7 +24068,7 @@ let BufferClientService = BufferClientService_1 = class BufferClientService exte
     }
     async updateInfo() {
         const primaryClientMobiles = await this.getPrimaryClientMobiles();
-        await this.runPeriodicHealthChecks(primaryClientMobiles);
+        await this.runPeriodicHealthChecks(primaryClientMobiles, base_client_service_1.BUFFER_RECONNECT_RUN);
         await this.repairInUseMainBackups();
     }
     async joinchannelForBufferClients(skipExisting = true, clientId) {
@@ -25744,7 +25746,7 @@ let ChannelsService = ChannelsService_1 = class ChannelsService {
             query.participantsCount = range;
         return this.ChannelModel.find(query).exec();
     }
-    async getActiveChannels(limit = 50, skip = 0, notIds = []) {
+    async getActiveChannels(limit = 50, skip = 0, notIds = [], opts = {}) {
         if (limit <= 0)
             return [];
         const queryLimit = Math.min(Math.max(limit * 3, limit), 100);
@@ -25762,7 +25764,8 @@ let ChannelsService = ChannelsService_1 = class ChannelsService {
                     banned: { $ne: true },
                     forbidden: { $ne: true },
                     private: { $ne: true },
-                    broadcast: { $ne: true }
+                    broadcast: { $ne: true },
+                    ...(opts.excludeJoinRequestRequired ? { joinRequestRequired: { $ne: true } } : {}),
                 }
             ]
         };
@@ -48269,6 +48272,9 @@ let PromoteClientController = PromoteClientController_1 = class PromoteClientCon
     async createOrUpdate(mobile, updateClientDto) {
         return this.clientService.createOrUpdate(mobile, updateClientDto);
     }
+    async repairBackup(mobile, confirm) {
+        return this.clientService.repairBackupForMobile(mobile, { confirm: confirm === 'true' });
+    }
     async healDeadSessions(limit, dryRun) {
         const n = limit !== undefined && limit !== '' ? Number(limit) : undefined;
         const opts = { ...(n !== undefined && Number.isFinite(n) ? { limit: n } : {}), dryRun: dryRun === 'true' };
@@ -48476,6 +48482,19 @@ __decorate([
     __metadata("design:paramtypes", [String, update_promote_client_dto_1.UpdatePromoteClientDto]),
     __metadata("design:returntype", Promise)
 ], PromoteClientController.prototype, "createOrUpdate", null);
+__decorate([
+    (0, common_1.Post)('repairBackup/:mobile'),
+    (0, swagger_1.ApiOperation)({
+        summary: 'Fresh users backup for one promote client whose users rows are all expired',
+        description: 'Under the CMS lease: logs in a NEW key on the live pool session, revives the users row with it, checks it once (getMe, 2FA). confirm=true also confirms the new authorization from the pool session. Busy mobiles are skipped.'
+    }),
+    (0, swagger_1.ApiQuery)({ name: 'confirm', required: false, type: Boolean }),
+    __param(0, (0, common_1.Param)('mobile')),
+    __param(1, (0, common_1.Query)('confirm')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String, String]),
+    __metadata("design:returntype", Promise)
+], PromoteClientController.prototype, "repairBackup", null);
 __decorate([
     (0, common_1.Post)('healDeadSessions'),
     (0, swagger_1.ApiOperation)({
@@ -52947,7 +52966,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.BaseClientService = exports.RECONNECT_MAX_PER_RUN = exports.RECONNECT_DUE_MS = exports.HEAL_DEFAULT_LIMIT = exports.BACKUP_LOGINS_PER_RUN = exports.performOrganicActivity = exports.calculateWarmupPriority = exports.getWarmupPhaseAction = exports.isAccountWarmingUp = exports.isAccountReady = exports.WarmupPhase = exports.ClientStatus = exports.NEW_LOGIN_SESSION = void 0;
+exports.BaseClientService = exports.BUFFER_RECONNECT_RUN = exports.BUFFER_RECONNECT_TIME_LIMIT_MS = exports.BUFFER_RECONNECT_MAX_PER_RUN = exports.BUFFER_RECONNECT_WINDOW_HOURS = exports.RECONNECT_MAX_PER_RUN = exports.RECONNECT_DUE_MS = exports.HEAL_DEFAULT_LIMIT = exports.BACKUP_LOGINS_PER_RUN = exports.performOrganicActivity = exports.calculateWarmupPriority = exports.getWarmupPhaseAction = exports.isAccountWarmingUp = exports.isAccountReady = exports.WarmupPhase = exports.ClientStatus = exports.NEW_LOGIN_SESSION = void 0;
 exports.rotateAfterCursor = rotateAfterCursor;
 exports.reconnectQuota = reconnectQuota;
 const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
@@ -53016,9 +53035,17 @@ function rotateAfterCursor(docs, cursor) {
 exports.HEAL_DEFAULT_LIMIT = 50;
 exports.RECONNECT_DUE_MS = 6 * 24 * 60 * 60 * 1000;
 exports.RECONNECT_MAX_PER_RUN = 7;
-function reconnectQuota(population, due, cap = exports.RECONNECT_MAX_PER_RUN) {
-    return Math.min(cap, Math.max(Math.ceil(population / 144), Math.ceil(due / 12)));
+function reconnectQuota(population, due, cap = exports.RECONNECT_MAX_PER_RUN, windowHours = 1) {
+    return Math.min(cap, Math.max(Math.ceil((population * windowHours) / 144), Math.ceil((due * windowHours) / 12)));
 }
+exports.BUFFER_RECONNECT_WINDOW_HOURS = 4;
+exports.BUFFER_RECONNECT_MAX_PER_RUN = 80;
+exports.BUFFER_RECONNECT_TIME_LIMIT_MS = (3 * 60 + 50) * 60 * 1000;
+exports.BUFFER_RECONNECT_RUN = Object.freeze({
+    cap: exports.BUFFER_RECONNECT_MAX_PER_RUN,
+    windowHours: exports.BUFFER_RECONNECT_WINDOW_HOURS,
+    timeLimitMs: exports.BUFFER_RECONNECT_TIME_LIMIT_MS,
+});
 class BaseClientService {
     joinSweepCovers(running, pending) {
         return !running.clientId || running.clientId === pending.clientId;
@@ -53222,9 +53249,9 @@ class BaseClientService {
         this.supplyBackoffUntil = new Map();
         this.supplyMobiles = new Set();
         this.supplyRound = { join: 0, channels: 0, rejoin: 0, skips: {}, rejoinUse: new Map() };
+        this.backupExpiredWarnedAt = new Map();
         this.laneTail = Promise.resolve();
         this.HEALTH_CHECK_RETRY_AFTER_MS = 24 * 60 * 60 * 1000;
-        this.isReconnectCheckRunning = false;
         this.backupRecreating = new Set();
         this.BACKUP_RECREATE_DELAY_MS = 30_000;
         this.unverifiedLeaseTeardowns = new WeakSet();
@@ -53970,6 +53997,10 @@ class BaseClientService {
                 this.removeFromJoinMap(mobile);
                 return;
             }
+            if (await this.hasOnlyExpiredUsersRows(mobile)) {
+                this.removeFromJoinMap(mobile);
+                return;
+            }
             const phase = current.warmupPhase ?? this.joinCandidatePhase.get(mobile);
             if (phase)
                 this.joinCandidatePhase.set(mobile, phase);
@@ -54011,6 +54042,18 @@ class BaseClientService {
                 await this.deactivateClient(mobile, reason, { permanent: true });
             }
         }
+    }
+    async hasOnlyExpiredUsersRows(mobile) {
+        const rows = (await this.usersService.findByMobileAnyStatus(mobile)) ?? [];
+        if (rows.length === 0 || !rows.every((row) => row?.expired === true))
+            return false;
+        const now = Date.now();
+        const last = this.backupExpiredWarnedAt.get(mobile);
+        if (last === undefined || now - last >= this.ONE_DAY_MS) {
+            this.backupExpiredWarnedAt.set(mobile, now);
+            this.logger.warn(`users-session kind=backup_expired pool=${this.clientType} mobile=${(0, monitor_util_1.maskMobile)(mobile)} rows=${rows.length} action=skip_join_turn`);
+        }
+        return true;
     }
     async acquireLane() {
         let release;
@@ -54642,67 +54685,93 @@ class BaseClientService {
         const count = await this.model.countDocuments({ ...this.reconnectPopulationFilter([]), ...this.reconnectDueFilter(Date.now()), mobile });
         return count > 0;
     }
-    reconnectQuotaFor(population, due) {
-        return reconnectQuota(population, due);
+    reconnectQuotaFor(population, due, opts = {}) {
+        return reconnectQuota(population, due, opts.cap ?? exports.RECONNECT_MAX_PER_RUN, opts.windowHours ?? 1);
     }
-    async runReconnectChecks() {
+    async runReconnectChecks(opts = {}) {
         const mains = this.poolProfile.excludePrimaryMobiles ? await this.getPrimaryClientMobiles() : new Set();
-        return this.runPeriodicHealthChecks(mains);
+        return this.runPeriodicHealthChecks(mains, opts);
     }
-    async runPeriodicHealthChecks(extraExcludedMobiles = []) {
-        if (this.isReconnectCheckRunning) {
-            this.logger.log(`reconnect-check kind=skip pool=${this.clientType} reason=running`);
-            return { population: 0, due: 0, quota: 0, connected: 0, skipped: 0 };
-        }
-        this.isReconnectCheckRunning = true;
-        this.healthCheckBackupBudget = { left: exports.BACKUP_LOGINS_PER_RUN };
+    async runPeriodicHealthChecks(extraExcludedMobiles = [], opts = {}) {
+        const startedAt = Date.now();
+        const previous = this.currentReconnectRun;
+        const abort = new AbortController();
+        let finish;
+        const done = new Promise((resolve) => { finish = resolve; });
+        this.currentReconnectRun = { abort, done };
+        const backupBudget = { left: exports.BACKUP_LOGINS_PER_RUN };
+        const stats = { population: 0, due: 0, quota: 0, connected: 0, failed: 0, skipped: 0, oldestLastConnect: undefined };
+        let reason = 'error';
         try {
-            return await this.runPeriodicHealthChecksInner(extraExcludedMobiles);
+            if (previous) {
+                previous.abort.abort();
+                await previous.done;
+            }
+            reason = await this.runPeriodicHealthChecksInner(Array.from(extraExcludedMobiles), opts, abort.signal, startedAt, backupBudget, stats);
+            const { oldestLastConnect: _oldest, ...counts } = stats;
+            return { ...counts, elapsedMs: Date.now() - startedAt, reason };
         }
         finally {
-            this.healthCheckBackupBudget = undefined;
-            this.isReconnectCheckRunning = false;
+            if (this.currentReconnectRun?.abort === abort)
+                this.currentReconnectRun = undefined;
+            const oldestDays = stats.oldestLastConnect === undefined
+                ? 'none'
+                : stats.oldestLastConnect === 0 ? 'never' : ((Date.now() - stats.oldestLastConnect) / this.ONE_DAY_MS).toFixed(1);
+            this.logger.log(`reconnect-check kind=run pool=${this.clientType} population=${stats.population} due=${stats.due} quota=${stats.quota} ` +
+                `connected=${stats.connected} failed=${stats.failed} skipped=${stats.skipped} oldestDays=${oldestDays} ` +
+                `elapsedS=${Math.round((Date.now() - startedAt) / 1000)} reason=${reason}`);
+            finish();
         }
     }
-    async runPeriodicHealthChecksInner(extraExcludedMobiles) {
-        const excluded = Array.from(extraExcludedMobiles);
+    async runPeriodicHealthChecksInner(excluded, opts, signal, startedAt, backupBudget, stats) {
+        const deadline = opts.timeLimitMs !== undefined ? startedAt + opts.timeLimitMs : Infinity;
+        const stopNow = () => signal.aborted ? 'superseded' : Date.now() >= deadline ? 'time_limit' : undefined;
+        let stop = stopNow();
+        if (stop)
+            return stop;
         const { population, due } = await this.selectReconnectCandidates(excluded);
-        const quota = this.reconnectQuotaFor(population, due.length);
-        let connected = 0;
-        let skipped = 0;
+        stats.population = population;
+        stats.due = due.length;
+        stats.quota = this.reconnectQuotaFor(population, due.length, opts);
+        const oldest = due[0];
+        stats.oldestLastConnect = oldest
+            ? Math.max(client_helper_utils_1.ClientHelperUtils.getTimestamp(oldest.lastConnectedAt) || 0, client_helper_utils_1.ClientHelperUtils.getTimestamp(oldest.lastChecked) || 0, client_helper_utils_1.ClientHelperUtils.getTimestamp(oldest.organicActivityAt) || 0)
+            : undefined;
         for (const doc of due) {
-            if (connected >= quota)
-                break;
-            if (connected + skipped > 0) {
+            if (stats.connected + stats.failed >= stats.quota)
+                return 'quota';
+            if (stats.connected + stats.failed + stats.skipped > 0) {
                 await (0, Helpers_1.sleep)(client_helper_utils_1.ClientHelperUtils.gaussianRandom(16000, 2500, 12000, 20000));
             }
+            stop = stopNow();
+            if (stop)
+                return stop;
             const releaseLane = await this.acquireLane();
             try {
+                stop = stopNow();
+                if (stop)
+                    return stop;
                 if (this.getReconnectBusyMobiles().has(doc.mobile)) {
-                    skipped++;
+                    stats.skipped++;
                     continue;
                 }
                 if (!(await this.isReconnectStillDue(doc.mobile, excluded))) {
-                    skipped++;
+                    stats.skipped++;
                     continue;
                 }
-                const result = await this.runHealthCheck(doc.mobile);
-                if (result.performed)
-                    connected++;
+                const result = await this.runHealthCheck(doc.mobile, { backupBudget });
+                if (!result.performed)
+                    stats.skipped++;
+                else if (result.passed)
+                    stats.connected++;
                 else
-                    skipped++;
+                    stats.failed++;
             }
             finally {
                 releaseLane();
             }
         }
-        const oldest = due[0];
-        const oldestDays = oldest
-            ? ((Date.now() - Math.max(client_helper_utils_1.ClientHelperUtils.getTimestamp(oldest.lastConnectedAt) || 0, client_helper_utils_1.ClientHelperUtils.getTimestamp(oldest.lastChecked) || 0, client_helper_utils_1.ClientHelperUtils.getTimestamp(oldest.organicActivityAt) || 0)) / this.ONE_DAY_MS)
-            : 0;
-        this.logger.log(`reconnect-check kind=run pool=${this.clientType} population=${population} due=${due.length} quota=${quota} ` +
-            `connected=${connected} skipped=${skipped} oldestDays=${oldest && oldestDays < 10_000 ? oldestDays.toFixed(1) : (oldest ? 'never' : 'none')}`);
-        return { population, due: due.length, quota, connected, skipped };
+        return stats.connected + stats.failed >= stats.quota ? 'quota' : 'list_end';
     }
     async performHealthCheck(mobile, lastChecked, now) {
         const healthCheckIntervalDays = client_helper_utils_1.ClientHelperUtils.gaussianRandom(7, 1.5, 4, 10);
@@ -54774,7 +54843,7 @@ class BaseClientService {
             });
             this.logger.debug(`Health check passed for ${(0, monitor_util_1.maskMobile)(mobile)}`);
             if (poolSession && telegramClient?.client)
-                await this.ensureBackupOnPoolClient(mobile, poolSession, telegramClient.client);
+                await this.ensureBackupOnPoolClient(mobile, poolSession, telegramClient.client, opts.backupBudget);
             await (0, Helpers_1.sleep)(5000);
             return { passed: true, performed: true, reason: poolSession ? 'pool_session_ok' : 'users_session_ok' };
         }
@@ -54800,9 +54869,9 @@ class BaseClientService {
             await this.endPoolLease(lease?.lease, !connection_manager_1.connectionManager.takeTeardownFailure?.(mobile), mobile);
         }
     }
-    async ensureBackupOnPoolClient(mobile, poolSession, poolClient) {
+    async ensureBackupOnPoolClient(mobile, poolSession, poolClient, budget) {
         try {
-            const result = await this.repairExpiredBackup(mobile, poolSession, poolClient, this.healthCheckBackupBudget ? { budget: this.healthCheckBackupBudget } : {});
+            const result = await this.repairExpiredBackup(mobile, poolSession, poolClient, budget ? { budget } : {});
             if (result !== 'repaired' && result !== 'none_needed')
                 this.logger.warn(`users-session kind=backup_retry_needed mobile=${(0, monitor_util_1.maskMobile)(mobile)} reason=${result}`);
         }
@@ -55552,10 +55621,14 @@ class BaseClientService {
         const pending = await this.getPendingJoinRequestChannelIds(mobile);
         this.joinPendingSkipped += pending.length;
         const notIds = pending.length ? Array.from(new Set([...excludedIds, ...pending])) : excludedIds;
+        const selectOpts = { excludeJoinRequestRequired: this.skipsApprovalOnlyChannels() };
         const result = currentChannels < 220
-            ? await this.activeChannelsService.getActiveChannels(capped, 0, notIds)
-            : await this.channelsService.getActiveChannels(capped, 0, notIds);
+            ? await this.activeChannelsService.getActiveChannels(capped, 0, notIds, selectOpts)
+            : await this.channelsService.getActiveChannels(capped, 0, notIds, selectOpts);
         return this.orderInstantJoinFirst(result);
+    }
+    skipsApprovalOnlyChannels() {
+        return this.clientType === 'buffer';
     }
     orderInstantJoinFirst(channels) {
         if (!Array.isArray(channels))
@@ -55646,6 +55719,11 @@ class BaseClientService {
                         activeChannel = await this.activeChannelsService.findOne(currentChannel.channelId);
                     }
                     catch { }
+                    if (!isSupplyTurn && this.skipsApprovalOnlyChannels()
+                        && (currentChannel.joinRequestRequired === true || activeChannel?.joinRequestRequired === true)) {
+                        this.logger.debug(`Skipping approval-only channel ${currentChannel.channelId || currentChannel.username || 'unknown'} for ${(0, monitor_util_1.maskMobile)(mobile)}`);
+                        continue;
+                    }
                     if (activeChannel && !this.isJoinableChannelCandidate(activeChannel)) {
                         this.logger.debug(`Skipping unsafe active channel ${currentChannel.channelId}`);
                         await (0, Helpers_1.sleep)(5000 + Math.random() * 3000);
@@ -66600,7 +66678,7 @@ let ScheduledJobsService = ScheduledJobsService_1 = class ScheduledJobsService {
             await this.appService.rotateReadyBufferClients();
         });
         this.register('cms-buffer-join', '0 */3 * * *', () => this.appService.joinBufferClients());
-        this.register('cms-buffer-reconnect', '17 * * * *', () => this.appService.runBufferReconnectChecks());
+        this.register('cms-buffer-reconnect', '17 */4 * * *', () => this.appService.runBufferReconnectChecks());
         this.register('cms-analytics-health', '30 2 * * *', () => this.runAnalyticsHealth());
         this.register('cms-pool-snapshot', '3 * * * *', () => this.runPoolSnapshot());
         this.register('cms-payment-health', '0 9 * * *', () => this.runPaymentHealth());
