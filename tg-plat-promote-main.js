@@ -20896,6 +20896,29 @@ function shouldReplace(options) {
 
 /***/ },
 
+/***/ "../../packages/tg-core/src/account-health/account-signal.ts"
+/*!*******************************************************************!*\
+  !*** ../../packages/tg-core/src/account-health/account-signal.ts ***!
+  \*******************************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   accountSignalLine: () => (/* binding */ accountSignalLine)
+/* harmony export */ });
+/* harmony import */ var _utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
+
+const clean = (value) => String(value ?? '-').replace(/\s+/g, '_').slice(0, 60) || '-';
+function accountSignalLine(kind, mobile, fields = {}) {
+    const parts = [`account-signal kind=${kind}`, `mobile=${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__.maskMobile)(mobile)}`];
+    for (const [key, value] of Object.entries(fields))
+        parts.push(`${key}=${clean(value)}`);
+    return parts.join(' ');
+}
+
+
+/***/ },
+
 /***/ "../../packages/tg-core/src/account-health/pace.ts"
 /*!*********************************************************!*\
   !*** ../../packages/tg-core/src/account-health/pace.ts ***!
@@ -35162,7 +35185,9 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   ACCOUNT_HEALTH_SPAM_STATUSES: () => (/* binding */ ACCOUNT_HEALTH_SPAM_STATUSES),
 /* harmony export */   ACCOUNT_HEALTH_VERSION: () => (/* binding */ ACCOUNT_HEALTH_VERSION),
 /* harmony export */   AccountHealthRepository: () => (/* binding */ AccountHealthRepository),
-/* harmony export */   buildAccountHealthWrite: () => (/* binding */ buildAccountHealthWrite)
+/* harmony export */   SPAM_NOTICE_KEEP: () => (/* binding */ SPAM_NOTICE_KEEP),
+/* harmony export */   buildAccountHealthWrite: () => (/* binding */ buildAccountHealthWrite),
+/* harmony export */   buildSpamNoticePush: () => (/* binding */ buildSpamNoticePush)
 /* harmony export */ });
 /* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
 /* harmony import */ var _tg_core_utils_mongo_errors__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! @tg/core/utils/mongo-errors */ "../../packages/tg-core/src/utils/mongo-errors.ts");
@@ -35285,6 +35310,33 @@ function withDeadline(promise, ms, label) {
     });
     return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
+/**
+ * SpamBot notice history (account-signal, owner 2026-12-06): every SpamBot message a tg-aut main receives, appended to
+ * `spamNotices` on the account's EXISTING accountHealth doc, newest last, capped at SPAM_NOTICE_KEEP. The verdict
+ * fields above keep only the latest verdict; this keeps the sequence so a revocation cluster can be read back.
+ * Not part of the CMS MIRROR (no CMS writer or reader). No upsert: a doc without a verdict would read as "verdict
+ * missing" to promote selection, so a notice for a mobile with no accountHealth doc is dropped (matched 0).
+ * Never read by any decision path.
+ */
+const SPAM_NOTICE_KEEP = 30;
+const NOTICE_CLASSES = new Set(['released', 'healthy', 'harsh-warning', 'other']);
+/** The $push for one notice; null when there is nothing valid to write. */
+function buildSpamNoticePush(input) {
+    const mobile = normalizeAccountHealthMobile(input?.mobile);
+    const by = cleanString(input?.by, 60);
+    const at = toDate(input?.at);
+    if (!mobile || !by || !at)
+        return null;
+    const notice = {
+        at,
+        cls: typeof input.cls === 'string' && NOTICE_CLASSES.has(input.cls) ? input.cls : 'other',
+        reported: input.reported === true,
+        limitedUntil: toDate(input.limitedUntil),
+        msgId: typeof input.msgId === 'number' && Number.isFinite(input.msgId) ? input.msgId : null,
+        by,
+    };
+    return { filter: { _id: mobile }, update: { $push: { spamNotices: { $each: [notice], $slice: -SPAM_NOTICE_KEEP } } } };
+}
 class AccountHealthRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_2__.BaseRepository {
     constructor() {
         super(...arguments);
@@ -35323,6 +35375,27 @@ class AccountHealthRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
             catch { /* a broken logger must not throw either */ }
             return 'failed';
         }
+    }
+    /** Appends one SpamBot notice (see buildSpamNoticePush). Never throws; false when not written. */
+    async pushSpamNotice(input, options = {}) {
+        try {
+            const write = buildSpamNoticePush(input);
+            if (!write)
+                return false;
+            const maxTimeMS = options.deadlineMs ?? ACCOUNT_HEALTH_DEADLINE_MS;
+            const result = (await withDeadline(Promise.resolve().then(() => this.collection.updateOne(write.filter, write.update, { maxTimeMS })), maxTimeMS, `${ACCOUNT_HEALTH_COLLECTION}.pushSpamNotice`));
+            return (result?.matchedCount ?? 0) > 0;
+        }
+        catch (error) {
+            try {
+                this.logger.warn(`[${this.collectionName}] spam notice for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__.maskMobile)(String(input?.mobile ?? ''))} not recorded: ${(0,_connection__WEBPACK_IMPORTED_MODULE_3__.describeError)(error)}`);
+            }
+            catch { /* a broken logger must not throw either */ }
+            return false;
+        }
+    }
+    pushSpamNoticeSoon(input) {
+        void this.pushSpamNotice(input).catch(() => undefined);
     }
     /** Fire-and-forget form for producers: returns immediately, never rejects. */
     recordSoon(input, options = {}) {
@@ -40656,6 +40729,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   ReplyFailuresRepository: () => (/* reexport safe */ _collections_reply_failures_repository__WEBPACK_IMPORTED_MODULE_10__.ReplyFailuresRepository),
 /* harmony export */   RepositoryContainer: () => (/* reexport safe */ _repositories__WEBPACK_IMPORTED_MODULE_18__.RepositoryContainer),
 /* harmony export */   SELECTION_READ_DEADLINE_MS: () => (/* reexport safe */ _collections_promote_repository__WEBPACK_IMPORTED_MODULE_7__.SELECTION_READ_DEADLINE_MS),
+/* harmony export */   SPAM_NOTICE_KEEP: () => (/* reexport safe */ _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_16__.SPAM_NOTICE_KEEP),
 /* harmony export */   StatsRepository: () => (/* reexport safe */ _collections_stats_repository__WEBPACK_IMPORTED_MODULE_9__.StatsRepository),
 /* harmony export */   USER_DATA_DEFAULTS: () => (/* reexport safe */ _collections_user_data_repository__WEBPACK_IMPORTED_MODULE_3__.USER_DATA_DEFAULTS),
 /* harmony export */   USER_DATA_RESET_FIELDS: () => (/* reexport safe */ _collections_user_data_repository__WEBPACK_IMPORTED_MODULE_3__.USER_DATA_RESET_FIELDS),
@@ -40668,6 +40742,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildAccountHealthWrite: () => (/* reexport safe */ _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_16__.buildAccountHealthWrite),
 /* harmony export */   buildAccountRoleEvent: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_15__.buildAccountRoleEvent),
 /* harmony export */   buildLiveChannelUpsert: () => (/* reexport safe */ _collections_channels_repository__WEBPACK_IMPORTED_MODULE_6__.buildLiveChannelUpsert),
+/* harmony export */   buildSpamNoticePush: () => (/* reexport safe */ _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_16__.buildSpamNoticePush),
 /* harmony export */   canonicalPromoteMobile: () => (/* reexport safe */ _collections_promote_repository__WEBPACK_IMPORTED_MODULE_7__.canonicalPromoteMobile),
 /* harmony export */   classifyRoleEventReason: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_15__.classifyRoleEventReason),
 /* harmony export */   createChannelsStore: () => (/* reexport safe */ _collections_channels_repository__WEBPACK_IMPORTED_MODULE_6__.createChannelsStore),
@@ -46322,11 +46397,13 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   todayCount: () => (/* binding */ todayCount)
 /* harmony export */ });
 /* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
-/* harmony import */ var _errors_error_policy__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../errors/error-policy */ "../../packages/tg-parked/src/errors/error-policy.ts");
-/* harmony import */ var _constants__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../constants */ "../../packages/tg-parked/src/constants.ts");
-/* harmony import */ var _session_parked_session__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ../session/parked-session */ "../../packages/tg-parked/src/session/parked-session.ts");
-/* harmony import */ var _pass_context__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ./pass-context */ "../../packages/tg-parked/src/run/pass-context.ts");
-/* harmony import */ var _pass_guard__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ./pass-guard */ "../../packages/tg-parked/src/run/pass-guard.ts");
+/* harmony import */ var _tg_core_account_health_account_signal__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! @tg/core/account-health/account-signal */ "../../packages/tg-core/src/account-health/account-signal.ts");
+/* harmony import */ var _errors_error_policy__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../errors/error-policy */ "../../packages/tg-parked/src/errors/error-policy.ts");
+/* harmony import */ var _constants__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ../constants */ "../../packages/tg-parked/src/constants.ts");
+/* harmony import */ var _session_parked_session__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ../session/parked-session */ "../../packages/tg-parked/src/session/parked-session.ts");
+/* harmony import */ var _pass_context__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ./pass-context */ "../../packages/tg-parked/src/run/pass-context.ts");
+/* harmony import */ var _pass_guard__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ./pass-guard */ "../../packages/tg-parked/src/run/pass-guard.ts");
+
 
 
 
@@ -46339,9 +46416,9 @@ function abortOutcome(reason) {
 }
 /** Round 3 (lease tail): the started renewer of this pass's parked lease (pass-guard.ts LeaseRenewer). */
 function startLeaseRenewer(deps, mobile, fence, acquiredAtMs) {
-    const renewer = new _pass_guard__WEBPACK_IMPORTED_MODULE_5__.LeaseRenewer({
+    const renewer = new _pass_guard__WEBPACK_IMPORTED_MODULE_6__.LeaseRenewer({
         store: deps.stores.leases, mobile, owner: deps.owner, fence, acquiredAtMs, leaseTtlMs: deps.limits.leaseTtlMs,
-        now: deps.now, logger: deps.logger, timers: deps.timers, callTimeoutMs: deps.limits.storeTimeoutMs ?? _constants__WEBPACK_IMPORTED_MODULE_2__.STORE_TIMEOUT_MS,
+        now: deps.now, logger: deps.logger, timers: deps.timers, callTimeoutMs: deps.limits.storeTimeoutMs ?? _constants__WEBPACK_IMPORTED_MODULE_3__.STORE_TIMEOUT_MS,
     });
     renewer.start();
     return renewer;
@@ -46353,13 +46430,13 @@ function startLeaseRenewer(deps, mobile, fence, acquiredAtMs) {
  */
 async function killSwitchOffUnderLease(deps, ep, guard, result) {
     try {
-        if (await guard.race((0,_pass_context__WEBPACK_IMPORTED_MODULE_4__.storeCall)(deps, deps.stores.control.isEnabled(ep.app, ep.clientId), 'control')))
+        if (await guard.race((0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.storeCall)(deps, deps.stores.control.isEnabled(ep.app, ep.clientId), 'control')))
             return false;
         result.outcome = 'disabled';
     }
     catch (error) {
-        result.outcome = (0,_pass_guard__WEBPACK_IMPORTED_MODULE_5__.isPassAborted)(error) ? abortOutcome(error.reason) : 'transient';
-        result.error = `control: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_4__.describeError)(error)}`;
+        result.outcome = (0,_pass_guard__WEBPACK_IMPORTED_MODULE_6__.isPassAborted)(error) ? abortOutcome(error.reason) : 'transient';
+        result.error = `control: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.describeError)(error)}`;
     }
     return true;
 }
@@ -46367,20 +46444,20 @@ function todayCount(counter, today) {
     return counter && counter.day === today && Number.isFinite(counter.n) ? counter.n : 0;
 }
 async function classifyPassError(deps, ep, facts, error, result) {
-    const cls = (0,_errors_error_policy__WEBPACK_IMPORTED_MODULE_1__.classifyParkedError)(error);
-    result.error = (0,_pass_context__WEBPACK_IMPORTED_MODULE_4__.describeError)(error);
+    const cls = (0,_errors_error_policy__WEBPACK_IMPORTED_MODULE_2__.classifyParkedError)(error);
+    result.error = (0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.describeError)(error);
     switch (cls.kind) {
         case 'flood': {
-            const backoff = (0,_errors_error_policy__WEBPACK_IMPORTED_MODULE_1__.floodBackoffMs)(cls.waitS, facts.floodCount, deps.random());
+            const backoff = (0,_errors_error_policy__WEBPACK_IMPORTED_MODULE_2__.floodBackoffMs)(cls.waitS, facts.floodCount, deps.random());
             try {
-                const state = await (0,_pass_context__WEBPACK_IMPORTED_MODULE_4__.storeCall)(deps, deps.stores.leases.recordFlood(ep.mobile, backoff), 'recordFlood');
+                const state = await (0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.storeCall)(deps, deps.stores.leases.recordFlood(ep.mobile, backoff), 'recordFlood');
                 result.floodCount = state.floodCount;
                 result.floodUntilMs = state.floodUntil ? state.floodUntil.getTime() : deps.now() + backoff;
             }
             catch (storeError) {
                 // Review 5: the per-mobile flood state is unwritten. The episode carries it (floodPending) and the
                 // next pass connects nothing until the write succeeds.
-                deps.logger.warn(`[parked] recordFlood failed for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__.maskMobile)(ep.mobile)}: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_4__.describeError)(storeError)}; holding connects until it is written`);
+                deps.logger.warn(`[parked] recordFlood failed for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__.maskMobile)(ep.mobile)}: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.describeError)(storeError)}; holding connects until it is written`);
                 result.floodCount = facts.floodCount + 1;
                 result.floodUntilMs = deps.now() + backoff;
                 result.floodPending = { untilMs: result.floodUntilMs };
@@ -46389,11 +46466,16 @@ async function classifyPassError(deps, ep, facts, error, result) {
             return;
         }
         case 'peer_flood':
-            await (0,_pass_context__WEBPACK_IMPORTED_MODULE_4__.storeCall)(deps, deps.stores.leases.recordPeerFlood(ep.mobile), 'recordPeerFlood').catch((e) => deps.logger.warn(`[parked] recordPeerFlood failed: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_4__.describeError)(e)}`));
+            // account-signal (owner 2026-12-06): log only; accountLeases.peerFloodAt below stays the store.
+            try {
+                deps.logger.info((0,_tg_core_account_health_account_signal__WEBPACK_IMPORTED_MODULE_1__.accountSignalLine)('peer_flood', ep.mobile, { client: deps.adapter.clientId, path: 'parked', app: deps.adapter.app }));
+            }
+            catch { /* a log failure never changes the outcome */ }
+            await (0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.storeCall)(deps, deps.stores.leases.recordPeerFlood(ep.mobile), 'recordPeerFlood').catch((e) => deps.logger.warn(`[parked] recordPeerFlood failed: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.describeError)(e)}`));
             result.outcome = 'peer_flood';
             return;
         case 'permanent':
-            await (deps.adapter.onPermanentError?.(ep.mobile, cls.code, result.error) ?? Promise.resolve()).catch((e) => deps.logger.warn(`[parked] onPermanentError failed: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_4__.describeError)(e)}`));
+            await (deps.adapter.onPermanentError?.(ep.mobile, cls.code, result.error) ?? Promise.resolve()).catch((e) => deps.logger.warn(`[parked] onPermanentError failed: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.describeError)(e)}`));
             result.outcome = 'permanent';
             return;
         case 'rpc_denied':
@@ -46422,8 +46504,8 @@ class ClientHolder {
             return Promise.resolve();
         this.noteLateConnect();
         if (!this.disposing) {
-            this.disposing = (0,_session_parked_session__WEBPACK_IMPORTED_MODULE_3__.disposeParkedSession)(this.client, this.mobile, this.deps.session)
-                .catch((e) => this.deps.logger.warn(`[parked] dispose failed: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_4__.describeError)(e)}`));
+            this.disposing = (0,_session_parked_session__WEBPACK_IMPORTED_MODULE_4__.disposeParkedSession)(this.client, this.mobile, this.deps.session)
+                .catch((e) => this.deps.logger.warn(`[parked] dispose failed: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.describeError)(e)}`));
         }
         return this.disposing;
     }
@@ -46442,7 +46524,7 @@ class ClientHolder {
     noteLateConnect() {
         if (!this.client)
             return;
-        if ((this.connecting && !this.connectSettled) || (0,_session_parked_session__WEBPACK_IMPORTED_MODULE_3__.isSenderReconnecting)(this.client))
+        if ((this.connecting && !this.connectSettled) || (0,_session_parked_session__WEBPACK_IMPORTED_MODULE_4__.isSenderReconnecting)(this.client))
             this.lateConnect = true;
     }
     /**
@@ -46452,7 +46534,7 @@ class ClientHolder {
      * (capped at connectSettleMs) and for any GramJS reconnect, then force-close whatever it left open.
      */
     async settleLateConnect() {
-        const capMs = this.deps.limits.connectSettleMs ?? _constants__WEBPACK_IMPORTED_MODULE_2__.CONNECT_SETTLE_MS;
+        const capMs = this.deps.limits.connectSettleMs ?? _constants__WEBPACK_IMPORTED_MODULE_3__.CONNECT_SETTLE_MS;
         const giveUpAt = Date.now() + capMs;
         const wait = (ms) => new Promise((resolve) => {
             const t = setTimeout(resolve, Math.max(0, ms));
@@ -46473,12 +46555,12 @@ class ClientHolder {
         if (this.connecting && !this.connectSettled) {
             await Promise.race([this.connecting.then(() => undefined, () => undefined), wait(capMs)]);
         }
-        while ((0,_session_parked_session__WEBPACK_IMPORTED_MODULE_3__.isSenderReconnecting)(client) && Date.now() < giveUpAt)
+        while ((0,_session_parked_session__WEBPACK_IMPORTED_MODULE_4__.isSenderReconnecting)(client) && Date.now() < giveUpAt)
             await wait(Math.min(100, giveUpAt - Date.now()));
-        if (!this.connectSettled || (0,_session_parked_session__WEBPACK_IMPORTED_MODULE_3__.isSenderReconnecting)(client)) {
+        if (!this.connectSettled || (0,_session_parked_session__WEBPACK_IMPORTED_MODULE_4__.isSenderReconnecting)(client)) {
             this.deps.logger.warn(`[parked] connect on ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__.maskMobile)(this.mobile)} still in flight after ${capMs} ms; force-closing and releasing the lease`);
         }
-        await (0,_session_parked_session__WEBPACK_IMPORTED_MODULE_3__.forceCloseParkedSession)(client, this.mobile, this.deps.session);
+        await (0,_session_parked_session__WEBPACK_IMPORTED_MODULE_4__.forceCloseParkedSession)(client, this.mobile, this.deps.session);
     }
 }
 /** Review 5: write a flood the previous pass could not record. Returns false when it still cannot be written. */
@@ -46487,7 +46569,7 @@ async function settlePendingFlood(deps, ep, result, nowMs) {
     if (!pending)
         return true;
     try {
-        const state = await (0,_pass_context__WEBPACK_IMPORTED_MODULE_4__.storeCall)(deps, deps.stores.leases.recordFlood(ep.mobile, Math.max(0, pending.untilMs - nowMs)), 'recordFlood(pending)');
+        const state = await (0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.storeCall)(deps, deps.stores.leases.recordFlood(ep.mobile, Math.max(0, pending.untilMs - nowMs)), 'recordFlood(pending)');
         result.floodPending = null;
         result.floodCount = state.floodCount;
         return true;
@@ -46496,7 +46578,7 @@ async function settlePendingFlood(deps, ep, result, nowMs) {
         result.outcome = 'flood_wait';
         result.floodPending = pending;
         result.floodUntilMs = pending.untilMs > nowMs ? pending.untilMs : null;
-        result.error = `pending flood not written: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_4__.describeError)(error)}`;
+        result.error = `pending flood not written: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.describeError)(error)}`;
         return false;
     }
 }
@@ -55434,8 +55516,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "306344ea0433fef2c729709c5a22e34638b223c9" : 0;
-    const builtAt =  true ? "2026-12-02T03:38:03.030Z" : 0;
+    const sha =  true ? "86e029e0db3a69e305aa4ce815386df2a8473abc" : 0;
+    const builtAt =  true ? "2026-12-06T17:22:53.243Z" : 0;
     return { sha, builtAt };
 }
 
