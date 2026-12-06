@@ -25737,6 +25737,30 @@ function shouldReplace(options) {
 
 /***/ },
 
+/***/ "../../packages/tg-core/src/account-health/account-signal.ts"
+/*!*******************************************************************!*\
+  !*** ../../packages/tg-core/src/account-health/account-signal.ts ***!
+  \*******************************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   accountSignalLine: () => (/* binding */ accountSignalLine)
+/* harmony export */ });
+/* harmony import */ var _utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
+
+const clean = (value) => String(value ?? '-').replace(/\s+/g, '_').slice(0, 60) || '-';
+function accountSignalLine(kind, mobile, fields = {}) {
+    const parts = [`account-signal kind=${kind}`, `mobile=${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__.maskMobile)(mobile)}`];
+    for (const [key, value] of Object.entries(fields))
+        parts.push(`${key}=${clean(value)}`);
+    return parts.join(' ');
+}
+
+
+/***/ },
+
 /***/ "../../packages/tg-core/src/account-health/classify.ts"
 /*!*************************************************************!*\
   !*** ../../packages/tg-core/src/account-health/classify.ts ***!
@@ -26388,6 +26412,36 @@ function unit(value) {
     if (!Number.isFinite(value))
         return 0;
     return Math.max(0, Math.min(0.999999, value));
+}
+
+
+/***/ },
+
+/***/ "../../packages/tg-core/src/account-health/spam-notice.ts"
+/*!****************************************************************!*\
+  !*** ../../packages/tg-core/src/account-health/spam-notice.ts ***!
+  \****************************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   SPAMBOT_REPORTED_PHRASES: () => (/* binding */ SPAMBOT_REPORTED_PHRASES),
+/* harmony export */   spamNoticeFacts: () => (/* binding */ spamNoticeFacts)
+/* harmony export */ });
+/* harmony import */ var _telegram_utils_spam_bot_probe__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../telegram-utils/spam-bot-probe */ "../../packages/tg-core/src/telegram-utils/spam-bot-probe.ts");
+
+/** account-signal spambot_notice facts (see account-signal.ts). Kept apart so account-signal.ts stays import-light. */
+/** SpamBot says users reported the account ("found your messages annoying and forwarded them to our moderators"). */
+const SPAMBOT_REPORTED_PHRASES = ['annoying', 'forwarded them to our team', 'users reported', 'reports from users'];
+/** The facts kept for one SpamBot message: the existing classifier's class, the report wording, the readable end date. */
+function spamNoticeFacts(text, now = new Date()) {
+    const normalized = (0,_telegram_utils_spam_bot_probe__WEBPACK_IMPORTED_MODULE_0__.normalizeSpamBotText)(text);
+    return {
+        cls: (0,_telegram_utils_spam_bot_probe__WEBPACK_IMPORTED_MODULE_0__.classifySpamBotMessage)(text),
+        reported: SPAMBOT_REPORTED_PHRASES.some((p) => normalized.includes(p)),
+        limitedUntil: (0,_telegram_utils_spam_bot_probe__WEBPACK_IMPORTED_MODULE_0__.describeSpamBotReply)(text, now).limitedUntil,
+    };
 }
 
 
@@ -41772,7 +41826,9 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   ACCOUNT_HEALTH_SPAM_STATUSES: () => (/* binding */ ACCOUNT_HEALTH_SPAM_STATUSES),
 /* harmony export */   ACCOUNT_HEALTH_VERSION: () => (/* binding */ ACCOUNT_HEALTH_VERSION),
 /* harmony export */   AccountHealthRepository: () => (/* binding */ AccountHealthRepository),
-/* harmony export */   buildAccountHealthWrite: () => (/* binding */ buildAccountHealthWrite)
+/* harmony export */   SPAM_NOTICE_KEEP: () => (/* binding */ SPAM_NOTICE_KEEP),
+/* harmony export */   buildAccountHealthWrite: () => (/* binding */ buildAccountHealthWrite),
+/* harmony export */   buildSpamNoticePush: () => (/* binding */ buildSpamNoticePush)
 /* harmony export */ });
 /* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
 /* harmony import */ var _tg_core_utils_mongo_errors__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! @tg/core/utils/mongo-errors */ "../../packages/tg-core/src/utils/mongo-errors.ts");
@@ -41895,6 +41951,33 @@ function withDeadline(promise, ms, label) {
     });
     return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
+/**
+ * SpamBot notice history (account-signal, owner 2026-12-06): every SpamBot message a tg-aut main receives, appended to
+ * `spamNotices` on the account's EXISTING accountHealth doc, newest last, capped at SPAM_NOTICE_KEEP. The verdict
+ * fields above keep only the latest verdict; this keeps the sequence so a revocation cluster can be read back.
+ * Not part of the CMS MIRROR (no CMS writer or reader). No upsert: a doc without a verdict would read as "verdict
+ * missing" to promote selection, so a notice for a mobile with no accountHealth doc is dropped (matched 0).
+ * Never read by any decision path.
+ */
+const SPAM_NOTICE_KEEP = 30;
+const NOTICE_CLASSES = new Set(['released', 'healthy', 'harsh-warning', 'other']);
+/** The $push for one notice; null when there is nothing valid to write. */
+function buildSpamNoticePush(input) {
+    const mobile = normalizeAccountHealthMobile(input?.mobile);
+    const by = cleanString(input?.by, 60);
+    const at = toDate(input?.at);
+    if (!mobile || !by || !at)
+        return null;
+    const notice = {
+        at,
+        cls: typeof input.cls === 'string' && NOTICE_CLASSES.has(input.cls) ? input.cls : 'other',
+        reported: input.reported === true,
+        limitedUntil: toDate(input.limitedUntil),
+        msgId: typeof input.msgId === 'number' && Number.isFinite(input.msgId) ? input.msgId : null,
+        by,
+    };
+    return { filter: { _id: mobile }, update: { $push: { spamNotices: { $each: [notice], $slice: -SPAM_NOTICE_KEEP } } } };
+}
 class AccountHealthRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_2__.BaseRepository {
     constructor() {
         super(...arguments);
@@ -41933,6 +42016,27 @@ class AccountHealthRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
             catch { /* a broken logger must not throw either */ }
             return 'failed';
         }
+    }
+    /** Appends one SpamBot notice (see buildSpamNoticePush). Never throws; false when not written. */
+    async pushSpamNotice(input, options = {}) {
+        try {
+            const write = buildSpamNoticePush(input);
+            if (!write)
+                return false;
+            const maxTimeMS = options.deadlineMs ?? ACCOUNT_HEALTH_DEADLINE_MS;
+            const result = (await withDeadline(Promise.resolve().then(() => this.collection.updateOne(write.filter, write.update, { maxTimeMS })), maxTimeMS, `${ACCOUNT_HEALTH_COLLECTION}.pushSpamNotice`));
+            return (result?.matchedCount ?? 0) > 0;
+        }
+        catch (error) {
+            try {
+                this.logger.warn(`[${this.collectionName}] spam notice for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__.maskMobile)(String(input?.mobile ?? ''))} not recorded: ${(0,_connection__WEBPACK_IMPORTED_MODULE_3__.describeError)(error)}`);
+            }
+            catch { /* a broken logger must not throw either */ }
+            return false;
+        }
+    }
+    pushSpamNoticeSoon(input) {
+        void this.pushSpamNotice(input).catch(() => undefined);
     }
     /** Fire-and-forget form for producers: returns immediately, never rejects. */
     recordSoon(input, options = {}) {
@@ -47286,6 +47390,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   ReplyFailuresRepository: () => (/* reexport safe */ _collections_reply_failures_repository__WEBPACK_IMPORTED_MODULE_10__.ReplyFailuresRepository),
 /* harmony export */   RepositoryContainer: () => (/* reexport safe */ _repositories__WEBPACK_IMPORTED_MODULE_18__.RepositoryContainer),
 /* harmony export */   SELECTION_READ_DEADLINE_MS: () => (/* reexport safe */ _collections_promote_repository__WEBPACK_IMPORTED_MODULE_7__.SELECTION_READ_DEADLINE_MS),
+/* harmony export */   SPAM_NOTICE_KEEP: () => (/* reexport safe */ _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_16__.SPAM_NOTICE_KEEP),
 /* harmony export */   StatsRepository: () => (/* reexport safe */ _collections_stats_repository__WEBPACK_IMPORTED_MODULE_9__.StatsRepository),
 /* harmony export */   USER_DATA_DEFAULTS: () => (/* reexport safe */ _collections_user_data_repository__WEBPACK_IMPORTED_MODULE_3__.USER_DATA_DEFAULTS),
 /* harmony export */   USER_DATA_RESET_FIELDS: () => (/* reexport safe */ _collections_user_data_repository__WEBPACK_IMPORTED_MODULE_3__.USER_DATA_RESET_FIELDS),
@@ -47298,6 +47403,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildAccountHealthWrite: () => (/* reexport safe */ _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_16__.buildAccountHealthWrite),
 /* harmony export */   buildAccountRoleEvent: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_15__.buildAccountRoleEvent),
 /* harmony export */   buildLiveChannelUpsert: () => (/* reexport safe */ _collections_channels_repository__WEBPACK_IMPORTED_MODULE_6__.buildLiveChannelUpsert),
+/* harmony export */   buildSpamNoticePush: () => (/* reexport safe */ _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_16__.buildSpamNoticePush),
 /* harmony export */   canonicalPromoteMobile: () => (/* reexport safe */ _collections_promote_repository__WEBPACK_IMPORTED_MODULE_7__.canonicalPromoteMobile),
 /* harmony export */   classifyRoleEventReason: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_15__.classifyRoleEventReason),
 /* harmony export */   createChannelsStore: () => (/* reexport safe */ _collections_channels_repository__WEBPACK_IMPORTED_MODULE_6__.createChannelsStore),
@@ -53562,11 +53668,13 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   todayCount: () => (/* binding */ todayCount)
 /* harmony export */ });
 /* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
-/* harmony import */ var _errors_error_policy__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../errors/error-policy */ "../../packages/tg-parked/src/errors/error-policy.ts");
-/* harmony import */ var _constants__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../constants */ "../../packages/tg-parked/src/constants.ts");
-/* harmony import */ var _session_parked_session__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ../session/parked-session */ "../../packages/tg-parked/src/session/parked-session.ts");
-/* harmony import */ var _pass_context__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ./pass-context */ "../../packages/tg-parked/src/run/pass-context.ts");
-/* harmony import */ var _pass_guard__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ./pass-guard */ "../../packages/tg-parked/src/run/pass-guard.ts");
+/* harmony import */ var _tg_core_account_health_account_signal__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! @tg/core/account-health/account-signal */ "../../packages/tg-core/src/account-health/account-signal.ts");
+/* harmony import */ var _errors_error_policy__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../errors/error-policy */ "../../packages/tg-parked/src/errors/error-policy.ts");
+/* harmony import */ var _constants__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ../constants */ "../../packages/tg-parked/src/constants.ts");
+/* harmony import */ var _session_parked_session__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ../session/parked-session */ "../../packages/tg-parked/src/session/parked-session.ts");
+/* harmony import */ var _pass_context__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ./pass-context */ "../../packages/tg-parked/src/run/pass-context.ts");
+/* harmony import */ var _pass_guard__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ./pass-guard */ "../../packages/tg-parked/src/run/pass-guard.ts");
+
 
 
 
@@ -53579,9 +53687,9 @@ function abortOutcome(reason) {
 }
 /** Round 3 (lease tail): the started renewer of this pass's parked lease (pass-guard.ts LeaseRenewer). */
 function startLeaseRenewer(deps, mobile, fence, acquiredAtMs) {
-    const renewer = new _pass_guard__WEBPACK_IMPORTED_MODULE_5__.LeaseRenewer({
+    const renewer = new _pass_guard__WEBPACK_IMPORTED_MODULE_6__.LeaseRenewer({
         store: deps.stores.leases, mobile, owner: deps.owner, fence, acquiredAtMs, leaseTtlMs: deps.limits.leaseTtlMs,
-        now: deps.now, logger: deps.logger, timers: deps.timers, callTimeoutMs: deps.limits.storeTimeoutMs ?? _constants__WEBPACK_IMPORTED_MODULE_2__.STORE_TIMEOUT_MS,
+        now: deps.now, logger: deps.logger, timers: deps.timers, callTimeoutMs: deps.limits.storeTimeoutMs ?? _constants__WEBPACK_IMPORTED_MODULE_3__.STORE_TIMEOUT_MS,
     });
     renewer.start();
     return renewer;
@@ -53593,13 +53701,13 @@ function startLeaseRenewer(deps, mobile, fence, acquiredAtMs) {
  */
 async function killSwitchOffUnderLease(deps, ep, guard, result) {
     try {
-        if (await guard.race((0,_pass_context__WEBPACK_IMPORTED_MODULE_4__.storeCall)(deps, deps.stores.control.isEnabled(ep.app, ep.clientId), 'control')))
+        if (await guard.race((0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.storeCall)(deps, deps.stores.control.isEnabled(ep.app, ep.clientId), 'control')))
             return false;
         result.outcome = 'disabled';
     }
     catch (error) {
-        result.outcome = (0,_pass_guard__WEBPACK_IMPORTED_MODULE_5__.isPassAborted)(error) ? abortOutcome(error.reason) : 'transient';
-        result.error = `control: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_4__.describeError)(error)}`;
+        result.outcome = (0,_pass_guard__WEBPACK_IMPORTED_MODULE_6__.isPassAborted)(error) ? abortOutcome(error.reason) : 'transient';
+        result.error = `control: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.describeError)(error)}`;
     }
     return true;
 }
@@ -53607,20 +53715,20 @@ function todayCount(counter, today) {
     return counter && counter.day === today && Number.isFinite(counter.n) ? counter.n : 0;
 }
 async function classifyPassError(deps, ep, facts, error, result) {
-    const cls = (0,_errors_error_policy__WEBPACK_IMPORTED_MODULE_1__.classifyParkedError)(error);
-    result.error = (0,_pass_context__WEBPACK_IMPORTED_MODULE_4__.describeError)(error);
+    const cls = (0,_errors_error_policy__WEBPACK_IMPORTED_MODULE_2__.classifyParkedError)(error);
+    result.error = (0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.describeError)(error);
     switch (cls.kind) {
         case 'flood': {
-            const backoff = (0,_errors_error_policy__WEBPACK_IMPORTED_MODULE_1__.floodBackoffMs)(cls.waitS, facts.floodCount, deps.random());
+            const backoff = (0,_errors_error_policy__WEBPACK_IMPORTED_MODULE_2__.floodBackoffMs)(cls.waitS, facts.floodCount, deps.random());
             try {
-                const state = await (0,_pass_context__WEBPACK_IMPORTED_MODULE_4__.storeCall)(deps, deps.stores.leases.recordFlood(ep.mobile, backoff), 'recordFlood');
+                const state = await (0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.storeCall)(deps, deps.stores.leases.recordFlood(ep.mobile, backoff), 'recordFlood');
                 result.floodCount = state.floodCount;
                 result.floodUntilMs = state.floodUntil ? state.floodUntil.getTime() : deps.now() + backoff;
             }
             catch (storeError) {
                 // Review 5: the per-mobile flood state is unwritten. The episode carries it (floodPending) and the
                 // next pass connects nothing until the write succeeds.
-                deps.logger.warn(`[parked] recordFlood failed for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__.maskMobile)(ep.mobile)}: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_4__.describeError)(storeError)}; holding connects until it is written`);
+                deps.logger.warn(`[parked] recordFlood failed for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__.maskMobile)(ep.mobile)}: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.describeError)(storeError)}; holding connects until it is written`);
                 result.floodCount = facts.floodCount + 1;
                 result.floodUntilMs = deps.now() + backoff;
                 result.floodPending = { untilMs: result.floodUntilMs };
@@ -53629,11 +53737,16 @@ async function classifyPassError(deps, ep, facts, error, result) {
             return;
         }
         case 'peer_flood':
-            await (0,_pass_context__WEBPACK_IMPORTED_MODULE_4__.storeCall)(deps, deps.stores.leases.recordPeerFlood(ep.mobile), 'recordPeerFlood').catch((e) => deps.logger.warn(`[parked] recordPeerFlood failed: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_4__.describeError)(e)}`));
+            // account-signal (owner 2026-12-06): log only; accountLeases.peerFloodAt below stays the store.
+            try {
+                deps.logger.info((0,_tg_core_account_health_account_signal__WEBPACK_IMPORTED_MODULE_1__.accountSignalLine)('peer_flood', ep.mobile, { client: deps.adapter.clientId, path: 'parked', app: deps.adapter.app }));
+            }
+            catch { /* a log failure never changes the outcome */ }
+            await (0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.storeCall)(deps, deps.stores.leases.recordPeerFlood(ep.mobile), 'recordPeerFlood').catch((e) => deps.logger.warn(`[parked] recordPeerFlood failed: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.describeError)(e)}`));
             result.outcome = 'peer_flood';
             return;
         case 'permanent':
-            await (deps.adapter.onPermanentError?.(ep.mobile, cls.code, result.error) ?? Promise.resolve()).catch((e) => deps.logger.warn(`[parked] onPermanentError failed: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_4__.describeError)(e)}`));
+            await (deps.adapter.onPermanentError?.(ep.mobile, cls.code, result.error) ?? Promise.resolve()).catch((e) => deps.logger.warn(`[parked] onPermanentError failed: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.describeError)(e)}`));
             result.outcome = 'permanent';
             return;
         case 'rpc_denied':
@@ -53662,8 +53775,8 @@ class ClientHolder {
             return Promise.resolve();
         this.noteLateConnect();
         if (!this.disposing) {
-            this.disposing = (0,_session_parked_session__WEBPACK_IMPORTED_MODULE_3__.disposeParkedSession)(this.client, this.mobile, this.deps.session)
-                .catch((e) => this.deps.logger.warn(`[parked] dispose failed: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_4__.describeError)(e)}`));
+            this.disposing = (0,_session_parked_session__WEBPACK_IMPORTED_MODULE_4__.disposeParkedSession)(this.client, this.mobile, this.deps.session)
+                .catch((e) => this.deps.logger.warn(`[parked] dispose failed: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.describeError)(e)}`));
         }
         return this.disposing;
     }
@@ -53682,7 +53795,7 @@ class ClientHolder {
     noteLateConnect() {
         if (!this.client)
             return;
-        if ((this.connecting && !this.connectSettled) || (0,_session_parked_session__WEBPACK_IMPORTED_MODULE_3__.isSenderReconnecting)(this.client))
+        if ((this.connecting && !this.connectSettled) || (0,_session_parked_session__WEBPACK_IMPORTED_MODULE_4__.isSenderReconnecting)(this.client))
             this.lateConnect = true;
     }
     /**
@@ -53692,7 +53805,7 @@ class ClientHolder {
      * (capped at connectSettleMs) and for any GramJS reconnect, then force-close whatever it left open.
      */
     async settleLateConnect() {
-        const capMs = this.deps.limits.connectSettleMs ?? _constants__WEBPACK_IMPORTED_MODULE_2__.CONNECT_SETTLE_MS;
+        const capMs = this.deps.limits.connectSettleMs ?? _constants__WEBPACK_IMPORTED_MODULE_3__.CONNECT_SETTLE_MS;
         const giveUpAt = Date.now() + capMs;
         const wait = (ms) => new Promise((resolve) => {
             const t = setTimeout(resolve, Math.max(0, ms));
@@ -53713,12 +53826,12 @@ class ClientHolder {
         if (this.connecting && !this.connectSettled) {
             await Promise.race([this.connecting.then(() => undefined, () => undefined), wait(capMs)]);
         }
-        while ((0,_session_parked_session__WEBPACK_IMPORTED_MODULE_3__.isSenderReconnecting)(client) && Date.now() < giveUpAt)
+        while ((0,_session_parked_session__WEBPACK_IMPORTED_MODULE_4__.isSenderReconnecting)(client) && Date.now() < giveUpAt)
             await wait(Math.min(100, giveUpAt - Date.now()));
-        if (!this.connectSettled || (0,_session_parked_session__WEBPACK_IMPORTED_MODULE_3__.isSenderReconnecting)(client)) {
+        if (!this.connectSettled || (0,_session_parked_session__WEBPACK_IMPORTED_MODULE_4__.isSenderReconnecting)(client)) {
             this.deps.logger.warn(`[parked] connect on ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__.maskMobile)(this.mobile)} still in flight after ${capMs} ms; force-closing and releasing the lease`);
         }
-        await (0,_session_parked_session__WEBPACK_IMPORTED_MODULE_3__.forceCloseParkedSession)(client, this.mobile, this.deps.session);
+        await (0,_session_parked_session__WEBPACK_IMPORTED_MODULE_4__.forceCloseParkedSession)(client, this.mobile, this.deps.session);
     }
 }
 /** Review 5: write a flood the previous pass could not record. Returns false when it still cannot be written. */
@@ -53727,7 +53840,7 @@ async function settlePendingFlood(deps, ep, result, nowMs) {
     if (!pending)
         return true;
     try {
-        const state = await (0,_pass_context__WEBPACK_IMPORTED_MODULE_4__.storeCall)(deps, deps.stores.leases.recordFlood(ep.mobile, Math.max(0, pending.untilMs - nowMs)), 'recordFlood(pending)');
+        const state = await (0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.storeCall)(deps, deps.stores.leases.recordFlood(ep.mobile, Math.max(0, pending.untilMs - nowMs)), 'recordFlood(pending)');
         result.floodPending = null;
         result.floodCount = state.floodCount;
         return true;
@@ -53736,7 +53849,7 @@ async function settlePendingFlood(deps, ep, result, nowMs) {
         result.outcome = 'flood_wait';
         result.floodPending = pending;
         result.floodUntilMs = pending.untilMs > nowMs ? pending.untilMs : null;
-        result.error = `pending flood not written: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_4__.describeError)(error)}`;
+        result.error = `pending flood not written: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.describeError)(error)}`;
         return false;
     }
 }
@@ -66016,8 +66129,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "306344ea0433fef2c729709c5a22e34638b223c9" : 0;
-    const builtAt =  true ? "2026-12-02T03:38:10.624Z" : 0;
+    const sha =  true ? "86e029e0db3a69e305aa4ce815386df2a8473abc" : 0;
+    const builtAt =  true ? "2026-12-06T17:22:51.157Z" : 0;
     return { sha, builtAt };
 }
 
@@ -77433,6 +77546,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   isSpamBotMessage: () => (/* binding */ isSpamBotMessage),
 /* harmony export */   isTelegramSystemMessage: () => (/* binding */ isTelegramSystemMessage),
 /* harmony export */   noteOwnExitBroadcast: () => (/* binding */ noteOwnExitBroadcast),
+/* harmony export */   noteSpamBotNotice: () => (/* binding */ noteSpamBotNotice),
 /* harmony export */   resetAccountVerdictForTests: () => (/* binding */ resetAccountVerdictForTests),
 /* harmony export */   resetOwnExitBroadcast: () => (/* binding */ resetOwnExitBroadcast),
 /* harmony export */   restoreAccountStateAfterRestart: () => (/* binding */ restoreAccountStateAfterRestart),
@@ -77443,23 +77557,25 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _telegram_session_remove_external_login_sessions__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../../telegram/session/remove-external-login-sessions */ "./src/telegram/session/remove-external-login-sessions.ts");
 /* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
 /* harmony import */ var _tg_core_utils_spam_limit__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! @tg/core/utils/spam-limit */ "../../packages/tg-core/src/utils/spam-limit.ts");
-/* harmony import */ var _tg_core_telegram_utils_spam_bot_probe__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @tg/core/telegram-utils/spam-bot-probe */ "../../packages/tg-core/src/telegram-utils/spam-bot-probe.ts");
-/* harmony import */ var _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! @tg/core/utils/TelegramBots.config */ "../../packages/tg-core/src/utils/TelegramBots.config.ts");
-/* harmony import */ var _bootstrap_shutdown_signal__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ../../bootstrap/shutdown-signal */ "./src/bootstrap/shutdown-signal.ts");
-/* harmony import */ var telegram_Helpers__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! telegram/Helpers */ "telegram/Helpers");
-/* harmony import */ var telegram_Helpers__WEBPACK_IMPORTED_MODULE_8___default = /*#__PURE__*/__webpack_require__.n(telegram_Helpers__WEBPACK_IMPORTED_MODULE_8__);
-/* harmony import */ var _jobs_delayed__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ../../jobs/delayed */ "./src/jobs/delayed.ts");
-/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
-/* harmony import */ var _tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! @tg/core/state/state-redis */ "../../packages/tg-core/src/state/state-redis.ts");
-/* harmony import */ var _reply_switch__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../reply-switch */ "./src/conversation/reply-switch.ts");
-/* harmony import */ var _config_runtime_config__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../../config/runtime-config */ "./src/config/runtime-config.ts");
-/* harmony import */ var _telegram_setup_client__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../../telegram/setup-client */ "./src/telegram/setup-client.ts");
-/* harmony import */ var _telegram_check_tg_health__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../../telegram/check-tg-health */ "./src/telegram/check-tg-health.ts");
-/* harmony import */ var _telegram_spam_state__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../../telegram/spam-state */ "./src/telegram/spam-state.ts");
-/* harmony import */ var _tg_core_utils_fetchWithTimeout__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! @tg/core/utils/fetchWithTimeout */ "../../packages/tg-core/src/utils/fetchWithTimeout.ts");
-/* harmony import */ var _tg_core_telegram_utils_declinePasswordReset__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! @tg/core/telegram-utils/declinePasswordReset */ "../../packages/tg-core/src/telegram-utils/declinePasswordReset.ts");
-/* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
-/* harmony import */ var _promotion_promo_health_log__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! ../../promotion/promo-health-log */ "./src/promotion/promo-health-log.ts");
+/* harmony import */ var _tg_core_account_health_account_signal__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @tg/core/account-health/account-signal */ "../../packages/tg-core/src/account-health/account-signal.ts");
+/* harmony import */ var _tg_core_account_health_spam_notice__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! @tg/core/account-health/spam-notice */ "../../packages/tg-core/src/account-health/spam-notice.ts");
+/* harmony import */ var _tg_core_telegram_utils_spam_bot_probe__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! @tg/core/telegram-utils/spam-bot-probe */ "../../packages/tg-core/src/telegram-utils/spam-bot-probe.ts");
+/* harmony import */ var _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! @tg/core/utils/TelegramBots.config */ "../../packages/tg-core/src/utils/TelegramBots.config.ts");
+/* harmony import */ var _bootstrap_shutdown_signal__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ../../bootstrap/shutdown-signal */ "./src/bootstrap/shutdown-signal.ts");
+/* harmony import */ var telegram_Helpers__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! telegram/Helpers */ "telegram/Helpers");
+/* harmony import */ var telegram_Helpers__WEBPACK_IMPORTED_MODULE_10___default = /*#__PURE__*/__webpack_require__.n(telegram_Helpers__WEBPACK_IMPORTED_MODULE_10__);
+/* harmony import */ var _jobs_delayed__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ../../jobs/delayed */ "./src/jobs/delayed.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! @tg/core/state/state-redis */ "../../packages/tg-core/src/state/state-redis.ts");
+/* harmony import */ var _reply_switch__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../reply-switch */ "./src/conversation/reply-switch.ts");
+/* harmony import */ var _config_runtime_config__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../../config/runtime-config */ "./src/config/runtime-config.ts");
+/* harmony import */ var _telegram_setup_client__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../../telegram/setup-client */ "./src/telegram/setup-client.ts");
+/* harmony import */ var _telegram_check_tg_health__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ../../telegram/check-tg-health */ "./src/telegram/check-tg-health.ts");
+/* harmony import */ var _telegram_spam_state__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ../../telegram/spam-state */ "./src/telegram/spam-state.ts");
+/* harmony import */ var _tg_core_utils_fetchWithTimeout__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! @tg/core/utils/fetchWithTimeout */ "../../packages/tg-core/src/utils/fetchWithTimeout.ts");
+/* harmony import */ var _tg_core_telegram_utils_declinePasswordReset__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! @tg/core/telegram-utils/declinePasswordReset */ "../../packages/tg-core/src/telegram-utils/declinePasswordReset.ts");
+/* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
+/* harmony import */ var _promotion_promo_health_log__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(/*! ../../promotion/promo-health-log */ "./src/promotion/promo-health-log.ts");
 /**
  * System Message Handler
  * Handles system messages from Telegram (SpamBot, system notifications, etc.)
@@ -77485,7 +77601,9 @@ __webpack_require__.r(__webpack_exports__);
 
 
 
-const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_10__.Logger("tg-aut:system-message-handler");
+
+
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_12__.Logger("tg-aut:system-message-handler");
 // Constants for system message handling
 const SPAMBOT_CHAT_ID = "178220800";
 const TELEGRAM_SYSTEM_CHAT_ID = "777000";
@@ -77502,7 +77620,7 @@ function persistTgautDaysLeft(daysLeft) {
  * never throws into the handler.
  */
 function persistSpamStatus(mobile, spamStatus, limitedUntil) {
-    (0,_telegram_spam_state__WEBPACK_IMPORTED_MODULE_16__.setSpamState)(spamStatus, limitedUntil);
+    (0,_telegram_spam_state__WEBPACK_IMPORTED_MODULE_18__.setSpamState)(spamStatus, limitedUntil);
     // One verdict time for tg::acct, bufferClients and the accountHealth mirror's verdictAt (S2 parity compares them).
     const checkedAt = Date.now();
     saveAccountVerdict(mobile, {
@@ -77525,7 +77643,7 @@ function persistSpamStatus(mobile, spamStatus, limitedUntil) {
         })
             .then((recorded) => {
             if (!recorded)
-                logger.warn(`Spam status '${spamStatus}' not recorded for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_19__.maskMobile)(mobile)}: no bufferClients row or DB unavailable`);
+                logger.warn(`Spam status '${spamStatus}' not recorded for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_21__.maskMobile)(mobile)}: no bufferClients row or DB unavailable`);
         })
             .catch(error => (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_3__.parseError)(error, "Failed to persist bufferClients spam status", false));
     }
@@ -77539,7 +77657,7 @@ function saveAccountVerdict(mobile, update) {
     accountVerdict = { ...accountVerdict, ...update, source: "tg-aut" };
     if (!mobile)
         return;
-    void (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_11__.saveAccountRestartState)(mobile, accountVerdict).catch((error) => (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_3__.parseError)(error, "Failed to save tg::acct restart state", false));
+    void (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_13__.saveAccountRestartState)(mobile, accountVerdict).catch((error) => (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_3__.parseError)(error, "Failed to save tg::acct restart state", false));
     // Mirror only a write that carries the verdict itself. A daysLeft-only save (persistTgautDaysLeft) always precedes
     // the status write of the same SpamBot reply (or repeats the -1 the free verdict already carried), so mirroring it
     // would store the OLD status with the NEW daysLeft until the status write lands (S2 review fix D-c).
@@ -77584,7 +77702,7 @@ async function restoreAccountStateAfterRestart(mobile = process.env.mobile, now 
     if (!mobile)
         return { restored: null, swapRequested: false };
     try {
-        const restored = await (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_11__.loadAccountRestartState)(mobile, now);
+        const restored = await (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_13__.loadAccountRestartState)(mobile, now);
         if (!restored)
             return { restored: null, swapRequested: false };
         accountVerdict = {
@@ -77594,20 +77712,20 @@ async function restoreAccountStateAfterRestart(mobile = process.env.mobile, now 
             spamCheckedAt: restored.spamCheckedAt,
             source: restored.source ?? "tg-aut",
         };
-        (0,_reply_switch__WEBPACK_IMPORTED_MODULE_12__.setDaysLeft)(restored.daysLeft);
+        (0,_reply_switch__WEBPACK_IMPORTED_MODULE_14__.setDaysLeft)(restored.daysLeft);
         // daysLeft also gates the SpamBot check (>= 0 skips it); a restored verdict must not stop the first real one.
         if (restored.daysLeft >= 0)
-            (0,_telegram_check_tg_health__WEBPACK_IMPORTED_MODULE_15__.markRestoredVerdictUnverified)();
+            (0,_telegram_check_tg_health__WEBPACK_IMPORTED_MODULE_17__.markRestoredVerdictUnverified)();
         if (restored.spamStatus)
-            (0,_telegram_spam_state__WEBPACK_IMPORTED_MODULE_16__.setSpamState)(restored.spamStatus, restored.limitedUntil !== null ? new Date(restored.limitedUntil) : null);
+            (0,_telegram_spam_state__WEBPACK_IMPORTED_MODULE_18__.setSpamState)(restored.spamStatus, restored.limitedUntil !== null ? new Date(restored.limitedUntil) : null);
         let swapRequested = false;
         if (restored.spamStatus === "harsh") {
             swapRequested = true;
-            void requestSpamSwap("SpamBot harsh limit (restored after restart)", _telegram_spam_state__WEBPACK_IMPORTED_MODULE_16__.HARSH_SWAP_DAYS);
+            void requestSpamSwap("SpamBot harsh limit (restored after restart)", _telegram_spam_state__WEBPACK_IMPORTED_MODULE_18__.HARSH_SWAP_DAYS);
         }
-        else if (restored.spamStatus === "limited" && restored.limitedUntil !== null && (restored.limitDays ?? 0) >= _telegram_spam_state__WEBPACK_IMPORTED_MODULE_16__.MIN_LIMIT_DAYS_FOR_SWAP) {
+        else if (restored.spamStatus === "limited" && restored.limitedUntil !== null && (restored.limitDays ?? 0) >= _telegram_spam_state__WEBPACK_IMPORTED_MODULE_18__.MIN_LIMIT_DAYS_FOR_SWAP) {
             swapRequested = true;
-            void requestSpamSwap(`Account limited until ${new Date(restored.limitedUntil).toISOString()} (${restored.limitDays} days, restored after restart)`, (0,_telegram_spam_state__WEBPACK_IMPORTED_MODULE_16__.swapDaysForLimitedUntil)(new Date(restored.limitedUntil), now));
+            void requestSpamSwap(`Account limited until ${new Date(restored.limitedUntil).toISOString()} (${restored.limitDays} days, restored after restart)`, (0,_telegram_spam_state__WEBPACK_IMPORTED_MODULE_18__.swapDaysForLimitedUntil)(new Date(restored.limitedUntil), now));
         }
         logger.log(`[BOOT] SpamBot verdict restored: status=${restored.spamStatus ?? "-"} daysLeft=${restored.daysLeft} limitDays=${restored.limitDays ?? "-"} swap=${swapRequested}`);
         return { restored, swapRequested };
@@ -77620,13 +77738,13 @@ async function restoreAccountStateAfterRestart(mobile = process.env.mobile, now 
 /** Ask CMS to swap this client's account (archiveOld + formalities). Never throws. */
 async function requestSpamSwap(reason, days) {
     try {
-        const runtimeBase = (0,_config_runtime_config__WEBPACK_IMPORTED_MODULE_13__.getRuntimeConfigBaseOrNull)();
+        const runtimeBase = (0,_config_runtime_config__WEBPACK_IMPORTED_MODULE_15__.getRuntimeConfigBaseOrNull)();
         if (!runtimeBase) {
             logger.error(`[SPAM SWAP] Cannot trigger client setup: runtime config base is missing`);
             return;
         }
-        const url = `${runtimeBase}/setupClient/${process.env.clientId}?archiveOld=true&days=${(0,_telegram_spam_state__WEBPACK_IMPORTED_MODULE_16__.clampSwapRestDays)(days)}&formalities=true&reason=${encodeURIComponent(reason)}`;
-        const setupResult = await (0,_telegram_setup_client__WEBPACK_IMPORTED_MODULE_14__.requestClientSetup)(url, _tg_core_utils_fetchWithTimeout__WEBPACK_IMPORTED_MODULE_17__.fetchWithTimeout, process.env.clientId);
+        const url = `${runtimeBase}/setupClient/${process.env.clientId}?archiveOld=true&days=${(0,_telegram_spam_state__WEBPACK_IMPORTED_MODULE_18__.clampSwapRestDays)(days)}&formalities=true&reason=${encodeURIComponent(reason)}`;
+        const setupResult = await (0,_telegram_setup_client__WEBPACK_IMPORTED_MODULE_16__.requestClientSetup)(url, _tg_core_utils_fetchWithTimeout__WEBPACK_IMPORTED_MODULE_19__.fetchWithTimeout, process.env.clientId);
         if (!setupResult.swapped) {
             logger.warn(`[SPAM SWAP] Client setup not performed: ${setupResult.status} — ${setupResult.message}`);
         }
@@ -77641,7 +77759,7 @@ const HARSH_TRIGGER_DAYS = 5;
 /** Delayed record 'declinePasswordReset': the password-reset decline 5 min after a login code (survives a restart). */
 async function runDeclinePasswordReset(client, chatId) {
     try {
-        await (0,_tg_core_telegram_utils_declinePasswordReset__WEBPACK_IMPORTED_MODULE_18__.declinePasswordReset)(client, chatId);
+        await (0,_tg_core_telegram_utils_declinePasswordReset__WEBPACK_IMPORTED_MODULE_20__.declinePasswordReset)(client, chatId);
     }
     catch (error) {
         (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_3__.parseError)(error, `handleTelegramSystemMessage.delayedDeclinePasswordReset.${chatId}`, false);
@@ -77654,11 +77772,11 @@ async function runDeclinePasswordReset(client, chatId) {
 function healthyDigest(mobile) {
     return { key: "tg-aut-spambot-healthy", quietMs: 60 * 60 * 1000, row: { Mobile: String(mobile ?? "unknown") } };
 }
-async function notifySystemMessage(context, title, summary, fields = [], severity = _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_6__.NotificationSeverity.INFO, tags = ["system-message"], details, digest) {
+async function notifySystemMessage(context, title, summary, fields = [], severity = _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.NotificationSeverity.INFO, tags = ["system-message"], details, digest) {
     try {
         // clientId is added by the sender's prefix; don't repeat Client/Username on every message.
         // Only the caller-supplied fields (the ones actually relevant to THIS event) are included.
-        const sent = await _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_6__.BotConfig.getInstance().sendMessage(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_6__.ChannelCategory.ACCOUNT_NOTIFICATIONS, {
+        const sent = await _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.BotConfig.getInstance().sendMessage(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.ChannelCategory.ACCOUNT_NOTIFICATIONS, {
             severity,
             title,
             summary,
@@ -77680,7 +77798,7 @@ async function notifySystemMessage(context, title, summary, fields = [], severit
  */
 async function handleExitCommand(event) {
     logger.log(`EXITTING PROCESS!! request from received message`);
-    await notifySystemMessage("exit", "Exit command", "Exit requested via Telegram message", [], _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_6__.NotificationSeverity.WARNING, ["system-message", "exit"]);
+    await notifySystemMessage("exit", "Exit command", "Exit requested via Telegram message", [], _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.NotificationSeverity.WARNING, ["system-message", "exit"]);
     try {
         // final: shutdown() follows, so this is the process's last release (stamps the parked marker; P4 verification fix 1).
         await this.destroy({ final: true });
@@ -77690,7 +77808,7 @@ async function handleExitCommand(event) {
     }
     // shutdown() calls process.exit(0) internally; catch in case it throws before that
     try {
-        await (0,_bootstrap_shutdown_signal__WEBPACK_IMPORTED_MODULE_7__.shutdown)("Exit Request from Msg");
+        await (0,_bootstrap_shutdown_signal__WEBPACK_IMPORTED_MODULE_9__.shutdown)("Exit Request from Msg");
     }
     catch (error) {
         logger.error("[EXIT] shutdown threw, forcing exit(1):", error);
@@ -77703,9 +77821,10 @@ async function handleExitCommand(event) {
 async function handleSpamBotMessage(event) {
     const spamBotText = event.message.text || "SpamBot sent an empty message";
     logger.log("SpamBot:", spamBotText);
-    const shouldNotify = (0,_tg_core_telegram_utils_spam_bot_probe__WEBPACK_IMPORTED_MODULE_5__.claimSpamBotNotification)(this.mobile ?? process.env.mobile ?? "unknown", typeof event.message.id === "number" ? event.message.id : null);
+    const shouldNotify = (0,_tg_core_telegram_utils_spam_bot_probe__WEBPACK_IMPORTED_MODULE_7__.claimSpamBotNotification)(this.mobile ?? process.env.mobile ?? "unknown", typeof event.message.id === "number" ? event.message.id : null);
     const mobile = this.mobile ?? process.env.mobile;
-    switch ((0,_tg_core_telegram_utils_spam_bot_probe__WEBPACK_IMPORTED_MODULE_5__.classifySpamBotMessage)(spamBotText)) {
+    noteSpamBotNotice(mobile, spamBotText, typeof event.message.id === "number" ? event.message.id : null);
+    switch ((0,_tg_core_telegram_utils_spam_bot_probe__WEBPACK_IMPORTED_MODULE_7__.classifySpamBotMessage)(spamBotText)) {
         case "released":
             if (!(await handleAutomaticallyReleased(event, shouldNotify, mobile)) && shouldNotify) {
                 await notifyGenericSpamBotMessage(spamBotText);
@@ -77715,26 +77834,43 @@ async function handleSpamBotMessage(event) {
             persistSpamStatus(mobile, "free", null);
             await handleGoodNews.call(this);
             if (shouldNotify) {
-                await notifySystemMessage("good-news", "Account healthy", "SpamBot reported good news for this account.", [], _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_6__.NotificationSeverity.SUCCESS, ["system-message", "spambot", "healthy"], undefined, healthyDigest(mobile));
+                await notifySystemMessage("good-news", "Account healthy", "SpamBot reported good news for this account.", [], _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.NotificationSeverity.SUCCESS, ["system-message", "spambot", "healthy"], undefined, healthyDigest(mobile));
             }
             return;
         case "harsh-warning":
-            (0,_reply_switch__WEBPACK_IMPORTED_MODULE_12__.setDaysLeft)(HARSH_TRIGGER_DAYS);
+            (0,_reply_switch__WEBPACK_IMPORTED_MODULE_14__.setDaysLeft)(HARSH_TRIGGER_DAYS);
             persistTgautDaysLeft(HARSH_TRIGGER_DAYS);
             persistSpamStatus(mobile, "harsh", null);
             if (shouldNotify) {
-                await notifySystemMessage("harsh-warning", "Harsh limit", "SpamBot warned that current behavior can trigger a harsh limit.", [], _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_6__.NotificationSeverity.WARNING, ["system-message", "spambot", "warning"]);
+                await notifySystemMessage("harsh-warning", "Harsh limit", "SpamBot warned that current behavior can trigger a harsh limit.", [], _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.NotificationSeverity.WARNING, ["system-message", "spambot", "warning"]);
             }
-            await requestSpamSwap("SpamBot harsh limit (indefinite)", _telegram_spam_state__WEBPACK_IMPORTED_MODULE_16__.HARSH_SWAP_DAYS);
+            await requestSpamSwap("SpamBot harsh limit (indefinite)", _telegram_spam_state__WEBPACK_IMPORTED_MODULE_18__.HARSH_SWAP_DAYS);
             return;
         default:
             if (shouldNotify)
                 await notifyGenericSpamBotMessage(spamBotText);
     }
 }
+/**
+ * account-signal (owner 2026-12-06): one line per SpamBot message this main receives, and the notice appended to
+ * accountHealth.spamNotices (time, class, report wording, readable end date). Log and store only; the switch in
+ * handleSpamBotMessage still makes every decision. Never throws.
+ */
+function noteSpamBotNotice(mobile, text, msgId, now = new Date()) {
+    try {
+        const facts = (0,_tg_core_account_health_spam_notice__WEBPACK_IMPORTED_MODULE_6__.spamNoticeFacts)(text, now);
+        logger.info((0,_tg_core_account_health_account_signal__WEBPACK_IMPORTED_MODULE_5__.accountSignalLine)("spambot_notice", mobile, { client: process.env.clientId, cls: facts.cls, reported: facts.reported ? 1 : 0, until: facts.limitedUntil ?? "-", msg: msgId ?? "-" }));
+        if (!mobile)
+            return;
+        _data_user_data_crud__WEBPACK_IMPORTED_MODULE_0__.UserDataDtoCrud.getInstance().recordSpamNoticeSoon({ mobile, by: "tg-aut:spambot", cls: facts.cls, reported: facts.reported, limitedUntil: facts.limitedUntil, msgId, at: now });
+    }
+    catch (error) {
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_3__.parseError)(error, "account-signal spambot_notice not recorded", false);
+    }
+}
 async function notifyGenericSpamBotMessage(text) {
-    const status = (0,_tg_core_telegram_utils_spam_bot_probe__WEBPACK_IMPORTED_MODULE_5__.describeSpamBotReply)(text);
-    await notifySystemMessage("spambot", "SpamBot", "", [{ label: "Status", value: status.label, code: false }, ...(status.limitedUntil ? [{ label: "Limited until", value: status.limitedUntil }] : [])], status.healthy ? _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_6__.NotificationSeverity.SUCCESS : _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_6__.NotificationSeverity.WARNING, ["system-message", "spambot"], text, status.healthy ? healthyDigest(process.env.mobile) : undefined);
+    const status = (0,_tg_core_telegram_utils_spam_bot_probe__WEBPACK_IMPORTED_MODULE_7__.describeSpamBotReply)(text);
+    await notifySystemMessage("spambot", "SpamBot", "", [{ label: "Status", value: status.label, code: false }, ...(status.limitedUntil ? [{ label: "Limited until", value: status.limitedUntil }] : [])], status.healthy ? _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.NotificationSeverity.SUCCESS : _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.NotificationSeverity.WARNING, ["system-message", "spambot"], text, status.healthy ? healthyDigest(process.env.mobile) : undefined);
 }
 /**
  * A "released"/limited SpamBot notice whose date cannot be read: limited with an unknown date. The restart cache
@@ -77744,9 +77880,9 @@ async function notifyGenericSpamBotMessage(text) {
 function persistUndatedLimit(mobile) {
     // In-memory too, so the runner heartbeat reports 'limited' now, not only after a restart restores it from tg::acct.
     // The ban-rate gate does not read it: it keeps probing while limited (owner 2026-11-18, Fix B reverted).
-    (0,_telegram_spam_state__WEBPACK_IMPORTED_MODULE_16__.setSpamState)("limited", null);
+    (0,_telegram_spam_state__WEBPACK_IMPORTED_MODULE_18__.setSpamState)("limited", null);
     const sanitized = (0,_tg_core_utils_spam_limit__WEBPACK_IMPORTED_MODULE_4__.sanitizeLimitedDaysLeft)(-1);
-    (0,_reply_switch__WEBPACK_IMPORTED_MODULE_12__.setDaysLeft)(sanitized);
+    (0,_reply_switch__WEBPACK_IMPORTED_MODULE_14__.setDaysLeft)(sanitized);
     persistTgautDaysLeft(sanitized);
     saveAccountVerdict(mobile, { daysLeft: sanitized, spamStatus: "limited", limitedUntil: null, spamCheckedAt: Date.now() });
 }
@@ -77755,25 +77891,25 @@ function persistUndatedLimit(mobile) {
  */
 async function handleAutomaticallyReleased(event, shouldNotify, mobile) {
     try {
-        const date = (0,_tg_core_telegram_utils_spam_bot_probe__WEBPACK_IMPORTED_MODULE_5__.extractSpamBotReleaseDate)(event.message.text || "");
+        const date = (0,_tg_core_telegram_utils_spam_bot_probe__WEBPACK_IMPORTED_MODULE_7__.extractSpamBotReleaseDate)(event.message.text || "");
         if (!date) {
             logger.warn("SpamBot release notice did not contain a parseable release date");
             persistUndatedLimit(mobile);
             return false;
         }
-        const limitedUntil = (0,_tg_core_telegram_utils_spam_bot_probe__WEBPACK_IMPORTED_MODULE_5__.parseSpamBotReleaseDate)(date, new Date(Date.now()));
+        const limitedUntil = (0,_tg_core_telegram_utils_spam_bot_probe__WEBPACK_IMPORTED_MODULE_7__.parseSpamBotReleaseDate)(date, new Date(Date.now()));
         if (!limitedUntil) {
             logger.warn(`SpamBot release date "${date}" could not be parsed`);
             persistUndatedLimit(mobile);
             return false;
         }
-        const days = (0,_telegram_spam_state__WEBPACK_IMPORTED_MODULE_16__.daysUntil)(limitedUntil);
+        const days = (0,_telegram_spam_state__WEBPACK_IMPORTED_MODULE_18__.daysUntil)(limitedUntil);
         // A "limited until <date>" notice ALWAYS means the account is limited. getdaysLeft returns 0 for a
         // today date and -1 for a past date; storing either raw would misclassify — 0 hit the pacing/cap
         // split, and -1 collides with the healthy sentinel (marking a limited account HEALTHY). Sanitize to
         // a value that is unambiguously limited (>= 1). Only an explicit "good news" writes -1.
         const storedDaysLeft = (0,_tg_core_utils_spam_limit__WEBPACK_IMPORTED_MODULE_4__.sanitizeLimitedDaysLeft)(days);
-        (0,_reply_switch__WEBPACK_IMPORTED_MODULE_12__.setDaysLeft)(storedDaysLeft);
+        (0,_reply_switch__WEBPACK_IMPORTED_MODULE_14__.setDaysLeft)(storedDaysLeft);
         persistTgautDaysLeft(storedDaysLeft);
         persistSpamStatus(mobile, "limited", limitedUntil);
         logger.log(`[SPECIAL CASE] Automatically released message - days left: ${days} (stored: ${storedDaysLeft}), date: ${date}`);
@@ -77781,14 +77917,14 @@ async function handleAutomaticallyReleased(event, shouldNotify, mobile) {
             await notifySystemMessage("automatically-released", "Days left", "", [
                 { label: "Release date", value: date },
                 { label: "Days left", value: days },
-            ], _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_6__.NotificationSeverity.WARNING, ["system-message", "spambot", "restriction"]);
+            ], _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.NotificationSeverity.WARNING, ["system-message", "spambot", "restriction"]);
         }
-        if (days >= _telegram_spam_state__WEBPACK_IMPORTED_MODULE_16__.MIN_LIMIT_DAYS_FOR_SWAP) {
+        if (days >= _telegram_spam_state__WEBPACK_IMPORTED_MODULE_18__.MIN_LIMIT_DAYS_FOR_SWAP) {
             logger.debug(`[EDGE CASE] Dated limit of ${days} days - requesting client swap`);
-            await requestSpamSwap(`Account limited until ${date} (${days} days)`, (0,_telegram_spam_state__WEBPACK_IMPORTED_MODULE_16__.swapDaysForLimitedUntil)(limitedUntil));
+            await requestSpamSwap(`Account limited until ${date} (${days} days)`, (0,_telegram_spam_state__WEBPACK_IMPORTED_MODULE_18__.swapDaysForLimitedUntil)(limitedUntil));
         }
         else {
-            logger.debug(`[EDGE CASE] Limit of ${days} days is below the swap threshold of ${_telegram_spam_state__WEBPACK_IMPORTED_MODULE_16__.MIN_LIMIT_DAYS_FOR_SWAP}`);
+            logger.debug(`[EDGE CASE] Limit of ${days} days is below the swap threshold of ${_telegram_spam_state__WEBPACK_IMPORTED_MODULE_18__.MIN_LIMIT_DAYS_FOR_SWAP}`);
         }
         return true;
     }
@@ -77830,8 +77966,8 @@ async function handleGoodNews() {
             }
         }
     }
-    logger.log((0,_promotion_promo_health_log__WEBPACK_IMPORTED_MODULE_20__.promoHealthLine)('resume', this.mobile, { source: 'spambot_good_news', wasPaused: userPromoteStats ? userPromoteStats.isActive !== true : null, persisted: true }));
-    (0,_reply_switch__WEBPACK_IMPORTED_MODULE_12__.setDaysLeft)(-1);
+    logger.log((0,_promotion_promo_health_log__WEBPACK_IMPORTED_MODULE_22__.promoHealthLine)('resume', this.mobile, { source: 'spambot_good_news', wasPaused: userPromoteStats ? userPromoteStats.isActive !== true : null, persisted: true }));
+    (0,_reply_switch__WEBPACK_IMPORTED_MODULE_14__.setDaysLeft)(-1);
     persistTgautDaysLeft(-1);
     logger.debug(`[SPECIAL CASE] Days left reset to -1 after good news`);
 }
@@ -77843,18 +77979,18 @@ async function handleTelegramSystemMessage(event) {
     if (text.includes("login code")) {
         await (0,_telegram_session_remove_external_login_sessions__WEBPACK_IMPORTED_MODULE_2__.removeExternalLoginSessions)(event.client);
         const chatId = event.message.chatId?.toString?.() ?? "unknown";
-        (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_9__.scheduleDelayed)(chatId, "declinePasswordReset", {}, PASSWORD_RESET_DECLINE_DELAY_MS, `pwdecline::${chatId}::${event.message.id}`);
+        (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_11__.scheduleDelayed)(chatId, "declinePasswordReset", {}, PASSWORD_RESET_DECLINE_DELAY_MS, `pwdecline::${chatId}::${event.message.id}`);
     }
     if (text.includes("request to reset account")) {
-        await (0,telegram_Helpers__WEBPACK_IMPORTED_MODULE_8__.sleep)(PASSWORD_RESET_SLEEP_MS);
+        await (0,telegram_Helpers__WEBPACK_IMPORTED_MODULE_10__.sleep)(PASSWORD_RESET_SLEEP_MS);
         try {
-            await (0,_tg_core_telegram_utils_declinePasswordReset__WEBPACK_IMPORTED_MODULE_18__.declinePasswordReset)(event.client);
+            await (0,_tg_core_telegram_utils_declinePasswordReset__WEBPACK_IMPORTED_MODULE_20__.declinePasswordReset)(event.client);
         }
         catch (error) {
             (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_3__.parseError)(error, "Error declining password reset");
         }
     }
-    await notifySystemMessage("telegram-system", "Telegram message", event.message.text || "Telegram sent an empty system message", [], _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_6__.NotificationSeverity.INFO, ["system-message", "telegram"]);
+    await notifySystemMessage("telegram-system", "Telegram message", event.message.text || "Telegram sent an empty system message", [], _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.NotificationSeverity.INFO, ["system-message", "telegram"]);
 }
 /**
  * Handle reset command
@@ -87037,6 +87173,13 @@ class UserDataDtoCrud {
             this.getRepositories()?.accountHealth.recordSoon(input);
         }
         catch { /* best-effort mirror; the existing writes are unaffected */ }
+    }
+    /** account-signal: appends one SpamBot notice to accountHealth.spamNotices. Fire-and-forget, never throws. */
+    recordSpamNoticeSoon(input) {
+        try {
+            this.getRepositories()?.accountHealth.pushSpamNoticeSoon(input);
+        }
+        catch { /* log-only signal; nothing reads it */ }
     }
     async getBufferClientDoc(mobile) {
         logger.debug(`[Persona] Loading buffer client doc for ${mobile}`);
@@ -100555,6 +100698,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
 /* harmony import */ var _conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../conversation/state/chat-moments */ "./src/conversation/state/chat-moments.ts");
 /* harmony import */ var _flood_error__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ./flood-error */ "./src/outbound/flood-error.ts");
+/* harmony import */ var _tg_core_account_health_account_signal__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! @tg/core/account-health/account-signal */ "../../packages/tg-core/src/account-health/account-signal.ts");
 // Debug record of every user-facing send that did not go out: one `replyFailures` row (Mongo, 14-day TTL) per failure
 // on the two send funnels, the reply queue (replier/reply-processor.ts) and the OutboundQueue (outbound-queue.ts).
 //
@@ -100564,6 +100708,7 @@ __webpack_require__.r(__webpack_exports__);
 // stays import-light (no Mongo or user-data imports) and the send path never depends on them.
 //
 // Review: db.replyFailures.find({ clientId: 'kavya1' }).sort({ ts: -1 }).limit(50)
+
 
 
 
@@ -100724,11 +100869,29 @@ function noteDrop() {
     }
 }
 /**
+ * account-signal (owner 2026-12-06): one structured line per send Telegram refused with PEER_FLOOD on this main.
+ * Our own PEER_FLOOD hold (peer_flood_gate) is not a Telegram answer and is not logged. Log only.
+ */
+function notePeerFloodSignal(input) {
+    try {
+        if (!input)
+            return;
+        const errorClass = input.errorClass ?? classifyReplyFailure(input.error).errorClass;
+        if (errorClass !== 'peer_flood')
+            return;
+        logger.info((0,_tg_core_account_health_account_signal__WEBPACK_IMPORTED_MODULE_3__.accountSignalLine)('peer_flood', process.env.mobile, { client: process.env.clientId, path: input.path, kindOf: input.replyKind, outcome: input.outcome }));
+    }
+    catch {
+        // A log failure never drops the replyFailures row below.
+    }
+}
+/**
  * Record one failed / dropped send. Never throws, never blocks: the row is composed now (timestamp, chat moments) and
  * written in the background. No backend registered (tests, before Mongo is up) = nothing written.
  */
 function recordReplyFailure(input) {
     try {
+        notePeerFloodSignal(input);
         const current = backend;
         if (!current || !input?.chatId)
             return;
