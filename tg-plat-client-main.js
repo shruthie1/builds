@@ -66129,8 +66129,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "86e029e0db3a69e305aa4ce815386df2a8473abc" : 0;
-    const builtAt =  true ? "2026-12-06T17:22:51.157Z" : 0;
+    const sha =  true ? "23cd308b6c50b0b77a9dff60c236db49cb25d5f4" : 0;
+    const builtAt =  true ? "2026-12-06T18:00:06.411Z" : 0;
     return { sha, builtAt };
 }
 
@@ -99463,13 +99463,25 @@ function describeCtx(ctx) {
 function logOutcome(level, outcome, reason, ctx) {
     logger[level](`[Unwanted Media] ${outcome} | reason=${reason} | ${describeCtx(ctx)}`);
 }
-/** Text-only UNVDS notice for media that was not (or could not be) forwarded. Never throws. */
-async function postNotice(ctx, reason) {
+/**
+ * The UNVDS archive is best-effort (owner 2026-12-06: "if it fails, it's non-mandatory, should not fail anything. It
+ * can just log a line and leave it"). Every failure ends in this ONE line: no throw, no retry, no second notice.
+ */
+function logForwardFailed(err, reason, ctx) {
+    logger.warn(`video-forward kind=failed channel=${_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_2__.ChannelCategory.UNVDS} err=${err} | reason=${reason} | ${describeCtx(ctx)}`);
+}
+/**
+ * Text-only UNVDS notice for media that was not forwarded (never attempted). One line either way: the outcome line
+ * when the notice is posted, the video-forward failure line when it is not. Never throws.
+ */
+async function postNotice(ctx, level, reason, summary) {
     const d = ctx.detection;
+    let sent = false;
+    let error = '';
     try {
-        const sent = await _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_2__.BotConfig.getInstance().sendMessage(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_2__.ChannelCategory.UNVDS, (0,_chat_notice__WEBPACK_IMPORTED_MODULE_11__.chatNoticeInput)(ctx.chatId, {
+        sent = await _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_2__.BotConfig.getInstance().sendMessage(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_2__.ChannelCategory.UNVDS, (0,_chat_notice__WEBPACK_IMPORTED_MODULE_11__.chatNoticeInput)(ctx.chatId, {
             title: 'Media not forwarded',
-            summary: reason,
+            summary,
             fields: [
                 { label: 'User', value: ctx.broadcastName || '-', code: false },
                 { label: 'Kind', value: d.kind ?? '-', code: false },
@@ -99479,12 +99491,14 @@ async function postNotice(ctx, reason) {
             ],
             ...(ctx.event.message?.message ? { quote: ctx.event.message.message.slice(0, MAX_CAPTION_CHARS), quoteLabel: 'Caption' } : {}),
         }));
-        if (!sent)
-            logOutcome('error', 'notice-failed', reason, ctx);
     }
-    catch (error) {
-        logOutcome('error', 'notice-failed', `${reason}; ${error?.message ?? error}`, ctx);
+    catch (e) {
+        error = `; ${e?.message ?? e}`;
     }
+    if (sent)
+        logOutcome(level, 'notice', reason, ctx);
+    else
+        logForwardFailed('notice_failed', `${reason}${error}`, ctx);
 }
 let tmpSwept = false;
 /** Once per process: remove staged files a crashed process left behind (older than 2 h). */
@@ -99592,8 +99606,10 @@ async function sendViaBotApi(ctx, file, bytes) {
     const sendTyped = bot[method].bind(bot);
     if (await sendTyped(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_2__.ChannelCategory.UNVDS, media, typedOptions))
         return true;
+    if (!(await bot.sendDocument(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_2__.ChannelCategory.UNVDS, media, documentOptions)))
+        return false;
     logOutcome('warn', 'typed-send-failed', `${method} failed; retrying as sendDocument`, ctx);
-    return bot.sendDocument(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_2__.ChannelCategory.UNVDS, media, documentOptions);
+    return true;
 }
 function stagedPath(ctx) {
     return path__WEBPACK_IMPORTED_MODULE_16___default().join(UNVDS_TMP_DIR, `${process.pid}-${(0,crypto__WEBPACK_IMPORTED_MODULE_13__.randomUUID)()}.${ctx.detection.fileExtension || 'bin'}`);
@@ -99602,8 +99618,7 @@ function stagedPath(ctx) {
 async function forwardViaBotApi(ctx) {
     const ticket = botApiGate.enter();
     if (!ticket) {
-        logOutcome('warn', 'notice', 'forward queue full', ctx);
-        await postNotice(ctx, 'Forward queue full: media not downloaded');
+        await postNotice(ctx, 'warn', 'forward queue full', 'Forward queue full: media not downloaded');
         return;
     }
     const release = await ticket;
@@ -99614,21 +99629,19 @@ async function forwardViaBotApi(ctx) {
             bytes = await downloadToFile(ctx, file, BOT_API_UPLOAD_MAX_BYTES);
         }
         catch (error) {
-            const reason = `download failed: ${error?.message ?? error}`;
-            logOutcome('error', 'notice', reason, ctx);
-            await postNotice(ctx, `Download failed (${error?.message ?? 'error'})`);
+            await postNotice(ctx, 'error', `download failed: ${error?.message ?? error}`, `Download failed (${error?.message ?? 'error'})`);
             return;
         }
         if (bytes === 0) {
-            logOutcome('error', 'notice', 'empty download', ctx);
-            await postNotice(ctx, 'Download returned no bytes');
+            await postNotice(ctx, 'error', 'empty download', 'Download returned no bytes');
             return;
         }
         logOutcome('log', 'forwarding', `bot-api ${botMethodFor(ctx.detection.kind)} ${bytes} B`, ctx);
-        if (!(await sendViaBotApi(ctx, file, bytes))) {
-            logOutcome('error', 'notice', 'bot upload failed (typed method and sendDocument)', ctx);
-            await postNotice(ctx, 'Bot upload failed: media not forwarded');
-        }
+        // The channel that just refused the media is not asked again for a notice.
+        let uploadError = '';
+        const sent = await sendViaBotApi(ctx, file, bytes).catch((e) => { uploadError = `: ${e?.message ?? e}`; return false; });
+        if (!sent)
+            logForwardFailed('upload_failed', `bot upload failed (typed method and sendDocument)${uploadError}`, ctx);
     }
     finally {
         await fs__WEBPACK_IMPORTED_MODULE_14__.promises.rm(file, { force: true }).catch(() => undefined);
@@ -99645,13 +99658,11 @@ async function forwardViaBotMtproto(ctx, release) {
             bytes = await downloadToFile(ctx, file, BOT_MTPROTO_MAX_BYTES);
         }
         catch (error) {
-            logOutcome('error', 'notice', `download failed: ${error?.message ?? error}`, ctx);
-            await postNotice(ctx, `Download failed (${error?.message ?? 'error'})`);
+            await postNotice(ctx, 'error', `download failed: ${error?.message ?? error}`, `Download failed (${error?.message ?? 'error'})`);
             return;
         }
         if (bytes === 0) {
-            logOutcome('error', 'notice', 'empty download', ctx);
-            await postNotice(ctx, 'Download returned no bytes');
+            await postNotice(ctx, 'error', 'empty download', 'Download returned no bytes');
             return;
         }
         logOutcome('log', 'forwarding', `bot-mtproto ${bytes} B`, ctx);
@@ -99664,10 +99675,8 @@ async function forwardViaBotMtproto(ctx, release) {
             attributes: d.attributes,
             timeoutMs: transferTimeoutMs(bytes),
         });
-        if (!ok) {
-            logOutcome('error', 'notice', 'bot MTProto upload failed', ctx);
-            await postNotice(ctx, `Large file (${fmtSize(bytes)}) could not be uploaded by the bot`);
-        }
+        if (!ok)
+            logForwardFailed('upload_failed', `bot MTProto upload failed (${fmtSize(bytes)})`, ctx);
     }
     finally {
         await fs__WEBPACK_IMPORTED_MODULE_14__.promises.rm(file, { force: true }).catch(() => undefined);
@@ -99705,8 +99714,7 @@ async function forwardtoUnwanted(event, broadcastName) {
         }
         if (detection.viewOnce) {
             // View-once media is never downloaded or re-posted (privacy): ops get a text notice only.
-            logOutcome('log', 'notice', 'view-once media not downloaded', ctx);
-            await postNotice(ctx, 'View-once media: not downloaded or forwarded');
+            await postNotice(ctx, 'log', 'view-once media not downloaded', 'View-once media: not downloaded or forwarded');
         }
         else if (detection.kind === 'photo') {
             // Photos (blocked user, over the daily limit, forwarded, image files): client to the unwanted-updates
@@ -99737,14 +99745,12 @@ async function forwardtoUnwanted(event, broadcastName) {
         }
         else if (detection.sizeBytes != null && detection.sizeBytes > BOT_MTPROTO_MAX_BYTES) {
             // Never downloaded: too big for any upload path we run.
-            logOutcome('warn', 'notice', `over the ${fmtSize(BOT_MTPROTO_MAX_BYTES)} forward limit`, ctx);
-            await postNotice(ctx, `Too large to forward (limit ${fmtSize(BOT_MTPROTO_MAX_BYTES)})`);
+            await postNotice(ctx, 'warn', `over the ${fmtSize(BOT_MTPROTO_MAX_BYTES)} forward limit`, `Too large to forward (limit ${fmtSize(BOT_MTPROTO_MAX_BYTES)})`);
         }
         else if (detection.sizeBytes != null && detection.sizeBytes > BOT_API_UPLOAD_MAX_BYTES) {
             const ticket = largeGate.enter();
             if (!ticket) {
-                logOutcome('warn', 'notice', 'large-file queue full', ctx);
-                await postNotice(ctx, 'Large-file forward queue full: media not downloaded');
+                await postNotice(ctx, 'warn', 'large-file queue full', 'Large-file forward queue full: media not downloaded');
             }
             else {
                 // Detached: a large transfer must not hold the inbound handler. The key stays in flight until done.
