@@ -26319,7 +26319,6 @@ exports.readChannelOwnerMobiles = readChannelOwnerMobiles;
 exports.ownerMobileForms = ownerMobileForms;
 exports.usernameVariants = usernameVariants;
 exports.eligibleOwners = eligibleOwners;
-exports.channelRole = channelRole;
 exports.createChannelOnOwner = createChannelOnOwner;
 const mobile_utils_1 = __webpack_require__(/*! ../shared/mobile-utils */ "./src/components/shared/mobile-utils.ts");
 const client_channel_schema_1 = __webpack_require__(/*! ./client-channel.schema */ "./src/components/client-channels/client-channel.schema.ts");
@@ -26378,11 +26377,6 @@ function eligibleOwners(dormant, ctx) {
         out.push({ ...doc, mobile });
     }
     return out;
-}
-function channelRole(clientId, channelLink, all) {
-    const key = String(channelLink ?? '').trim().toLowerCase();
-    const sharers = all.filter((c) => String(c.channelLink ?? '').trim().toLowerCase() === key).map((c) => c.clientId).sort();
-    return !sharers.length || sharers[0] === clientId ? 'reused' : 'new';
 }
 const errText = (error) => (error instanceof Error ? error.message : String(error));
 async function createChannelOnOwner(input, spec, deps) {
@@ -26570,14 +26564,17 @@ let ClientChannelsController = class ClientChannelsController {
     run(clientId) {
         return this.service.run(clientId);
     }
+    active(clientId) {
+        return this.service.activeFor(clientId);
+    }
 };
 exports.ClientChannelsController = ClientChannelsController;
 __decorate([
     (0, common_1.Post)(':clientId'),
     (0, common_1.HttpCode)(200),
     (0, swagger_1.ApiOperation)({
-        summary: 'Per-client channel, one client per call (owner 2026-12-07). Lowest clientId of a shared channelLink: record it (source reused). '
-            + 'Others: pick a harsh buffer owner, create a broadcast channel, set <persona>_vc_<n>, add the CMS bot as admin, verify, then write clientChannels. '
+        summary: 'Per-client channel, one client per call (owner 2026-12-07). Pick a dormant non-Indian owner (bot-repair picker), '
+            + 'create a broadcast channel, set <persona>_vc_<n>, add the CMS bot as admin, verify, then write clientChannels. '
             + 'Nothing is posted. Active doc already present: returned unchanged. 409 while another run is in progress.',
     }),
     (0, swagger_1.ApiParam)({ name: 'clientId' }),
@@ -26586,6 +26583,15 @@ __decorate([
     __metadata("design:paramtypes", [String]),
     __metadata("design:returntype", void 0)
 ], ClientChannelsController.prototype, "run", null);
+__decorate([
+    (0, common_1.Get)('active/:clientId'),
+    (0, swagger_1.ApiOperation)({ summary: 'Active channel of a client: { clientId, username, channelId }, both null when none.' }),
+    (0, swagger_1.ApiParam)({ name: 'clientId' }),
+    __param(0, (0, common_1.Param)('clientId')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String]),
+    __metadata("design:returntype", void 0)
+], ClientChannelsController.prototype, "active", null);
 exports.ClientChannelsController = ClientChannelsController = __decorate([
     (0, swagger_1.ApiTags)('client-channels'),
     (0, common_1.Controller)('client-channels'),
@@ -26710,22 +26716,9 @@ let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsServic
         const client = clients.find((c) => c.clientId === clientId);
         if (!client)
             throw new common_1.NotFoundException(`client ${clientId} not found`);
-        const channelLink = String(client.channelLink ?? '').trim().replace(/^@/, '');
         const bot = await this.cmsBot();
         if (!bot)
             return { ok: false, clientId, stage: 'bot', refused: 'no_active_client_updates_bot' };
-        const reuseRetired = await this.model.exists({ clientId, source: 'reused', status: 'retired' });
-        if (!reuseRetired && (0, client_channel_create_1.channelRole)(clientId, channelLink, clients) === 'reused') {
-            if (!channelLink)
-                return { ok: false, clientId, stage: 'precheck', refused: 'no_channel_link' };
-            const chat = await botApi(bot.token, 'getChat', { chat_id: `@${channelLink}` }).catch(() => null);
-            const channelId = chat && chat.id !== undefined ? String(chat.id) : null;
-            await this.model.create({
-                clientId, channelId, username: channelLink, ownerMobile: null, admins: [], pinnedMsgId: null,
-                status: 'active', source: 'reused', createdAt: new Date(), retiredAt: null,
-            });
-            return { ok: true, clientId, source: 'reused', username: channelLink, channelId, owner: null };
-        }
         const owner = await this.pickOwnerMobile();
         if (!owner)
             return { ok: false, clientId, stage: 'pick_owner', refused: 'no_eligible_owner' };
@@ -26747,6 +26740,10 @@ let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsServic
             admins: [bot.username], pinnedMsgId: null, status: 'active', source: 'new', createdAt: new Date(), retiredAt: null,
         });
         return { ok: true, clientId, source: 'new', username: created.username, channelId: created.channelId, owner: masked, verify };
+    }
+    async activeFor(clientId) {
+        const doc = await this.model.findOne({ clientId, status: 'active' }, { _id: 0, username: 1, channelId: 1 }).lean().exec();
+        return { clientId, username: doc?.username ?? null, channelId: doc?.channelId ?? null };
     }
     async cmsBot() {
         const bots = (await this.botsService.getBots(channel_category_enum_1.ChannelCategory.CLIENT_UPDATES));
@@ -27507,7 +27504,10 @@ let ClientService = ClientService_1 = class ClientService {
     }
     async findAllMasked() {
         const clients = await this.findAll();
-        return clients.map(({ session, mobile, password, degraded, swapRetry, deadMain, swapLease, swappedAt, sessionChangedAt, ...maskedClient }) => maskedClient);
+        return clients.map((client) => {
+            const { session, mobile, password, degraded, swapRetry, deadMain, swapLease, swappedAt, sessionChangedAt, channelLink, ...maskedClient } = client;
+            return maskedClient;
+        });
     }
     async findDirectory() {
         const now = Date.now();
@@ -27535,7 +27535,7 @@ let ClientService = ClientService_1 = class ClientService {
     }
     async findOneMasked(clientId) {
         const client = await this.findOne(clientId, true);
-        const { session, mobile, password, degraded, swapRetry, deadMain, swapLease, swappedAt, sessionChangedAt, ...maskedClient } = client;
+        const { session, mobile, password, degraded, swapRetry, deadMain, swapLease, swappedAt, sessionChangedAt, channelLink, ...maskedClient } = client;
         return maskedClient;
     }
     async findAllObject() {
@@ -27548,7 +27548,7 @@ let ClientService = ClientService_1 = class ClientService {
     async findAllMaskedObject(query) {
         const filteredClients = query ? await this.search(query) : await this.findAll();
         return filteredClients.reduce((acc, client) => {
-            const { session, mobile, password, degraded, swapRetry, deadMain, swapLease, swappedAt, sessionChangedAt, ...maskedClient } = client;
+            const { session, mobile, password, degraded, swapRetry, deadMain, swapLease, swappedAt, sessionChangedAt, channelLink, ...maskedClient } = client;
             acc[client.clientId] = { clientId: client.clientId, ...maskedClient };
             return acc;
         }, {});
@@ -30246,12 +30246,6 @@ class CreateClientDto {
 }
 exports.CreateClientDto = CreateClientDto;
 __decorate([
-    (0, swagger_1.ApiProperty)({ description: 'Channel link' }),
-    (0, class_transformer_1.Transform)(({ value }) => value?.trim()),
-    (0, class_validator_1.IsString)(),
-    __metadata("design:type", String)
-], CreateClientDto.prototype, "channelLink", void 0);
-__decorate([
     (0, swagger_1.ApiProperty)({ description: 'Database collection name' }),
     (0, class_transformer_1.Transform)(({ value }) => value?.trim()),
     (0, class_validator_1.IsString)(),
@@ -30502,13 +30496,6 @@ __decorate([
     (0, class_validator_1.IsString)(),
     __metadata("design:type", String)
 ], SearchClientDto.prototype, "dbcoll", void 0);
-__decorate([
-    (0, swagger_1.ApiPropertyOptional)({ description: 'Channel link' }),
-    (0, class_transformer_1.Transform)(({ value }) => value?.trim()),
-    (0, class_validator_1.IsOptional)(),
-    (0, class_validator_1.IsString)(),
-    __metadata("design:type", String)
-], SearchClientDto.prototype, "channelLink", void 0);
 __decorate([
     (0, swagger_1.ApiPropertyOptional)({ description: 'Client link' }),
     (0, class_transformer_1.Transform)(({ value }) => value?.trim()),
@@ -31290,11 +31277,6 @@ const mobile_utils_1 = __webpack_require__(/*! ../../shared/mobile-utils */ "./s
 let Client = class Client {
 };
 exports.Client = Client;
-__decorate([
-    (0, swagger_1.ApiProperty)({ description: 'Channel link' }),
-    (0, mongoose_1.Prop)({ required: true }),
-    __metadata("design:type", String)
-], Client.prototype, "channelLink", void 0);
 __decorate([
     (0, swagger_1.ApiProperty)({ description: 'Database collection name' }),
     (0, mongoose_1.Prop)({ required: true }),
