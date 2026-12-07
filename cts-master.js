@@ -24146,6 +24146,7 @@ let BufferClientService = BufferClientService_1 = class BufferClientService exte
             capFor: (clientId) => capPerClient?.get(clientId) ?? this.MAX_HEALTHY_BUFFER_CLIENTS_PER_CLIENT,
             maxNewPerRun: this.config.maxNewClientsPerTrigger,
             inactiveSince: client_helper_utils_1.ClientHelperUtils.getDateStringDaysAgo(this.INACTIVE_USER_CUTOFF_DAYS, this.ONE_DAY_MS),
+            ownerMobiles: () => this.getChannelOwnerMobiles(),
             enrolOne: (document, clientId, availableDate) => this.createBufferClientFromUser(document, clientId, availableDate),
         });
     }
@@ -50210,6 +50211,7 @@ let PromoteClientService = PromoteClientService_1 = class PromoteClientService e
             capFor: (clientId) => this.MAX_HEALTHY_PROMOTE_CLIENTS_PER_CLIENT,
             maxNewPerRun: this.config.maxNewClientsPerTrigger,
             inactiveSince: client_helper_utils_1.ClientHelperUtils.getDateStringDaysAgo(this.INACTIVE_USER_CUTOFF_DAYS, this.ONE_DAY_MS),
+            ownerMobiles: () => this.getChannelOwnerMobiles(),
             enrolOne: (document, clientId, availableDate) => this.createPromoteClientFromUser(document, clientId, availableDate),
         });
     }
@@ -58877,6 +58879,7 @@ exports.runEnrolmentBatch = runEnrolmentBatch;
 const Helpers_1 = __webpack_require__(/*! telegram/Helpers */ "telegram/Helpers");
 const client_helper_utils_1 = __webpack_require__(/*! ../client-helper.utils */ "./src/components/shared/client-helper.utils.ts");
 const monitor_util_1 = __webpack_require__(/*! ../../monitor/monitor-util */ "./src/components/monitor/monitor-util.ts");
+const client_channel_create_1 = __webpack_require__(/*! ../../client-channels/client-channel-create */ "./src/components/client-channels/client-channel-create.ts");
 function buildEnrolmentExclusions(...groups) {
     return groups.flat().filter((id) => typeof id === 'string' && id.length > 0);
 }
@@ -58931,7 +58934,16 @@ async function runEnrolmentBatch(input) {
     totalNeeded = Math.min(totalNeeded, input.maxNewPerRun);
     if (totalNeeded === 0)
         return { createdCount: 0, attemptedCount: 0, createdEntries: [] };
-    const documents = await findEnrolmentCandidates(input.usersService, input.goodIds, totalNeeded + 5, input.inactiveSince);
+    let ownerForms;
+    try {
+        ownerForms = (0, client_channel_create_1.ownerMobileForms)(await input.ownerMobiles());
+    }
+    catch (error) {
+        input.logger.error(`enrolment kind=owner_read_failed pool=${input.label}; run skipped`, error);
+        return { createdCount: 0, attemptedCount: 0, createdEntries: [] };
+    }
+    const excluded = ownerForms.length ? [...input.goodIds, ...ownerForms] : input.goodIds;
+    const documents = await findEnrolmentCandidates(input.usersService, excluded, totalNeeded + 5, input.inactiveSince);
     const today = client_helper_utils_1.ClientHelperUtils.getTodayDateString();
     const assignmentQueue = [];
     const projectedHealthyCounts = new Map(input.countedPerClient || []);
@@ -68205,6 +68217,7 @@ const channel_live_facts_1 = __webpack_require__(/*! ../../utils/telegram-utils/
 const channel_eligibility_1 = __webpack_require__(/*! ./channel-eligibility */ "./src/control-plane/maintenance/channel-eligibility.ts");
 const session_retire_guard_1 = __webpack_require__(/*! ../../components/shared/session-retire-guard */ "./src/components/shared/session-retire-guard.ts");
 const client_channels_service_1 = __webpack_require__(/*! ../../components/client-channels/client-channels.service */ "./src/components/client-channels/client-channels.service.ts");
+const client_channel_create_1 = __webpack_require__(/*! ../../components/client-channels/client-channel-create */ "./src/components/client-channels/client-channel-create.ts");
 const MAINTENANCE_DEAD_CODES = ['USER_DEACTIVATED_BAN', 'USER_DEACTIVATED', 'SESSION_REVOKED', 'AUTH_KEY_UNREGISTERED'];
 const DUPLICATE_DOC_OVERFETCH = 5;
 const MAINTENANCE_RETRY_BASE_MS = 3 * 60 * 60 * 1000;
@@ -68276,11 +68289,20 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
                 .filter((mobile) => Boolean(mobile))),
         ];
         const poolMobiles = new Set(lifecycleMobiles);
-        this.logger.log(`Raw-user query excludes lifecycle pool mobiles: buffer=${bufferClients.length}, promote=${promoteClients.length}, unique=${lifecycleMobiles.length}`);
+        let owners;
+        try {
+            owners = await this.bufferClientService.getChannelOwnerMobiles();
+        }
+        catch (error) {
+            this.logger.error('Raw-user maintenance skipped: client-channel owner read failed', error);
+            return [];
+        }
+        const excludedMobiles = [...lifecycleMobiles, ...(0, client_channel_create_1.ownerMobileForms)(owners)];
+        this.logger.log(`Raw-user query excludes lifecycle pool mobiles: buffer=${bufferClients.length}, promote=${promoteClients.length}, unique=${lifecycleMobiles.length}, channelOwners=${owners.size}`);
         const rows = await this.usersService.executeQuery({
             expired: false,
             updatedAt: { $lt: weekAgo },
-            ...(lifecycleMobiles.length ? { mobile: { $nin: lifecycleMobiles } } : {}),
+            ...(excludedMobiles.length ? { mobile: { $nin: excludedMobiles } } : {}),
             $or: [
                 { createdAt: { $gt: monthAgo }, updatedAt: { $lt: weekAgo } },
                 {
@@ -68299,6 +68321,9 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
         const representatives = [];
         for (const row of rows) {
             if (seenMobiles.has(row.mobile) || poolMobiles.has(row.mobile))
+                continue;
+            const canon = (0, client_channel_create_1.canonMobile)(row.mobile);
+            if (canon && owners.has(canon))
                 continue;
             seenMobiles.add(row.mobile);
             representatives.push(row);
