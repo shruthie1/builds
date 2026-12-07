@@ -1495,6 +1495,7 @@ const payment_proofs_module_1 = __webpack_require__(/*! ./components/payment-pro
 const payment_uncredit_module_1 = __webpack_require__(/*! ./components/payment-uncredit/payment-uncredit.module */ "./src/components/payment-uncredit/payment-uncredit.module.ts");
 const payment_health_module_1 = __webpack_require__(/*! ./components/payment-health/payment-health.module */ "./src/components/payment-health/payment-health.module.ts");
 const file_module_1 = __webpack_require__(/*! ./components/files/file.module */ "./src/components/files/file.module.ts");
+const client_channels_module_1 = __webpack_require__(/*! ./components/client-channels/client-channels.module */ "./src/components/client-channels/client-channels.module.ts");
 const app_service_1 = __webpack_require__(/*! ./app.service */ "./src/app.service.ts");
 const runtime_config_service_1 = __webpack_require__(/*! ./control-plane/config/runtime-config.service */ "./src/control-plane/config/runtime-config.service.ts");
 const scheduled_jobs_service_1 = __webpack_require__(/*! ./control-plane/jobs/scheduled-jobs.service */ "./src/control-plane/jobs/scheduled-jobs.service.ts");
@@ -1540,6 +1541,7 @@ exports.AppModule = AppModule = __decorate([
             timestamp_module_1.TimestampModule,
             dynamic_data_module_1.DynamicDataModule,
             collection_insights_module_1.CollectionInsightsModule,
+            client_channels_module_1.ClientChannelsModule,
             file_module_1.FileModule.register(),
         ],
         providers: [
@@ -26303,6 +26305,517 @@ __exportStar(__webpack_require__(/*! ./channel.schema */ "./src/components/chann
 
 /***/ },
 
+/***/ "./src/components/client-channels/client-channel-create.ts"
+/*!*****************************************************************!*\
+  !*** ./src/components/client-channels/client-channel-create.ts ***!
+  \*****************************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.personaOf = exports.USERNAME_TRIES = exports.OWNER_CONNECT_MAX_AGE_MS = void 0;
+exports.canonMobile = canonMobile;
+exports.readChannelOwnerMobiles = readChannelOwnerMobiles;
+exports.ownerMobileForms = ownerMobileForms;
+exports.usernameVariants = usernameVariants;
+exports.isEligibleOwner = isEligibleOwner;
+exports.pickOwner = pickOwner;
+exports.channelRole = channelRole;
+exports.createChannelOnOwner = createChannelOnOwner;
+const mobile_utils_1 = __webpack_require__(/*! ../shared/mobile-utils */ "./src/components/shared/mobile-utils.ts");
+const client_channel_schema_1 = __webpack_require__(/*! ./client-channel.schema */ "./src/components/client-channels/client-channel.schema.ts");
+exports.OWNER_CONNECT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+exports.USERNAME_TRIES = 3;
+function canonMobile(value) {
+    try {
+        return (0, mobile_utils_1.canonicalizeMobile)(String(value ?? ''));
+    }
+    catch {
+        return null;
+    }
+}
+async function readChannelOwnerMobiles(db) {
+    if (!db)
+        return new Set();
+    const rows = await db.collection(client_channel_schema_1.CLIENT_CHANNELS_COLLECTION)
+        .find({ ownerMobile: { $type: 'string' } }, { projection: { _id: 0, ownerMobile: 1 } })
+        .toArray();
+    const out = new Set();
+    for (const row of rows) {
+        const m = canonMobile(row.ownerMobile);
+        if (m)
+            out.add(m);
+    }
+    return out;
+}
+function ownerMobileForms(owners) {
+    const out = [];
+    for (const m of owners)
+        out.push(m, `+${m}`);
+    return out;
+}
+const personaOf = (clientId) => String(clientId).replace(/\d+$/, '').toLowerCase();
+exports.personaOf = personaOf;
+const clientNumber = (clientId) => String(clientId).match(/(\d+)$/)?.[1] ?? '1';
+function usernameVariants(clientId) {
+    const base = `${(0, exports.personaOf)(clientId)}_vc_${clientNumber(clientId)}`;
+    return [base, `${base}_1`, `${base}_2`].slice(0, exports.USERNAME_TRIES);
+}
+const ts = (v) => {
+    if (!v)
+        return 0;
+    const t = new Date(v).getTime();
+    return Number.isFinite(t) ? t : 0;
+};
+function isEligibleOwner(doc, ctx) {
+    const mobile = canonMobile(doc.mobile);
+    if (!mobile)
+        return false;
+    if (doc.status !== 'active')
+        return false;
+    if (doc.spamStatus !== 'harsh')
+        return false;
+    if (doc.inUse === true)
+        return false;
+    if (doc.hasSession !== true)
+        return false;
+    if (ctx.mains.has(mobile) || ctx.owners.has(mobile))
+        return false;
+    const connected = ts(doc.lastConnectedAt);
+    if (!connected || ctx.now - connected > exports.OWNER_CONNECT_MAX_AGE_MS)
+        return false;
+    if (ts(doc.lastHealthCheckAttemptAt) > connected)
+        return false;
+    return true;
+}
+function pickOwner(eligible, clientId, rng = Math.random) {
+    const persona = (0, exports.personaOf)(clientId);
+    const same = eligible.filter((d) => d.clientId && (0, exports.personaOf)(d.clientId) === persona);
+    const tier = same.length ? same : eligible;
+    if (!tier.length)
+        return null;
+    return tier[Math.min(tier.length - 1, Math.floor(rng() * tier.length))];
+}
+function channelRole(clientId, channelLink, all) {
+    const key = String(channelLink ?? '').trim().toLowerCase();
+    const sharers = all.filter((c) => String(c.channelLink ?? '').trim().toLowerCase() === key).map((c) => c.clientId).sort();
+    return !sharers.length || sharers[0] === clientId ? 'reused' : 'new';
+}
+const errText = (error) => (error instanceof Error ? error.message : String(error));
+async function createChannelOnOwner(input, spec, deps) {
+    const doc = await deps.findPoolDoc(input);
+    const mobile = typeof doc?.mobile === 'string' && doc.mobile.trim() ? doc.mobile.trim() : input;
+    if (!doc)
+        return { ok: false, stage: 'precheck', refused: 'not_a_pool_doc' };
+    if (doc.status !== 'active')
+        return { ok: false, stage: 'precheck', refused: `status_${doc.status ?? 'missing'}` };
+    if (doc.inUse === true)
+        return { ok: false, stage: 'precheck', refused: 'in_use' };
+    const poolSession = typeof doc.session === 'string' ? doc.session.trim() : '';
+    if (!poolSession)
+        return { ok: false, stage: 'precheck', refused: 'no_pool_session' };
+    if ((await deps.primaryMobiles()).has(mobile))
+        return { ok: false, stage: 'precheck', refused: 'is_main' };
+    const use = await deps.poolKeyBusy(mobile, doc);
+    if (use.busy)
+        return { ok: false, stage: 'lease', refused: `busy_${use.reason ?? 'unknown'}` };
+    const lease = await deps.acquireLease(mobile);
+    if (!lease.ok)
+        return { ok: false, stage: 'lease', refused: `lease_${lease.reason ?? 'unknown'}` };
+    let client = null;
+    let teardownOk = true;
+    let stage = 'connect';
+    let channelId;
+    const leaseLost = () => lease.lease?.lost === true;
+    const lost = () => ({ ok: false, stage, error: 'cms lease lost', ...(channelId ? { channelId } : {}) });
+    try {
+        client = await deps.createClient(mobile, poolSession);
+        const built = client;
+        lease.lease?.onLost?.(() => { void built.destroy().catch(() => undefined); });
+        if (leaseLost())
+            return lost();
+        await client.connect();
+        stage = 'check_username';
+        let username = null;
+        for (const candidate of spec.usernames.slice(0, exports.USERNAME_TRIES)) {
+            if (leaseLost())
+                return lost();
+            if (await client.checkUsername(candidate)) {
+                username = candidate;
+                break;
+            }
+        }
+        if (!username)
+            return { ok: false, stage, error: `USERNAME_OCCUPIED: ${spec.usernames.slice(0, exports.USERNAME_TRIES).join(', ')}` };
+        stage = 'create';
+        if (leaseLost())
+            return lost();
+        channelId = (await client.createBroadcast(spec.title)).id;
+        stage = 'set_username';
+        if (leaseLost())
+            return lost();
+        await client.setUsername(channelId, username);
+        stage = 'add_bot';
+        if (leaseLost())
+            return lost();
+        await client.addBotAdmin(channelId, spec.botUsername);
+        return { ok: true, channelId, username };
+    }
+    catch (error) {
+        return { ok: false, stage, error: errText(error), ...(channelId ? { channelId } : {}) };
+    }
+    finally {
+        if (client) {
+            try {
+                await client.destroy();
+            }
+            catch {
+                teardownOk = false;
+            }
+        }
+        await deps.endLease(lease.lease, teardownOk, mobile);
+    }
+}
+
+
+/***/ },
+
+/***/ "./src/components/client-channels/client-channel.schema.ts"
+/*!*****************************************************************!*\
+  !*** ./src/components/client-channels/client-channel.schema.ts ***!
+  \*****************************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.ClientChannelSchema = exports.ClientChannel = exports.CLIENT_CHANNEL_MODEL = exports.CLIENT_CHANNELS_COLLECTION = void 0;
+const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
+exports.CLIENT_CHANNELS_COLLECTION = 'clientChannels';
+exports.CLIENT_CHANNEL_MODEL = 'ClientChannel';
+let ClientChannel = class ClientChannel {
+};
+exports.ClientChannel = ClientChannel;
+__decorate([
+    (0, mongoose_1.Prop)({ required: true }),
+    __metadata("design:type", String)
+], ClientChannel.prototype, "clientId", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ type: String, default: null }),
+    __metadata("design:type", String)
+], ClientChannel.prototype, "channelId", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ required: true }),
+    __metadata("design:type", String)
+], ClientChannel.prototype, "username", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ type: String, default: null }),
+    __metadata("design:type", String)
+], ClientChannel.prototype, "ownerMobile", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ type: [String], default: [] }),
+    __metadata("design:type", Array)
+], ClientChannel.prototype, "admins", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ type: Number, default: null }),
+    __metadata("design:type", Number)
+], ClientChannel.prototype, "pinnedMsgId", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ required: true, enum: ['active', 'retired'] }),
+    __metadata("design:type", String)
+], ClientChannel.prototype, "status", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ required: true, enum: ['reused', 'new'] }),
+    __metadata("design:type", String)
+], ClientChannel.prototype, "source", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ type: Date, required: true }),
+    __metadata("design:type", Date)
+], ClientChannel.prototype, "createdAt", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ type: Date, default: null }),
+    __metadata("design:type", Date)
+], ClientChannel.prototype, "retiredAt", void 0);
+exports.ClientChannel = ClientChannel = __decorate([
+    (0, mongoose_1.Schema)({ collection: exports.CLIENT_CHANNELS_COLLECTION, versionKey: false, timestamps: false })
+], ClientChannel);
+exports.ClientChannelSchema = mongoose_1.SchemaFactory.createForClass(ClientChannel);
+exports.ClientChannelSchema.index({ clientId: 1 }, { unique: true, partialFilterExpression: { status: 'active' } });
+exports.ClientChannelSchema.index({ ownerMobile: 1 }, { unique: true, partialFilterExpression: { ownerMobile: { $type: 'string' } } });
+
+
+/***/ },
+
+/***/ "./src/components/client-channels/client-channels.controller.ts"
+/*!**********************************************************************!*\
+  !*** ./src/components/client-channels/client-channels.controller.ts ***!
+  \**********************************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+var __param = (this && this.__param) || function (paramIndex, decorator) {
+    return function (target, key) { decorator(target, key, paramIndex); }
+};
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.ClientChannelsController = void 0;
+const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
+const swagger_1 = __webpack_require__(/*! @nestjs/swagger */ "@nestjs/swagger");
+const client_channels_service_1 = __webpack_require__(/*! ./client-channels.service */ "./src/components/client-channels/client-channels.service.ts");
+let ClientChannelsController = class ClientChannelsController {
+    constructor(service) {
+        this.service = service;
+    }
+    run(clientId) {
+        return this.service.run(clientId);
+    }
+};
+exports.ClientChannelsController = ClientChannelsController;
+__decorate([
+    (0, common_1.Post)(':clientId'),
+    (0, common_1.HttpCode)(200),
+    (0, swagger_1.ApiOperation)({
+        summary: 'Per-client channel, one client per call (owner 2026-12-07). Lowest clientId of a shared channelLink: record it (source reused). '
+            + 'Others: pick a harsh buffer owner, create a broadcast channel, set <persona>_vc_<n>, add the CMS bot as admin, verify, then write clientChannels. '
+            + 'Nothing is posted. Active doc already present: returned unchanged. 409 while another run is in progress.',
+    }),
+    (0, swagger_1.ApiParam)({ name: 'clientId' }),
+    __param(0, (0, common_1.Param)('clientId')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String]),
+    __metadata("design:returntype", void 0)
+], ClientChannelsController.prototype, "run", null);
+exports.ClientChannelsController = ClientChannelsController = __decorate([
+    (0, swagger_1.ApiTags)('client-channels'),
+    (0, common_1.Controller)('client-channels'),
+    __metadata("design:paramtypes", [client_channels_service_1.ClientChannelsService])
+], ClientChannelsController);
+
+
+/***/ },
+
+/***/ "./src/components/client-channels/client-channels.module.ts"
+/*!******************************************************************!*\
+  !*** ./src/components/client-channels/client-channels.module.ts ***!
+  \******************************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.ClientChannelsModule = void 0;
+const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
+const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
+const buffer_client_module_1 = __webpack_require__(/*! ../buffer-clients/buffer-client.module */ "./src/components/buffer-clients/buffer-client.module.ts");
+const client_module_1 = __webpack_require__(/*! ../clients/client.module */ "./src/components/clients/client.module.ts");
+const bots_module_1 = __webpack_require__(/*! ../bots/bots.module */ "./src/components/bots/bots.module.ts");
+const client_channel_schema_1 = __webpack_require__(/*! ./client-channel.schema */ "./src/components/client-channels/client-channel.schema.ts");
+const client_channels_controller_1 = __webpack_require__(/*! ./client-channels.controller */ "./src/components/client-channels/client-channels.controller.ts");
+const client_channels_service_1 = __webpack_require__(/*! ./client-channels.service */ "./src/components/client-channels/client-channels.service.ts");
+let ClientChannelsModule = class ClientChannelsModule {
+};
+exports.ClientChannelsModule = ClientChannelsModule;
+exports.ClientChannelsModule = ClientChannelsModule = __decorate([
+    (0, common_1.Module)({
+        imports: [
+            mongoose_1.MongooseModule.forFeature([{ name: client_channel_schema_1.CLIENT_CHANNEL_MODEL, schema: client_channel_schema_1.ClientChannelSchema, collection: client_channel_schema_1.CLIENT_CHANNELS_COLLECTION }]),
+            (0, common_1.forwardRef)(() => buffer_client_module_1.BufferClientModule),
+            (0, common_1.forwardRef)(() => client_module_1.ClientModule),
+            (0, common_1.forwardRef)(() => bots_module_1.BotsModule),
+        ],
+        controllers: [client_channels_controller_1.ClientChannelsController],
+        providers: [client_channels_service_1.ClientChannelsService],
+    })
+], ClientChannelsModule);
+
+
+/***/ },
+
+/***/ "./src/components/client-channels/client-channels.service.ts"
+/*!*******************************************************************!*\
+  !*** ./src/components/client-channels/client-channels.service.ts ***!
+  \*******************************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+var __param = (this && this.__param) || function (paramIndex, decorator) {
+    return function (target, key) { decorator(target, key, paramIndex); }
+};
+var ClientChannelsService_1;
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.ClientChannelsService = void 0;
+exports.verifyChannel = verifyChannel;
+const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
+const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
+const mongoose_2 = __webpack_require__(/*! mongoose */ "mongoose");
+const buffer_client_service_1 = __webpack_require__(/*! ../buffer-clients/buffer-client.service */ "./src/components/buffer-clients/buffer-client.service.ts");
+const client_service_1 = __webpack_require__(/*! ../clients/client.service */ "./src/components/clients/client.service.ts");
+const bots_service_1 = __webpack_require__(/*! ../bots/bots.service */ "./src/components/bots/bots.service.ts");
+const channel_category_enum_1 = __webpack_require__(/*! ../bots/channel-category.enum */ "./src/components/bots/channel-category.enum.ts");
+const monitor_util_1 = __webpack_require__(/*! ../monitor/monitor-util */ "./src/components/monitor/monitor-util.ts");
+const logger_1 = __webpack_require__(/*! ../../utils/logger */ "./src/utils/logger.ts");
+const client_channel_schema_1 = __webpack_require__(/*! ./client-channel.schema */ "./src/components/client-channels/client-channel.schema.ts");
+const client_channel_create_1 = __webpack_require__(/*! ./client-channel-create */ "./src/components/client-channels/client-channel-create.ts");
+let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsService {
+    constructor(model, clientService, bufferClientService, botsService) {
+        this.model = model;
+        this.clientService = clientService;
+        this.bufferClientService = bufferClientService;
+        this.botsService = botsService;
+        this.logger = new logger_1.Logger(ClientChannelsService_1.name);
+        this.running = false;
+    }
+    async run(clientId) {
+        if (this.running)
+            throw new common_1.ConflictException('a client-channel run is in progress');
+        this.running = true;
+        try {
+            const result = await this.runOne(clientId);
+            this.logger.log(`client-channel kind=run client=${clientId} ${JSON.stringify(result)}`);
+            return result;
+        }
+        finally {
+            this.running = false;
+        }
+    }
+    async runOne(clientId) {
+        const existing = await this.model.findOne({ clientId, status: 'active' }).lean().exec();
+        if (existing) {
+            return {
+                ok: true, clientId, source: existing.source, username: existing.username, channelId: existing.channelId ?? null,
+                owner: existing.ownerMobile ? (0, monitor_util_1.maskMobile)(existing.ownerMobile) : null, existing: true,
+            };
+        }
+        const clients = await this.clientService.findAll();
+        const client = clients.find((c) => c.clientId === clientId);
+        if (!client)
+            throw new common_1.NotFoundException(`client ${clientId} not found`);
+        const channelLink = String(client.channelLink ?? '').trim().replace(/^@/, '');
+        const bot = await this.cmsBot();
+        if (!bot)
+            return { ok: false, clientId, stage: 'bot', refused: 'no_active_client_updates_bot' };
+        if ((0, client_channel_create_1.channelRole)(clientId, channelLink, clients) === 'reused') {
+            if (!channelLink)
+                return { ok: false, clientId, stage: 'precheck', refused: 'no_channel_link' };
+            const chat = await botApi(bot.token, 'getChat', { chat_id: `@${channelLink}` }).catch(() => null);
+            const channelId = chat && chat.id !== undefined ? String(chat.id) : null;
+            await this.model.create({
+                clientId, channelId, username: channelLink, ownerMobile: null, admins: [], pinnedMsgId: null,
+                status: 'active', source: 'reused', createdAt: new Date(), retiredAt: null,
+            });
+            return { ok: true, clientId, source: 'reused', username: channelLink, channelId, owner: null };
+        }
+        const owner = await this.pickOwnerMobile(clientId);
+        if (!owner)
+            return { ok: false, clientId, stage: 'pick_owner', refused: 'no_eligible_owner' };
+        const masked = (0, monitor_util_1.maskMobile)(owner);
+        const created = await this.bufferClientService.createOwnedChannel(owner, {
+            title: String(client.name ?? clientId),
+            usernames: (0, client_channel_create_1.usernameVariants)(clientId),
+            botUsername: bot.username,
+        });
+        if (created.ok !== true) {
+            return { ok: false, clientId, stage: created.stage, refused: created.refused, error: created.error, owner: masked, channelId: created.channelId };
+        }
+        const verify = await verifyChannel(bot, created.username);
+        if (!verify.resolves || !verify.botAdmin) {
+            return { ok: false, clientId, stage: 'verify', error: `resolves=${verify.resolves} botAdmin=${verify.botAdmin}${verify.error ? ` ${verify.error}` : ''}`, owner: masked, channelId: created.channelId };
+        }
+        await this.model.create({
+            clientId, channelId: created.channelId, username: created.username, ownerMobile: (0, client_channel_create_1.canonMobile)(owner) ?? owner,
+            admins: [bot.username], pinnedMsgId: null, status: 'active', source: 'new', createdAt: new Date(), retiredAt: null,
+        });
+        return { ok: true, clientId, source: 'new', username: created.username, channelId: created.channelId, owner: masked, verify };
+    }
+    async cmsBot() {
+        const bots = (await this.botsService.getBots(channel_category_enum_1.ChannelCategory.CLIENT_UPDATES));
+        const live = bots
+            .filter((b) => b.lifecycle === 'active_verified' && b.status === 'active' && b.username && b.token)
+            .sort((a, b) => new Date(b.lastValidatedAt ?? 0).getTime() - new Date(a.lastValidatedAt ?? 0).getTime());
+        return live[0] ? { username: String(live[0].username).replace(/^@/, ''), token: String(live[0].token) } : null;
+    }
+    async pickOwnerMobile(clientId) {
+        const now = Date.now();
+        const rows = await this.bufferClientService.model.find({
+            status: 'active', spamStatus: 'harsh', inUse: { $ne: true },
+            session: { $type: 'string', $ne: '' },
+            lastConnectedAt: { $gte: new Date(now - client_channel_create_1.OWNER_CONNECT_MAX_AGE_MS) },
+        }, { _id: 0, mobile: 1, clientId: 1, status: 1, spamStatus: 1, inUse: 1, lastConnectedAt: 1, lastHealthCheckAttemptAt: 1 }).lean().exec();
+        const mains = new Set((await this.clientService.findAll()).map((c) => (0, client_channel_create_1.canonMobile)(c.mobile)).filter((m) => !!m));
+        const owners = await (0, client_channel_create_1.readChannelOwnerMobiles)(this.model.db);
+        const eligible = rows.map((r) => ({ ...r, hasSession: true })).filter((r) => (0, client_channel_create_1.isEligibleOwner)(r, { mains, owners, now }));
+        return (0, client_channel_create_1.pickOwner)(eligible, clientId)?.mobile ?? null;
+    }
+};
+exports.ClientChannelsService = ClientChannelsService;
+exports.ClientChannelsService = ClientChannelsService = ClientChannelsService_1 = __decorate([
+    (0, common_1.Injectable)(),
+    __param(0, (0, mongoose_1.InjectModel)(client_channel_schema_1.CLIENT_CHANNEL_MODEL)),
+    __param(1, (0, common_1.Inject)((0, common_1.forwardRef)(() => client_service_1.ClientService))),
+    __param(2, (0, common_1.Inject)((0, common_1.forwardRef)(() => buffer_client_service_1.BufferClientService))),
+    __param(3, (0, common_1.Inject)((0, common_1.forwardRef)(() => bots_service_1.BotsService))),
+    __metadata("design:paramtypes", [mongoose_2.Model,
+        client_service_1.ClientService,
+        buffer_client_service_1.BufferClientService,
+        bots_service_1.BotsService])
+], ClientChannelsService);
+async function botApi(token, method, params) {
+    const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(params),
+        signal: AbortSignal.timeout(15_000),
+    });
+    const body = await res.json().catch(() => null);
+    if (!body?.ok)
+        throw new Error(`bot ${method}: ${body?.description ?? `HTTP ${res.status}`}`);
+    return body.result;
+}
+async function verifyChannel(bot, username) {
+    try {
+        const chat = await botApi(bot.token, 'getChat', { chat_id: `@${username}` });
+        const resolves = chat?.type === 'channel' && String(chat?.username ?? '').toLowerCase() === username.toLowerCase();
+        const member = await botApi(bot.token, 'getChatMember', { chat_id: chat.id, user_id: Number(bot.token.split(':')[0]) });
+        return { resolves, botAdmin: member?.status === 'administrator' };
+    }
+    catch (error) {
+        return { resolves: false, botAdmin: false, error: error instanceof Error ? error.message : String(error) };
+    }
+}
+
+
+/***/ },
+
 /***/ "./src/components/clients/account-role-events.ts"
 /*!*******************************************************!*\
   !*** ./src/components/clients/account-role-events.ts ***!
@@ -26828,6 +27341,7 @@ const monitor_util_1 = __webpack_require__(/*! ../monitor/monitor-util */ "./src
 const account_role_events_1 = __webpack_require__(/*! ./account-role-events */ "./src/components/clients/account-role-events.ts");
 const account_facet_read_1 = __webpack_require__(/*! ../shared/account-facet-read */ "./src/components/shared/account-facet-read.ts");
 const buffer_client_schema_1 = __webpack_require__(/*! ../buffer-clients/schemas/buffer-client.schema */ "./src/components/buffer-clients/schemas/buffer-client.schema.ts");
+const client_channel_create_1 = __webpack_require__(/*! ../client-channels/client-channel-create */ "./src/components/client-channels/client-channel-create.ts");
 const spambot_probe_1 = __webpack_require__(/*! ../Telegram/utils/spambot-probe */ "./src/components/Telegram/utils/spambot-probe.ts");
 const degraded_swap_1 = __webpack_require__(/*! ./degraded-swap */ "./src/components/clients/degraded-swap.ts");
 const session_retire_guard_1 = __webpack_require__(/*! ../shared/session-retire-guard */ "./src/components/shared/session-retire-guard.ts");
@@ -29054,6 +29568,8 @@ let ClientService = ClientService_1 = class ClientService {
             if (client.clientId !== clientId && client.mobile)
                 busy.add(client.mobile);
         }
+        for (const mobile of (0, client_channel_create_1.ownerMobileForms)(await (0, client_channel_create_1.readChannelOwnerMobiles)(this.clientModel?.db)))
+            busy.add(mobile);
         return [...busy];
     }
     setupOwnedByAnotherClient(mobile, clientId) {
@@ -53035,6 +53551,7 @@ const account_facet_read_1 = __webpack_require__(/*! ./account-facet-read */ "./
 const account_health_1 = __webpack_require__(/*! ./account-health */ "./src/components/shared/account-health.ts");
 const pool_session_in_use_1 = __webpack_require__(/*! ./pool-session-in-use */ "./src/components/shared/pool-session-in-use.ts");
 const pool_authorizations_1 = __webpack_require__(/*! ./pool-authorizations */ "./src/components/shared/pool-authorizations.ts");
+const client_channel_create_1 = __webpack_require__(/*! ../client-channels/client-channel-create */ "./src/components/client-channels/client-channel-create.ts");
 const session_retire_guard_1 = __webpack_require__(/*! ./session-retire-guard */ "./src/components/shared/session-retire-guard.ts");
 const cms_pool_lease_1 = __webpack_require__(/*! ./cms-pool-lease */ "./src/components/shared/cms-pool-lease.ts");
 const auth_operations_1 = __webpack_require__(/*! ../Telegram/manager/auth-operations */ "./src/components/Telegram/manager/auth-operations.ts");
@@ -53817,6 +54334,9 @@ class BaseClientService {
         });
         return primaryClientMobiles;
     }
+    getChannelOwnerMobiles() {
+        return (0, client_channel_create_1.readChannelOwnerMobiles)(this.model?.db);
+    }
     isPrimaryClientMobile(mobile, primaryClientMobiles) {
         return !!mobile && primaryClientMobiles.has(mobile);
     }
@@ -54125,6 +54645,7 @@ class BaseClientService {
         const excludedMobiles = new Set([
             ...this.joinChannelMap.keys(),
             ...primaryClientMobiles,
+            ...(0, client_channel_create_1.ownerMobileForms)(await this.getChannelOwnerMobiles()),
         ]);
         const query = {
             status: 'active',
@@ -54248,7 +54769,7 @@ class BaseClientService {
         const cfg = this.poolProfile.joinSweep;
         const pacing = pool_profile_1.ONBOARDING_PACING.joinSweep;
         const query = {
-            mobile: { $nin: Array.from(new Set([...preservedMobiles, ...primaryClientMobiles])) },
+            mobile: { $nin: Array.from(new Set([...preservedMobiles, ...primaryClientMobiles, ...(0, client_channel_create_1.ownerMobileForms)(await this.getChannelOwnerMobiles())])) },
             status: 'active',
             ...this.getJoinCapacityEligibilityFilter(),
         };
@@ -54974,6 +55495,54 @@ class BaseClientService {
             },
         });
         this.logger.log(`pool-authorizations ${this.clientType} mobile=${(0, monitor_util_1.maskMobile)(mobile)} ok=${result.ok}${result.ok === true ? ` sessions=${result.sessions.length}` : ` refused=${result.refused ?? '-'} error=${result.error ?? '-'}`}`);
+        return result;
+    }
+    async createOwnedChannel(mobile, spec) {
+        const result = await (0, client_channel_create_1.createChannelOnOwner)(mobile, spec, {
+            findPoolDoc: (m) => this.findOne(m, false),
+            primaryMobiles: () => this.getPrimaryClientMobiles(),
+            poolKeyBusy: (m, doc) => (0, pool_session_in_use_1.checkPoolSessionInUse)(this.model?.db, m, doc),
+            acquireLease: (m) => this.acquirePoolLease(m),
+            endLease: (lease, teardownOk, m) => this.endPoolLease(lease, teardownOk, m),
+            createClient: async (m, poolSession) => {
+                const { apiId, apiHash, params } = await (0, generateTGConfig_1.generateTGConfig)(m);
+                const client = new telegram_2.TelegramClient(new sessions_1.StringSession(poolSession), apiId, apiHash, {
+                    ...params, connectionRetries: 1, requestRetries: 1, autoReconnect: false, floodSleepThreshold: 0,
+                });
+                const channels = new Map();
+                const inputChannel = (id) => {
+                    const c = channels.get(id);
+                    if (!c)
+                        throw new Error(`channel ${id} not created by this client`);
+                    return c;
+                };
+                return {
+                    connect: () => client.connect(),
+                    checkUsername: async (username) => Boolean(await client.invoke(new telegram_1.Api.channels.CheckUsername({ channel: new telegram_1.Api.InputChannelEmpty(), username }))),
+                    createBroadcast: async (title) => {
+                        const updates = await client.invoke(new telegram_1.Api.channels.CreateChannel({ title, about: '', broadcast: true }));
+                        const chat = (updates?.chats ?? []).find((c) => c instanceof telegram_1.Api.Channel);
+                        if (!chat)
+                            throw new Error('CreateChannel returned no channel');
+                        const id = `-100${chat.id.toString()}`;
+                        channels.set(id, new telegram_1.Api.InputChannel({ channelId: chat.id, accessHash: chat.accessHash }));
+                        return { id };
+                    },
+                    setUsername: (id, username) => client.invoke(new telegram_1.Api.channels.UpdateUsername({ channel: inputChannel(id), username })),
+                    addBotAdmin: async (id, botUsername) => client.invoke(new telegram_1.Api.channels.EditAdmin({
+                        channel: inputChannel(id),
+                        userId: await client.getInputEntity(botUsername),
+                        adminRights: new telegram_1.Api.ChatAdminRights({
+                            changeInfo: true, postMessages: true, editMessages: true, deleteMessages: true, banUsers: true,
+                            inviteUsers: true, pinMessages: true, addAdmins: true, anonymous: false, manageCall: false, other: false,
+                        }),
+                        rank: '',
+                    })),
+                    destroy: () => client.destroy(),
+                };
+            },
+        });
+        this.logger.log(`client-channel kind=create pool=${this.clientType} mobile=${(0, monitor_util_1.maskMobile)(mobile)} ok=${result.ok}${result.ok === true ? ` channel=${result.channelId} username=${result.username}` : ` stage=${result.stage} refused=${result.refused ?? '-'} error=${result.error ?? '-'}${result.channelId ? ` channel=${result.channelId}` : ''}`}`);
         return result;
     }
     async updatePrivacySettings(doc, client, failedAttempts) {
