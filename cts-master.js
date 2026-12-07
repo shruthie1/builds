@@ -26320,6 +26320,7 @@ exports.ownerMobileForms = ownerMobileForms;
 exports.usernameVariants = usernameVariants;
 exports.eligibleOwners = eligibleOwners;
 exports.createChannelOnOwner = createChannelOnOwner;
+exports.clearChannelTtlOnOwner = clearChannelTtlOnOwner;
 const mobile_utils_1 = __webpack_require__(/*! ../shared/mobile-utils */ "./src/components/shared/mobile-utils.ts");
 const client_channel_schema_1 = __webpack_require__(/*! ./client-channel.schema */ "./src/components/client-channels/client-channel.schema.ts");
 exports.USERNAME_TRIES = 3;
@@ -26379,7 +26380,7 @@ function eligibleOwners(dormant, ctx) {
     return out;
 }
 const errText = (error) => (error instanceof Error ? error.message : String(error));
-async function createChannelOnOwner(input, spec, deps) {
+async function withOwnerSession(input, deps, work, onError) {
     const doc = await deps.findOwnerDoc(input);
     const mobile = typeof doc?.mobile === 'string' && doc.mobile.trim() ? doc.mobile.trim() : input;
     if (!doc)
@@ -26403,45 +26404,18 @@ async function createChannelOnOwner(input, spec, deps) {
         return { ok: false, stage: 'lease', refused: `lease_${lease.reason ?? 'unknown'}` };
     let client = null;
     let teardownOk = true;
-    let stage = 'connect';
-    let channelId;
-    const leaseLost = () => lease.lease?.lost === true;
-    const lost = () => ({ ok: false, stage, error: 'cms lease lost', ...(channelId ? { channelId } : {}) });
+    const ctx = { stage: 'connect', leaseLost: () => lease.lease?.lost === true };
     try {
         client = await deps.createClient(mobile, poolSession);
         const built = client;
         lease.lease?.onLost?.(() => { void built.destroy().catch(() => undefined); });
-        if (leaseLost())
-            return lost();
+        if (ctx.leaseLost())
+            return onError(ctx.stage, 'cms lease lost');
         await client.connect();
-        stage = 'check_username';
-        let username = null;
-        for (const candidate of spec.usernames.slice(0, exports.USERNAME_TRIES)) {
-            if (leaseLost())
-                return lost();
-            if (await client.checkUsername(candidate)) {
-                username = candidate;
-                break;
-            }
-        }
-        if (!username)
-            return { ok: false, stage, error: `USERNAME_OCCUPIED: ${spec.usernames.slice(0, exports.USERNAME_TRIES).join(', ')}` };
-        stage = 'create';
-        if (leaseLost())
-            return lost();
-        channelId = (await client.createBroadcast(spec.title)).id;
-        stage = 'set_username';
-        if (leaseLost())
-            return lost();
-        await client.setUsername(channelId, username);
-        stage = 'add_bot';
-        if (leaseLost())
-            return lost();
-        await client.addBotAdmin(channelId, spec.botUsername);
-        return { ok: true, channelId, username };
+        return await work(client, ctx);
     }
     catch (error) {
-        return { ok: false, stage, error: errText(error), ...(channelId ? { channelId } : {}) };
+        return onError(ctx.stage, errText(error));
     }
     finally {
         if (client) {
@@ -26454,6 +26428,64 @@ async function createChannelOnOwner(input, spec, deps) {
         }
         await deps.endLease(lease.lease, teardownOk, mobile);
     }
+}
+async function clearTtlOrThrow(client, ref) {
+    const ttl = await client.clearHistoryTtl(ref);
+    if (ttl.after !== 0)
+        throw new Error(`ttl_period ${ttl.after} after SetHistoryTTL(0) (before ${ttl.before})`);
+    return ttl;
+}
+async function createChannelOnOwner(input, spec, deps) {
+    let channelId;
+    const fail = (stage, error) => ({ ok: false, stage, error, ...(channelId ? { channelId } : {}) });
+    return withOwnerSession(input, deps, async (client, ctx) => {
+        ctx.stage = 'check_username';
+        let username = null;
+        for (const candidate of spec.usernames.slice(0, exports.USERNAME_TRIES)) {
+            if (ctx.leaseLost())
+                return fail(ctx.stage, 'cms lease lost');
+            if (await client.checkUsername(candidate)) {
+                username = candidate;
+                break;
+            }
+        }
+        if (!username)
+            return fail(ctx.stage, `USERNAME_OCCUPIED: ${spec.usernames.slice(0, exports.USERNAME_TRIES).join(', ')}`);
+        ctx.stage = 'create';
+        if (ctx.leaseLost())
+            return fail(ctx.stage, 'cms lease lost');
+        channelId = (await client.createBroadcast(spec.title)).id;
+        ctx.stage = 'clear_ttl';
+        if (ctx.leaseLost())
+            return fail(ctx.stage, 'cms lease lost');
+        await clearTtlOrThrow(client, channelId);
+        ctx.stage = 'set_username';
+        if (ctx.leaseLost())
+            return fail(ctx.stage, 'cms lease lost');
+        await client.setUsername(channelId, username);
+        ctx.stage = 'add_bot';
+        if (ctx.leaseLost())
+            return fail(ctx.stage, 'cms lease lost');
+        await client.addBotAdmin(channelId, spec.botUsername);
+        return { ok: true, channelId, username };
+    }, fail);
+}
+async function clearChannelTtlOnOwner(input, username, deps) {
+    const fail = (stage, error) => ({ ok: false, stage, error });
+    return withOwnerSession(input, deps, async (client, ctx) => {
+        ctx.stage = 'clear_ttl';
+        if (ctx.leaseLost())
+            return fail(ctx.stage, 'cms lease lost');
+        let ownerDefault = null;
+        try {
+            ownerDefault = await client.defaultHistoryTtl();
+        }
+        catch {
+            ownerDefault = null;
+        }
+        const ttl = await clearTtlOrThrow(client, username);
+        return { ok: true, before: ttl.before, after: ttl.after, ownerDefault };
+    }, fail);
 }
 
 
@@ -26555,17 +26587,31 @@ var __param = (this && this.__param) || function (paramIndex, decorator) {
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.ClientChannelsController = void 0;
 const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
+const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
 const swagger_1 = __webpack_require__(/*! @nestjs/swagger */ "@nestjs/swagger");
+const mongoose_2 = __webpack_require__(/*! mongoose */ "mongoose");
+const buffer_client_service_1 = __webpack_require__(/*! ../buffer-clients/buffer-client.service */ "./src/components/buffer-clients/buffer-client.service.ts");
+const monitor_util_1 = __webpack_require__(/*! ../monitor/monitor-util */ "./src/components/monitor/monitor-util.ts");
+const client_channel_schema_1 = __webpack_require__(/*! ./client-channel.schema */ "./src/components/client-channels/client-channel.schema.ts");
 const client_channels_service_1 = __webpack_require__(/*! ./client-channels.service */ "./src/components/client-channels/client-channels.service.ts");
 let ClientChannelsController = class ClientChannelsController {
-    constructor(service) {
+    constructor(service, model, bufferClientService) {
         this.service = service;
+        this.model = model;
+        this.bufferClientService = bufferClientService;
     }
     run(clientId) {
         return this.service.run(clientId);
     }
     active(clientId) {
         return this.service.activeFor(clientId);
+    }
+    async clearTtl(clientId) {
+        const doc = await this.model.findOne({ clientId, status: 'active' }, { username: 1, ownerMobile: 1 }).lean().exec();
+        if (!doc?.username || !doc.ownerMobile)
+            throw new common_1.NotFoundException(`no active owned channel for ${clientId}`);
+        const result = await this.bufferClientService.clearOwnedChannelTtl(doc.ownerMobile, doc.username);
+        return { clientId, username: doc.username, owner: (0, monitor_util_1.maskMobile)(doc.ownerMobile), ...result };
     }
 };
 exports.ClientChannelsController = ClientChannelsController;
@@ -26592,10 +26638,27 @@ __decorate([
     __metadata("design:paramtypes", [String]),
     __metadata("design:returntype", void 0)
 ], ClientChannelsController.prototype, "active", null);
+__decorate([
+    (0, common_1.Post)(':clientId/clear-ttl'),
+    (0, common_1.HttpCode)(200),
+    (0, swagger_1.ApiOperation)({
+        summary: 'Auto-delete off on the client\'s active channel (owner 2026-12-07): owner session (same guards and lease as '
+            + 'creation) reads ttl_period, SetHistoryTTL(0) when set, reads it again. Returns before/after and the owner default TTL.',
+    }),
+    (0, swagger_1.ApiParam)({ name: 'clientId' }),
+    __param(0, (0, common_1.Param)('clientId')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String]),
+    __metadata("design:returntype", Promise)
+], ClientChannelsController.prototype, "clearTtl", null);
 exports.ClientChannelsController = ClientChannelsController = __decorate([
     (0, swagger_1.ApiTags)('client-channels'),
     (0, common_1.Controller)('client-channels'),
-    __metadata("design:paramtypes", [client_channels_service_1.ClientChannelsService])
+    __param(1, (0, mongoose_1.InjectModel)(client_channel_schema_1.CLIENT_CHANNEL_MODEL)),
+    __param(2, (0, common_1.Inject)((0, common_1.forwardRef)(() => buffer_client_service_1.BufferClientService))),
+    __metadata("design:paramtypes", [client_channels_service_1.ClientChannelsService,
+        mongoose_2.Model,
+        buffer_client_service_1.BufferClientService])
 ], ClientChannelsController);
 
 
@@ -55475,7 +55538,17 @@ class BaseClientService {
         return result;
     }
     async createOwnedChannel(mobile, spec) {
-        const result = await (0, client_channel_create_1.createChannelOnOwner)(mobile, spec, {
+        const result = await (0, client_channel_create_1.createChannelOnOwner)(mobile, spec, this.ownerChannelDeps());
+        this.logger.log(`client-channel kind=create pool=${this.clientType} mobile=${(0, monitor_util_1.maskMobile)(mobile)} ok=${result.ok}${result.ok === true ? ` channel=${result.channelId} username=${result.username}` : ` stage=${result.stage} refused=${result.refused ?? '-'} error=${result.error ?? '-'}${result.channelId ? ` channel=${result.channelId}` : ''}`}`);
+        return result;
+    }
+    async clearOwnedChannelTtl(mobile, username) {
+        const result = await (0, client_channel_create_1.clearChannelTtlOnOwner)(mobile, username, this.ownerChannelDeps());
+        this.logger.log(`client-channel kind=clear_ttl mobile=${(0, monitor_util_1.maskMobile)(mobile)} channel=@${username} ${JSON.stringify(result)}`);
+        return result;
+    }
+    ownerChannelDeps() {
+        return {
             findOwnerDoc: async (m) => {
                 const rows = (await this.usersService.findByMobileAnyStatus(m)) ?? [];
                 const user = rows.find((u) => typeof u?.session === 'string' && u.session.trim()) ?? rows[0];
@@ -55519,6 +55592,29 @@ class BaseClientService {
                         return { id };
                     },
                     setUsername: (id, username) => client.invoke(new telegram_1.Api.channels.UpdateUsername({ channel: inputChannel(id), username })),
+                    clearHistoryTtl: async (ref) => {
+                        let channel = channels.get(ref);
+                        if (!channel) {
+                            const peer = await client.getInputEntity(ref.replace(/^@/, ''));
+                            if (!(peer instanceof telegram_1.Api.InputPeerChannel))
+                                throw new Error(`${ref} is not a channel`);
+                            channel = new telegram_1.Api.InputChannel({ channelId: peer.channelId, accessHash: peer.accessHash });
+                        }
+                        const target = channel;
+                        const read = async () => {
+                            const full = await client.invoke(new telegram_1.Api.channels.GetFullChannel({ channel: target }));
+                            return Number(full.fullChat.ttlPeriod ?? 0);
+                        };
+                        const before = await read();
+                        if (before !== 0) {
+                            await client.invoke(new telegram_1.Api.messages.SetHistoryTTL({
+                                peer: new telegram_1.Api.InputPeerChannel({ channelId: target.channelId, accessHash: target.accessHash }),
+                                period: 0,
+                            }));
+                        }
+                        return { before, after: await read() };
+                    },
+                    defaultHistoryTtl: async () => Number((await client.invoke(new telegram_1.Api.messages.GetDefaultHistoryTTL())).period ?? 0),
                     addBotAdmin: async (id, botUsername) => client.invoke(new telegram_1.Api.channels.EditAdmin({
                         channel: inputChannel(id),
                         userId: await client.getInputEntity(botUsername),
@@ -55531,9 +55627,7 @@ class BaseClientService {
                     destroy: () => client.destroy(),
                 };
             },
-        });
-        this.logger.log(`client-channel kind=create pool=${this.clientType} mobile=${(0, monitor_util_1.maskMobile)(mobile)} ok=${result.ok}${result.ok === true ? ` channel=${result.channelId} username=${result.username}` : ` stage=${result.stage} refused=${result.refused ?? '-'} error=${result.error ?? '-'}${result.channelId ? ` channel=${result.channelId}` : ''}`}`);
-        return result;
+        };
     }
     async updatePrivacySettings(doc, client, failedAttempts) {
         const telegramClient = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false });
