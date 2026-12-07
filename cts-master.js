@@ -26714,7 +26714,8 @@ let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsServic
         const bot = await this.cmsBot();
         if (!bot)
             return { ok: false, clientId, stage: 'bot', refused: 'no_active_client_updates_bot' };
-        if ((0, client_channel_create_1.channelRole)(clientId, channelLink, clients) === 'reused') {
+        const reuseRetired = await this.model.exists({ clientId, source: 'reused', status: 'retired' });
+        if (!reuseRetired && (0, client_channel_create_1.channelRole)(clientId, channelLink, clients) === 'reused') {
             if (!channelLink)
                 return { ok: false, clientId, stage: 'precheck', refused: 'no_channel_link' };
             const chat = await botApi(bot.token, 'getChat', { chat_id: `@${channelLink}` }).catch(() => null);
