@@ -26421,7 +26421,15 @@ function eligibleOwners(dormant, ctx) {
 }
 const errText = (error) => (error instanceof Error ? error.message : String(error));
 async function withOwnerSession(input, deps, work, onError) {
-    const doc = await deps.findOwnerDoc(input);
+    let doc;
+    let primaries;
+    try {
+        doc = await deps.findOwnerDoc(input);
+        primaries = await deps.primaryMobiles();
+    }
+    catch (error) {
+        return { ok: false, stage: 'precheck', error: errText(error) };
+    }
     const mobile = typeof doc?.mobile === 'string' && doc.mobile.trim() ? doc.mobile.trim() : input;
     if (!doc)
         return { ok: false, stage: 'precheck', refused: 'no_user_doc' };
@@ -26434,12 +26442,18 @@ async function withOwnerSession(input, deps, work, onError) {
     const poolSession = typeof doc.session === 'string' ? doc.session.trim() : '';
     if (!poolSession)
         return { ok: false, stage: 'precheck', refused: 'no_session' };
-    if ((await deps.primaryMobiles()).has(mobile))
+    if (primaries.has(mobile))
         return { ok: false, stage: 'precheck', refused: 'is_main' };
-    const use = await deps.poolKeyBusy(mobile, doc);
-    if (use.busy)
-        return { ok: false, stage: 'lease', refused: `busy_${use.reason ?? 'unknown'}` };
-    const lease = await deps.acquireLease(mobile);
+    let lease;
+    try {
+        const use = await deps.poolKeyBusy(mobile, doc);
+        if (use.busy)
+            return { ok: false, stage: 'lease', refused: `busy_${use.reason ?? 'unknown'}` };
+        lease = await deps.acquireLease(mobile);
+    }
+    catch (error) {
+        return { ok: false, stage: 'lease', error: errText(error) };
+    }
     if (!lease.ok)
         return { ok: false, stage: 'lease', refused: `lease_${lease.reason ?? 'unknown'}` };
     let client = null;
@@ -27107,6 +27121,9 @@ let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsServic
         const bot = await this.cmsBot();
         if (!bot)
             return { ok: false, clientId, stage: 'bot', refused: 'no_active_client_updates_bot' };
+        const pending = await this.model.findOne({ clientId, status: 'pending' }).sort({ createdAt: -1 }).lean().exec();
+        if (pending)
+            return this.resolvePending(clientId, pending, bot);
         const owner = await this.pickOwnerMobile();
         if (!owner)
             return { ok: false, clientId, stage: 'pick_owner', refused: 'no_eligible_owner' };
@@ -27125,6 +27142,8 @@ let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsServic
                 await this.model.deleteOne({ _id: reservation._id, status: 'pending' });
             }
             else {
+                if (created.channelId)
+                    await this.model.updateOne({ _id: reservation._id, status: 'pending' }, { $set: { channelId: created.channelId } });
                 this.logger.warn(`client-channel kind=owner_kept_pending client=${clientId} owner=${masked} stage=${created.stage}`);
             }
             return { ok: false, clientId, stage: created.stage, refused: created.refused, error: created.error, owner: masked, channelId: created.channelId };
@@ -27139,6 +27158,21 @@ let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsServic
             $set: { channelId: created.channelId, username: created.username, admins: [bot.username], status: 'active', createdAt: new Date() },
         });
         return { ok: true, clientId, source: 'new', username: created.username, channelId: created.channelId, owner: masked, verify };
+    }
+    async resolvePending(clientId, pending, bot) {
+        const owner = pending.ownerMobile ? (0, monitor_util_1.maskMobile)(pending.ownerMobile) : undefined;
+        const unresolved = (error) => ({
+            ok: false, clientId, stage: 'pending_unresolved', error, owner, channelId: pending.channelId ?? null, username: pending.username,
+        });
+        if (!pending.channelId)
+            return unresolved('pending reservation has no channel id; check the owner account by hand');
+        const { chatId, ...verify } = await verifyChannel(bot, pending.username);
+        const sameChannel = chatId === String(pending.channelId);
+        if (!verify.resolves || !verify.botAdmin || !sameChannel) {
+            return unresolved(`resolves=${verify.resolves} botAdmin=${verify.botAdmin} sameChannel=${sameChannel}${verify.error ? ` ${verify.error}` : ''}`);
+        }
+        await this.model.updateOne({ _id: pending._id, status: 'pending' }, { $set: { status: 'active', admins: [bot.username], createdAt: new Date() } });
+        return { ok: true, clientId, source: 'new', username: pending.username, channelId: pending.channelId, owner: owner ?? null, adopted: true, verify };
     }
     async activeFor(clientId) {
         const doc = await this.model.findOne({ clientId, status: 'active' }, { _id: 0, username: 1, channelId: 1 }).lean().exec();
@@ -27198,7 +27232,7 @@ async function verifyChannel(bot, username) {
         const chat = await botApi(bot.token, 'getChat', { chat_id: `@${username}` });
         const resolves = chat?.type === 'channel' && String(chat?.username ?? '').toLowerCase() === username.toLowerCase();
         const member = await botApi(bot.token, 'getChatMember', { chat_id: chat.id, user_id: Number(bot.token.split(':')[0]) });
-        return { resolves, botAdmin: member?.status === 'administrator' };
+        return { resolves, botAdmin: member?.status === 'administrator', chatId: chat?.id != null ? String(chat.id) : undefined };
     }
     catch (error) {
         return { resolves: false, botAdmin: false, error: error instanceof Error ? error.message : String(error) };
