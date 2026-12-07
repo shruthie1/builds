@@ -59251,9 +59251,13 @@ async function runChain(image, opts) {
     //       otherwise                                                           -> STOP, category `unclear`
     //  6. the PRIMARY model's "not a payment", no payment words at all          -> STOP, category `not_payment`
     // OCR-grade reads (text readers, or a model answering prose) are a payment only after a confident payment read or
-    // with strong evidence; otherwise a failed attempt ('unclear'). Confidence is always the model's own (R44 never
+    // with strong evidence, and never once an image model answered isPayment false; otherwise a failed attempt ('unclear'). Confidence is always the model's own (R44 never
     // raises it), and only a read at or above MIN_CONFIDENCE_THRESHOLD counts as "judged a payment".
     let paymentJudged = false;
+    // An image model (primary or fallback) answered isPayment false. Fallbacks stay accept-only for each other, but an
+    // OCR-grade read may no longer turn that screen into a payment (ramya1-7519451583-26543, 2026-12-04: a keypad screen,
+    // rapidapi read a keypad digit as Rs 7). Owner approved 2026-12-07.
+    let imageNotPayment = false;
     const primaryIndex = providers.findIndex((p) => !TEXT_ONLY.has(p.name));
     const ownUpiIds = () => {
         try {
@@ -59313,7 +59317,15 @@ async function runChain(image, opts) {
             const rulesExtra = [];
             let isPaymentRead;
             let rescued = false;
+            // fix 1 (owner 2026-12-07): a search / month / list TOTAL is never the amount (nidhi1-1762953095-93616 stored
+            // the Rs 3,016 "Search transactions" total). A History list itself stays readable: L11 (2026-11-08) credits its
+            // newest row when that row is today. Each text is judged on its own (see isTransactionList).
+            const totals = new Set([...(0,_rules_payment_evidence__WEBPACK_IMPORTED_MODULE_6__.listTotalAmounts)(readText), ...(0,_rules_payment_evidence__WEBPACK_IMPORTED_MODULE_6__.listTotalAmounts)(ocrText)]);
+            const isTotal = (n) => typeof n === 'number' && totals.has(Math.floor(n));
             if (ocrGrade) {
+                if (imageNotPayment) {
+                    return fail('unclear', 'OCR-grade read after an image model judged not a payment: OCR never supplies the amount then');
+                }
                 if (!paymentJudged && !evidence.strong) {
                     return fail('unclear', `OCR-grade read, ${evidence.weak ? 'payment words only' : 'no payment words'}, no strong payment evidence and no model judged a payment`);
                 }
@@ -59325,8 +59337,11 @@ async function runChain(image, opts) {
             else if (wire.isPayment === true) {
                 isPaymentRead = true;
             }
-            else if (evidence.strong) {
-                // the model said "not a payment" (or did not say) but the text proves one: a genuine payer the model misread
+            else if (evidence.strong && !(0,_rules_payment_evidence__WEBPACK_IMPORTED_MODULE_6__.isTransactionList)(readText) && !(0,_rules_payment_evidence__WEBPACK_IMPORTED_MODULE_6__.isTransactionList)(ocrText)) {
+                // the model said "not a payment" (or did not say) but the text proves one: a genuine payer the model misread.
+                // Never on a transaction list (owner 2026-12-07): every row prints "Paid to", and the text guess picks any row
+                // (nidhi1-1762953095-93616 replay: a Rs 2 AUTOPAY row of yesterday). A list is a payment only when the model
+                // itself reads its newest row (L11).
                 rescued = true;
                 rulesExtra.push(`CAT-rescue-${(0,_rules_payment_evidence__WEBPACK_IMPORTED_MODULE_6__.evidenceTag)(evidence)}`);
                 const fromText = (0,_rules_text__WEBPACK_IMPORTED_MODULE_7__.extractPaymentDataFromText)(readText || ocrText, v2);
@@ -59351,7 +59366,14 @@ async function runChain(image, opts) {
             const normalized = (0,_contract_wire_normalize__WEBPACK_IMPORTED_MODULE_0__.normalizeWire)(wire, { ocrText, nowMs, provider: provider.name, model, latencyMs, v2, dayOfMonth: opts.dayOfMonth });
             const extraction = normalized.extraction;
             extraction.rulesApplied.push(...rulesExtra);
+            if (isTotal(extraction.amount)) {
+                extraction.amount = null;
+                extraction.rulesApplied.push('AMOUNT-list-total');
+            }
+            const outOfRange = isTotal(normalized.amountOutOfRange) ? null : normalized.amountOutOfRange;
             if (!isPaymentRead) {
+                if (wire.isPayment === false)
+                    imageNotPayment = true;
                 if (paymentJudged)
                     return fail('no_amount', 'judged not a payment, but an earlier read judged a payment');
                 const conf = extraction.confidence.toFixed(2);
@@ -59384,7 +59406,10 @@ async function runChain(image, opts) {
             // R11: secondary extraction from the pre-check OCR text
             if (extraction.isPayment === true && extraction.amount === null && ocrText.length > 10) {
                 const secondary = (0,_rules_text__WEBPACK_IMPORTED_MODULE_7__.extractPaymentDataFromText)(ocrText, v2);
-                if (secondary.amount > 0) {
+                if (secondary.amount > 0 && isTotal(secondary.amount)) {
+                    extraction.rulesApplied.push('AMOUNT-list-total');
+                }
+                else if (secondary.amount > 0) {
                     extraction.amount = secondary.amount;
                     extraction.confidence = Math.max(extraction.confidence, 0.5);
                     extraction.rulesApplied.push('R11');
@@ -59398,8 +59423,8 @@ async function runChain(image, opts) {
             // R12
             const r12 = shouldFallbackForPaymentExtraction(extraction, !v2.has('R10b'));
             if (r12.fallback) {
-                if (normalized.amountOutOfRange !== null && extraction.amount === null) {
-                    return fail('amount_range', `payment amount ${normalized.amountOutOfRange} is outside valid range (${_rules_amount__WEBPACK_IMPORTED_MODULE_5__.MIN_PAYMENT_AMOUNT}-${_rules_amount__WEBPACK_IMPORTED_MODULE_5__.MAX_PAYMENT_AMOUNT})`);
+                if (outOfRange !== null && extraction.amount === null) {
+                    return fail('amount_range', `payment amount ${outOfRange} is outside valid range (${_rules_amount__WEBPACK_IMPORTED_MODULE_5__.MIN_PAYMENT_AMOUNT}-${_rules_amount__WEBPACK_IMPORTED_MODULE_5__.MAX_PAYMENT_AMOUNT})`);
                 }
                 return fail('no_amount', `could not extract a payment amount: ${r12.reasons.join('; ')}`);
             }
@@ -59970,6 +59995,7 @@ AMOUNT (integer rupees)
   - Strip the rupee symbol, commas and decimals to an integer (1,250.00 -> 1250).
   - If several rupee values exist, pick the one tied to the transaction (near the tick / Success / Paid).
   - null if no transaction amount is visible. Never write 0 and never invent an amount to make the image look like a payment: a payment header with the amount cropped out is reported with amount null.
+  - Never a total: a month, search, filter, "total spent" or list total is not a transaction amount.
 
 PAYEE (payeeName) - the RECEIVER of the money
   - Labels: "Paid to", "To:", "Sent to", or the merchant/person name next to the amount on a success screen.
@@ -59981,7 +60007,7 @@ PAYEE UPI ID (payeeUpiId): the receiver's UPI id only (name@bank). null if absen
 PAYER (payerName) - the SENDER of the money
   - Labels: "From", "Paid by", "Debited from". null if not shown. Never the app name. Never confuse with the payee.
 
-UTR (utr): the UTR / UPI reference / RRN / transaction id exactly as printed. null if absent or partly masked. Never a chat or message id.
+UTR (utr): the bank's UPI reference exactly as printed: the number labelled "UTR", "UPI Ref No", "UPI Reference", "UPI transaction ID", "RRN" or "Bank Reference No"; on BHIM the "Transaction ID". Never the app's own transaction id when a UPI reference is printed: not the PhonePe "Transaction ID" starting with T, not the "Google transaction ID", not an order id. Use the app's own id only if no UPI reference is printed. null if absent or partly masked. Never a chat or message id.
 APP (app): the payment app if identifiable, else null.
 NOTE (note): the payment note/remark if one is shown, else null.
 
@@ -59990,7 +60016,7 @@ STATUS (status)
   - "failed" only if a cross or "Failed", "Declined", "Cancelled" is visible.
   - "pending" if the screen says processing / pending / in progress.
   - "unknown" otherwise or when signals conflict.
-  - isPayment: true for confirmation / receipt / bank debit screens; false for chat, home screens, ads; null if you cannot tell.
+  - isPayment: true for confirmation / receipt / bank debit screens; false for chat, home screens, ads, a month or period summary with totals only, a pay / enter-amount / keypad / PIN screen before paying, and an SMS inbox or a list of bank alerts (amount null on these); null if you cannot tell.
 
 TIME (copy exactly what is printed)
   - Only the transaction's own date/time. Ignore dates and times in notification banners, offers, ads, chat bubbles and the status bar.
@@ -60206,8 +60232,10 @@ function toVerifySchema() {
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   coerceConfidence: () => (/* binding */ coerceConfidence),
+/* harmony export */   labelledUtr12: () => (/* binding */ labelledUtr12),
 /* harmony export */   normalizeAuthenticity: () => (/* binding */ normalizeAuthenticity),
 /* harmony export */   normalizeWire: () => (/* binding */ normalizeWire),
+/* harmony export */   preferLabelledUtr: () => (/* binding */ preferLabelledUtr),
 /* harmony export */   repairDroppedDigitUtr: () => (/* binding */ repairDroppedDigitUtr),
 /* harmony export */   validateWire: () => (/* binding */ validateWire)
 /* harmony export */ });
@@ -60313,14 +60341,27 @@ function normalizeAuthenticity(w) {
     const fakeScore = score ?? VERDICT_DEFAULT_SCORE[verdict];
     return { fakeScore, verdict: verdict ?? verdictFromScore(fakeScore), signals, evidence };
 }
-/** A 12-digit number printed after a UTR / UPI ref / "UPI transaction ID" label in OCR text. */
-const LABELLED_UTR12 = /\b(?:utr|upi\s*ref(?:erence)?\.?(?:\s*(?:no|number|id))?|upi\s*transaction\s*id)\b\.?\s*(?:no\.?|number)?\s*[:#-]?\s*(\d{12})(?!\d)/gi;
+/** A 12-digit number printed after a UTR / UPI ref / "UPI transaction ID" / RRN label in OCR text. */
+const LABELLED_UTR12 = /\b(?:utr|rrn|upi\s*ref(?:erence)?\.?(?:\s*(?:no|number|id))?|upi\s*transaction\s*id)\b\.?\s*(?:no\.?|number)?\s*[:#-]?\s*(\d{12})(?!\d)/gi;
+/**
+ * BHIM prints the UPI reference under a plain "Transaction ID" label, often one column away in OCR text
+ * ("Transaction ID\tDate & Time\r\n123456789012 ..."). An app's own id ("PhonePe Transaction ID" T..., "Google
+ * transaction ID", Paytm) is excluded by the look-behind; a T-prefixed or 18-digit id never matches 12 digits anyway.
+ */
+const PLAIN_TXN_ID12 = /(?<!(?:phonepe|google|paytm|upi)\s*)\btransaction\s*id\b[^\d]{0,30}?(\d{12})(?!\d)/gi;
+/** Distinct labelled 12-digit UPI references printed in a text. */
+function labelledUtr12(text) {
+    if (typeof text !== 'string' || !text)
+        return [];
+    return [...new Set([...text.matchAll(LABELLED_UTR12), ...text.matchAll(PLAIN_TXN_ID12)].map((m) => m[1]))];
+}
 /**
  * Fix B (owner 2026-11-10): the model dropped one digit of a printed 12-digit UTR (meghana2 6809433050 read
  * 01813797394 off "UTR: 018137973934"; arpitha2 5335506100 read 66806156006 off "UTR 668061516006"), so the gate held a
  * genuine receipt as IMPOSSIBLE_REFERENCE. When the model's reference is 11 digits and the OCR text prints exactly ONE
  * distinct labelled 12-digit UTR from which deleting one digit gives it, the OCR number is the reference. Anything else
  * (no labelled number, two of them, not a one-digit deletion, 10 or 13+ digits) keeps the model's read unchanged.
+ * 2026-12-07: BHIM's plain "Transaction ID" label counts (shruthi2-747285413-6624).
  */
 function repairDroppedDigitUtr(utr, ocrText) {
     if (utr === null || typeof ocrText !== 'string' || !ocrText)
@@ -60328,7 +60369,7 @@ function repairDroppedDigitUtr(utr, ocrText) {
     const digits = utr.replace(/[\s\-.:]/g, '');
     if (!/^\d{11}$/.test(digits))
         return utr;
-    const found = [...new Set([...ocrText.matchAll(LABELLED_UTR12)].map((m) => m[1]))];
+    const found = labelledUtr12(ocrText);
     if (found.length !== 1)
         return utr;
     const full = found[0];
@@ -60336,6 +60377,21 @@ function repairDroppedDigitUtr(utr, ocrText) {
         if (full.slice(0, i) + full.slice(i + 1) === digits)
             return full;
     return utr;
+}
+/**
+ * Owner 2026-12-07: the reference is the labelled 12-digit UPI reference, never the app's own id. When the OCR
+ * pre-check text (else, when it prints none, the model's own text) prints exactly ONE distinct labelled 12-digit number
+ * and the model's utr differs from it (PhonePe "T..." id, a dropped or changed digit), that number is the reference.
+ * A null utr stays null; two different labelled numbers keep the model's read.
+ */
+function preferLabelledUtr(utr, ocrText, fullText) {
+    if (utr === null)
+        return utr;
+    const fromOcr = labelledUtr12(ocrText);
+    const found = fromOcr.length > 0 ? fromOcr : labelledUtr12(fullText);
+    if (found.length !== 1)
+        return utr;
+    return utr.replace(/[\s\-.:]/g, '') === found[0] ? utr : found[0];
 }
 /** Build the typed extraction. Call validateWire first; this function is total and never throws on a bad shape. */
 function normalizeWire(raw, ctx) {
@@ -60375,9 +60431,12 @@ function normalizeWire(raw, ctx) {
         return s && s.toLowerCase() !== appKey ? s : null;
     };
     const readUtr = str(w.utr);
-    const utr = repairDroppedDigitUtr(readUtr, ctx.ocrText);
-    if (utr !== readUtr)
+    const digitRepaired = repairDroppedDigitUtr(readUtr, ctx.ocrText);
+    if (digitRepaired !== readUtr)
         rulesApplied.push('UTR_OCR_DIGIT');
+    const utr = preferLabelledUtr(digitRepaired, ctx.ocrText, fullText);
+    if (utr !== digitRepaired)
+        rulesApplied.push('UTR_LABELLED');
     const confidence = coerceConfidence(w.confidence);
     const extraction = {
         isPayment: bool(w.isPayment),
@@ -61120,7 +61179,8 @@ __webpack_require__.r(__webpack_exports__);
  *   -> groq (qwen; answered 44/44 with plausible verdicts) -> gemma (26B: 26/27 correct, 0 timeouts on the 2026-10-20 eval)
  *   -> gemini2 (gemini-2.5-flash-lite: 0 false accepts on the eval) -> mistral (pixtral-12b: 0 false accepts)
  *   -> nvidia -> rapidapi -> ocr-space (text readers, OCR-grade amounts, last resort).
- * Every step after gemini is accept-only (chain/analyze.ts). Strictly sequential: each step runs until one accepts,
+ * Every step after gemini is accept-only (chain/analyze.ts). Once any image model answered "not a payment", the text
+ * readers can no longer accept (owner 2026-12-07). Strictly sequential: each step runs until one accepts,
  * and the chain-level deadline is the only early stop. The deadline
  * (chain/config.ts VISION_CHAIN_DEADLINE_MS) fits every default step at its full budget and stays inside tg-aut's
  * shadow timeout. GEMINI2_VISION_MODEL=off drops gemini2; VISION_PROVIDERS overrides the whole list.
@@ -62135,6 +62195,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   WEAK_PAYMENT_WORDS: () => (/* binding */ WEAK_PAYMENT_WORDS),
 /* harmony export */   evidenceTag: () => (/* binding */ evidenceTag),
 /* harmony export */   isOurChatPage: () => (/* binding */ isOurChatPage),
+/* harmony export */   isTransactionList: () => (/* binding */ isTransactionList),
+/* harmony export */   listTotalAmounts: () => (/* binding */ listTotalAmounts),
 /* harmony export */   mentionsOwnUpiId: () => (/* binding */ mentionsOwnUpiId),
 /* harmony export */   paymentEvidence: () => (/* binding */ paymentEvidence)
 /* harmony export */ });
@@ -62189,6 +62251,12 @@ function isOurChatPage(text) {
         return true;
     return OUR_CHAT_PAGE_UI.filter((re) => re.test(text)).length >= 2;
 }
+/**
+ * A ticket, booking, order or refund screen (owner 2026-12-07, kavya1-1391960357-77072: a cancelled BookMyShow ticket,
+ * "Total Amount Paid ₹436" OCR'd as "Paid · 436", was rescued as a ₹436 payment). Such a screen is never strong
+ * evidence unless it also prints UPI payment evidence (a labelled reference, a UPI id, "Paid to" + done, our payee).
+ */
+const NON_PAYMENT_DOCUMENT = /\b(?:booking|order|ticket|reservation)\s+cancell?ed\b|\brefund\s+(?:started|initiated|processed|issued|in\s+progress)\b|\bamount\s+to\s+be\s+refunded\b|\bcancellation\s+(?:fees?|charges?)\b|\bm-?ticket\b|\bticket\s*\(\s*\d+\s*\)|\bbooking\s+(?:id|confirmed)\b/i;
 /** x@handle (no dot after the handle, so an e-mail address does not match). */
 const UPI_ID = /[a-z0-9._-]{2,}@[a-z]{2,}\b(?!\.)/i;
 const UPI_ID_ALL = /[a-z0-9._-]{2,}@[a-z]{2,}\b(?!\.)/gi;
@@ -62227,15 +62295,88 @@ function paymentEvidence(text, fields = {}, opts = {}) {
     const upiId = UPI_ID.test(t) || (nonEmpty(fields.payeeUpiId) && UPI_ID.test(fields.payeeUpiId));
     const appName = PAYMENT_APP_NAME.test(t) || (nonEmpty(fields.app) && PAYMENT_APP_NAME.test(fields.app));
     const ourChatPage = isOurChatPage(t);
-    const strong = !ourChatPage && (status || (reference && REFERENCE_MARKER.test(t)) || paidTo || ourPayee);
+    const nonPaymentDocument = NON_PAYMENT_DOCUMENT.test(t) && !reference && !upiId && !paidTo && !ourPayee;
+    const strong = !ourChatPage && !nonPaymentDocument && (status || (reference && REFERENCE_MARKER.test(t)) || paidTo || ourPayee);
     const weak = strong || upiId || appName || nonEmpty(fields.payeeName) || WEAK_PAYMENT_WORDS.test(t);
-    return { status, reference, ourChatPage, paidTo, ourPayee, upiId, appName, strong, weak };
+    return { status, reference, ourChatPage, nonPaymentDocument, paidTo, ourPayee, upiId, appName, strong, weak };
 }
 /** Short tag of what made the evidence strong (for rulesApplied / logs). */
 function evidenceTag(e) {
     if (!e.strong)
         return 'none';
     return [e.status && 'status', e.reference && 'ref', e.paidTo && 'paidto', e.ourPayee && 'ourpayee'].filter(Boolean).join('+') || 'none';
+}
+/**
+ * A transaction LIST, not one receipt: PhonePe / Paytm History with "Search transactions", a "History" header over a
+ * "Search" box, or two or more rows ("Paid to" / "Debited from" twice). One receipt prints each of those labels once
+ * ("Paid to" + "Sent to" + "Debited from" is still one receipt). Checked on the 80 real screenshots of 2026-12-07: the 4
+ * history lists match, 0 of 67 payments do. Judge ONE text at a time: the model text and the OCR text of one receipt
+ * together would print "Debited from" twice. A list is NOT forced to "not a payment": the 2026-11-08 L11 rule (owner,
+ * kept 2026-12-07) credits a History list from its newest row when that row is today. Only its totals are never an
+ * amount (listTotalAmounts).
+ */
+function isTransactionList(text) {
+    if (typeof text !== 'string' || !text)
+        return false;
+    const lines = text.split(/[\r\n\t]+/).map((l) => l.trim()).filter(Boolean);
+    const count = (re) => lines.filter((l) => re.test(l)).length;
+    if (count(/^search\s+transactions?$/i) > 0)
+        return true;
+    if (count(/^(?:transaction\s+)?history$/i) > 0 && count(/^search\b/i) > 0)
+        return true;
+    return count(/^paid\s+to\b/i) >= 2 || count(/^debited\s+from\b/i) >= 2;
+}
+/** Labels of a summary / search / month total on any screen. */
+const SUMMARY_TOTAL = /\bsearch\s+transactions?\b|\bspent\b|\bspends\b|\b(?:sent|received|paid|debited|credited)\s+(?:this|last|in)\s+(?:month|week)\b|\bthis\s+month\b|\btotal\s+(?:spent|sent|paid|debited|credited|spends?|payments?)\b/i;
+/** A plain "Total" label: a total only on a list (one receipt's "Total ₹350" is its amount). */
+const PLAIN_TOTAL = /\btotal\b/i;
+/** Rupee amounts in a line: 1,250 / 3,016.19 / 350; a bare 19xx/20xx year is not an amount. */
+function lineAmounts(line) {
+    const out = [];
+    for (const m of line.matchAll(/(?<![\d.:])(\d{1,3}(?:,\d{2,3})+|\d+)(\.\d{1,2})?(?![\d:])/g)) {
+        if (!m[1].includes(',') && !m[2] && /^(?:19|20)\d\d$/.test(m[1]))
+            continue;
+        const n = Math.floor(Number(m[1].replace(/,/g, '')));
+        if (n > 0)
+            out.push(n);
+    }
+    return out;
+}
+/**
+ * Fix 1 (owner 2026-12-07): the amounts a screen prints as a TOTAL (search-result, month, "Spent", "Total spent", and on
+ * a list a plain "Total" or summary bar), not as one transaction. nidhi1-1762953095-93616: PhonePe History
+ * "Search transactions ₹3,016.19" was read as the amount. An amount on the total line, or alone on the line right after
+ * it, is a total; a value that also prints as a row elsewhere is not excluded (a one-row month equals its total).
+ */
+function listTotalAmounts(text) {
+    const totals = new Set();
+    if (typeof text !== 'string' || !text)
+        return totals;
+    const list = isTransactionList(text);
+    const lines = text.split(/\r?\n/).map((l) => l.trim());
+    const isLabel = (l) => SUMMARY_TOTAL.test(l) || (list && PLAIN_TOTAL.test(l));
+    const totalLine = new Set();
+    lines.forEach((l, i) => {
+        if (!isLabel(l))
+            return;
+        totalLine.add(i);
+        let found = lineAmounts(l);
+        const next = lines[i + 1];
+        if (found.length === 0 && next !== undefined && /^[^A-Za-z]*$/.test(next)) {
+            found = lineAmounts(next);
+            if (found.length > 0)
+                totalLine.add(i + 1);
+        }
+        for (const n of found)
+            totals.add(n);
+    });
+    lines.forEach((l, i) => {
+        if (totalLine.has(i))
+            return;
+        for (const n of lineAmounts(l))
+            totals.delete(n);
+    });
+    return totals;
 }
 
 
@@ -66222,8 +66363,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "1fb0ec2e8e1472fdedfcb71e37f45b5a24669194" : 0;
-    const builtAt =  true ? "2026-12-07T07:19:16.509Z" : 0;
+    const sha =  true ? "8ad7a13dcf91c1adb40809f0e32c319f26c2681d" : 0;
+    const builtAt =  true ? "2026-12-07T08:37:58.467Z" : 0;
     return { sha, builtAt };
 }
 
