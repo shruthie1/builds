@@ -22647,6 +22647,9 @@ let BufferClientController = BufferClientController_1 = class BufferClientContro
     async create(createClientDto) {
         return this.clientService.create(createClientDto);
     }
+    async poolAuthorizations(mobile) {
+        return this.clientService.poolAuthorizations(mobile);
+    }
     async search(query) {
         return this.clientService.search(this.sanitizeQuery(query));
     }
@@ -22779,6 +22782,15 @@ __decorate([
     __metadata("design:paramtypes", [create_buffer_client_dto_1.CreateBufferClientDto]),
     __metadata("design:returntype", Promise)
 ], BufferClientController.prototype, "create", null);
+__decorate([
+    (0, common_1.Get)('authorizations/:mobile'),
+    (0, swagger_1.ApiOperation)({ summary: 'List Telegram sessions on the pool key (read-only)', description: 'GetAuthorizations only, on an idle active buffer pool account that is not a main. No users.session fallback, no write, no retire. IP masked to 2 octets, no auth hash.' }),
+    (0, swagger_1.ApiParam)({ name: 'mobile', description: 'Mobile number', required: true }),
+    __param(0, (0, common_1.Param)('mobile')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String]),
+    __metadata("design:returntype", Promise)
+], BufferClientController.prototype, "poolAuthorizations", null);
 __decorate([
     (0, common_1.Get)('search'),
     (0, swagger_1.ApiOperation)({ summary: 'Search buffer clients', description: 'Searches buffer client records by indexed and operational fields.' }),
@@ -48230,6 +48242,9 @@ let PromoteClientController = PromoteClientController_1 = class PromoteClientCon
     async create(createClientDto) {
         return this.clientService.create(createClientDto);
     }
+    async poolAuthorizations(mobile) {
+        return this.clientService.poolAuthorizations(mobile);
+    }
     async search(query) {
         return this.clientService.search(this.sanitizeQuery(query));
     }
@@ -48358,6 +48373,15 @@ __decorate([
     __metadata("design:paramtypes", [create_promote_client_dto_1.CreatePromoteClientDto]),
     __metadata("design:returntype", Promise)
 ], PromoteClientController.prototype, "create", null);
+__decorate([
+    (0, common_1.Get)('authorizations/:mobile'),
+    (0, swagger_1.ApiOperation)({ summary: 'List Telegram sessions on the pool key (read-only)', description: 'GetAuthorizations only, on an idle active promote pool account that is not a main. No users.session fallback, no write, no retire. IP masked to 2 octets, no auth hash.' }),
+    (0, swagger_1.ApiParam)({ name: 'mobile', description: 'Mobile number', required: true }),
+    __param(0, (0, common_1.Param)('mobile')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String]),
+    __metadata("design:returntype", Promise)
+], PromoteClientController.prototype, "poolAuthorizations", null);
 __decorate([
     (0, common_1.Get)('search'),
     (0, swagger_1.ApiOperation)({ summary: 'Search promote clients', description: 'Searches promote client records by supported fields.' }),
@@ -53010,6 +53034,7 @@ const account_role_events_1 = __webpack_require__(/*! ../clients/account-role-ev
 const account_facet_read_1 = __webpack_require__(/*! ./account-facet-read */ "./src/components/shared/account-facet-read.ts");
 const account_health_1 = __webpack_require__(/*! ./account-health */ "./src/components/shared/account-health.ts");
 const pool_session_in_use_1 = __webpack_require__(/*! ./pool-session-in-use */ "./src/components/shared/pool-session-in-use.ts");
+const pool_authorizations_1 = __webpack_require__(/*! ./pool-authorizations */ "./src/components/shared/pool-authorizations.ts");
 const session_retire_guard_1 = __webpack_require__(/*! ./session-retire-guard */ "./src/components/shared/session-retire-guard.ts");
 const cms_pool_lease_1 = __webpack_require__(/*! ./cms-pool-lease */ "./src/components/shared/cms-pool-lease.ts");
 const auth_operations_1 = __webpack_require__(/*! ../Telegram/manager/auth-operations */ "./src/components/Telegram/manager/auth-operations.ts");
@@ -54928,6 +54953,28 @@ class BaseClientService {
     }
     acquirePoolLease(mobile) {
         return (0, cms_pool_lease_1.acquireCmsPoolLease)(this.model?.db, mobile, { logger: this.logger });
+    }
+    async poolAuthorizations(mobile) {
+        const result = await (0, pool_authorizations_1.listPoolAuthorizations)(mobile, {
+            findPoolDoc: (m) => this.findOne(m, false),
+            primaryMobiles: () => this.getPrimaryClientMobiles(),
+            poolKeyBusy: (m, doc) => (0, pool_session_in_use_1.checkPoolSessionInUse)(this.model?.db, m, doc),
+            acquireLease: (m) => this.acquirePoolLease(m),
+            endLease: (lease, teardownOk, m) => this.endPoolLease(lease, teardownOk, m),
+            createClient: async (m, poolSession) => {
+                const { apiId, apiHash, params } = await (0, generateTGConfig_1.generateTGConfig)(m);
+                const client = new telegram_2.TelegramClient(new sessions_1.StringSession(poolSession), apiId, apiHash, {
+                    ...params, connectionRetries: 1, requestRetries: 1, autoReconnect: false, floodSleepThreshold: 0,
+                });
+                return {
+                    connect: () => client.connect(),
+                    getAuthorizations: () => client.invoke(new telegram_1.Api.account.GetAuthorizations()),
+                    destroy: () => client.destroy(),
+                };
+            },
+        });
+        this.logger.log(`pool-authorizations ${this.clientType} mobile=${(0, monitor_util_1.maskMobile)(mobile)} ok=${result.ok}${result.ok === true ? ` sessions=${result.sessions.length}` : ` refused=${result.refused ?? '-'} error=${result.error ?? '-'}`}`);
+        return result;
     }
     async updatePrivacySettings(doc, client, failedAttempts) {
         const telegramClient = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false });
@@ -58565,6 +58612,100 @@ async function performFullActivity(client) {
     catch {
     }
     await randomPause(10000, 20000);
+}
+
+
+/***/ },
+
+/***/ "./src/components/shared/pool-authorizations.ts"
+/*!******************************************************!*\
+  !*** ./src/components/shared/pool-authorizations.ts ***!
+  \******************************************************/
+(__unused_webpack_module, exports) {
+
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.maskIp = maskIp;
+exports.toRow = toRow;
+exports.listPoolAuthorizations = listPoolAuthorizations;
+const masked = (mobile) => `••${String(mobile).slice(-4)}`;
+const text = (v) => (typeof v === 'string' && v.trim() ? v : null);
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const date = (v) => (typeof v === 'number' && v > 0 ? new Date(v * 1000).toISOString() : null);
+function maskIp(ip) {
+    const s = text(ip);
+    if (!s)
+        return null;
+    if (s.includes(':'))
+        return `${s.split(':').slice(0, 2).join(':')}:…`;
+    const parts = s.split('.');
+    return parts.length === 4 ? `${parts[0]}.${parts[1]}.x.x` : null;
+}
+function toRow(auth) {
+    return {
+        current: auth.current === true,
+        apiId: num(auth.apiId),
+        appName: text(auth.appName),
+        appVersion: text(auth.appVersion),
+        deviceModel: text(auth.deviceModel),
+        platform: text(auth.platform),
+        systemVersion: text(auth.systemVersion),
+        dateCreated: date(auth.dateCreated),
+        dateActive: date(auth.dateActive),
+        country: text(auth.country),
+        ipPrefix: maskIp(auth.ip),
+    };
+}
+async function listPoolAuthorizations(input, deps) {
+    const doc = await deps.findPoolDoc(input);
+    const mobile = typeof doc?.mobile === 'string' && doc.mobile.trim() ? doc.mobile.trim() : input;
+    const m = masked(mobile);
+    if (!doc)
+        return { ok: false, mobile: m, refused: 'not_a_pool_doc' };
+    if (doc.status !== 'active')
+        return { ok: false, mobile: m, refused: `status_${doc.status ?? 'missing'}` };
+    if (doc.inUse === true)
+        return { ok: false, mobile: m, refused: 'in_use' };
+    const poolSession = typeof doc.session === 'string' ? doc.session.trim() : '';
+    if (!poolSession)
+        return { ok: false, mobile: m, refused: 'no_pool_session' };
+    if ((await deps.primaryMobiles()).has(mobile))
+        return { ok: false, mobile: m, refused: 'is_main' };
+    const use = await deps.poolKeyBusy(mobile, doc);
+    if (use.busy)
+        return { ok: false, mobile: m, refused: `busy_${use.reason ?? 'unknown'}` };
+    const lease = await deps.acquireLease(mobile);
+    if (!lease.ok)
+        return { ok: false, mobile: m, refused: `lease_${lease.reason ?? 'unknown'}` };
+    let client = null;
+    let teardownOk = true;
+    const leaseLost = () => lease.lease?.lost === true;
+    try {
+        client = await deps.createClient(mobile, poolSession);
+        const built = client;
+        lease.lease?.onLost?.(() => { void built.destroy().catch(() => undefined); });
+        if (leaseLost())
+            return { ok: false, mobile: m, error: 'cms lease lost before connect' };
+        await client.connect();
+        if (leaseLost())
+            return { ok: false, mobile: m, error: 'cms lease lost after connect' };
+        const result = await client.getAuthorizations();
+        return { ok: true, mobile: m, sessions: (result?.authorizations ?? []).map(toRow) };
+    }
+    catch (error) {
+        return { ok: false, mobile: m, error: error instanceof Error ? error.message : String(error) };
+    }
+    finally {
+        if (client) {
+            try {
+                await client.destroy();
+            }
+            catch {
+                teardownOk = false;
+            }
+        }
+        await deps.endLease(lease.lease, teardownOk, mobile);
+    }
 }
 
 
