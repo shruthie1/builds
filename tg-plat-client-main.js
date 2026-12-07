@@ -34278,6 +34278,88 @@ function parseChannelConfigValue(value) {
 
 /***/ },
 
+/***/ "../../packages/tg-core/src/utils/client-channel.ts"
+/*!**********************************************************!*\
+  !*** ../../packages/tg-core/src/utils/client-channel.ts ***!
+  \**********************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   CLIENT_CHANNEL_ID_ENV: () => (/* binding */ CLIENT_CHANNEL_ID_ENV),
+/* harmony export */   CLIENT_CHANNEL_USERNAME_ENV: () => (/* binding */ CLIENT_CHANNEL_USERNAME_ENV),
+/* harmony export */   clientChannelUsername: () => (/* binding */ clientChannelUsername),
+/* harmony export */   loadClientChannel: () => (/* binding */ loadClientChannel)
+/* harmony export */ });
+/* harmony import */ var _runtime_config__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ./runtime-config */ "../../packages/tg-core/src/utils/runtime-config.ts");
+
+/**
+ * The client's own Telegram channel (owner 2026-12-07). CMS `clientChannels` is the single source of truth;
+ * `clients.channelLink` is retired. Read once at boot from CMS `GET /client-channels/active/:clientId`
+ * (username + id only), right after the runtime config. No polling.
+ *
+ * env after boot:
+ *   - clientChannelUsername / clientChannelId set: CMS answered with an active channel.
+ *   - set to '': CMS answered and the client has no active channel (omit the channel line).
+ *   - unset: CMS could not be asked; fall back to the legacy channelLink while it still exists.
+ */
+const CLIENT_CHANNEL_USERNAME_ENV = 'clientChannelUsername';
+const CLIENT_CHANNEL_ID_ENV = 'clientChannelId';
+function cleanUsername(value) {
+    const text = String(value ?? '').trim().replace(/^https?:\/\/t\.me\//i, '').replace(/^@/, '').trim();
+    if (!text || text === 'undefined' || text === 'null' || !/^[A-Za-z0-9_]{4,64}$/.test(text))
+        return null;
+    return text;
+}
+/** The channel username for message text, without '@'; null means: leave the channel line out. */
+function clientChannelUsername(env = process.env) {
+    const fromCms = env[CLIENT_CHANNEL_USERNAME_ENV];
+    if (fromCms !== undefined)
+        return cleanUsername(fromCms);
+    // TODO(PENDING-WORK PC2): drop this fallback once clients.channelLink is $unset on every client doc.
+    return cleanUsername(env.channelLink);
+}
+/**
+ * One try per runtime config base (tgcms first). Sets the env keys on an answer; leaves them unset when no base
+ * answered, so the caller still boots. Never throws.
+ */
+async function loadClientChannel(options) {
+    const env = options.env ?? process.env;
+    const fetchImpl = options.fetchImpl ?? fetch;
+    const log = options.log ?? (() => undefined);
+    const clientId = options.clientId;
+    if (!clientId)
+        return 'unavailable';
+    for (const base of (0,_runtime_config__WEBPACK_IMPORTED_MODULE_0__.runtimeConfigBases)(env)) {
+        try {
+            const response = await fetchImpl(`${base}/client-channels/active/${encodeURIComponent(clientId)}`, {
+                headers: { 'x-api-key': options.apiKey },
+                signal: AbortSignal.timeout(options.timeoutMs ?? 8000),
+            });
+            if (!response.ok)
+                throw new Error(`HTTP ${response.status}`);
+            const body = await response.json();
+            if (!body || typeof body !== 'object' || body.clientId !== clientId)
+                throw new Error('unexpected body');
+            const username = cleanUsername(body.username);
+            env[CLIENT_CHANNEL_USERNAME_ENV] = username ?? '';
+            env[CLIENT_CHANNEL_ID_ENV] = username && body.channelId != null ? String(body.channelId) : '';
+            log(`client channel ${username ? `@${username}` : 'none'} via ${base}`);
+            return username ? 'found' : 'none';
+        }
+        catch (error) {
+            log(`client channel via ${base} failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
+    }
+    delete env[CLIENT_CHANNEL_USERNAME_ENV];
+    delete env[CLIENT_CHANNEL_ID_ENV];
+    return 'unavailable';
+}
+
+
+/***/ },
+
 /***/ "../../packages/tg-core/src/utils/contains.ts"
 /*!****************************************************!*\
   !*** ../../packages/tg-core/src/utils/contains.ts ***!
@@ -37856,6 +37938,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   DEFAULT_JOIN_CHANNELS: () => (/* binding */ DEFAULT_JOIN_CHANNELS),
 /* harmony export */   OwnChannelRegistry: () => (/* binding */ OwnChannelRegistry),
+/* harmony export */   collectClientChannelRefs: () => (/* binding */ collectClientChannelRefs),
 /* harmony export */   collectEnvOwnChannels: () => (/* binding */ collectEnvOwnChannels),
 /* harmony export */   defaultOwnChannelMongoLoader: () => (/* binding */ defaultOwnChannelMongoLoader),
 /* harmony export */   isMypromclsUsername: () => (/* binding */ isMypromclsUsername),
@@ -37883,7 +37966,8 @@ __webpack_require__.r(__webpack_exports__);
  *      notifChannel, logsChatId, ...), usernames held by channel-ish keys (unwantedvideos,
  *      SavedMessages, ...), plus the explicit OWN_CHANNEL_IDS list (ids or usernames, comma separated).
  *   2. Mongo `bots` collection: channelId of every bot doc, any lifecycle.
- *   3. Mongo `clients.channelLink`: each client's persona channel username.
+ *   3. Mongo `clientChannels` (status active): each client's channel id and username (owner 2026-12-07;
+ *      `clients.channelLink` is retired).
  *   4. Built-in: DEFAULT_JOIN_CHANNELS (channels initSetup joins, e.g. miscmessages).
  *   5. Runtime: ids learned by the process (rememberOwnChannelId), e.g. the private CLIENT_UPDATES
  *      channel resolved from CLIENT_UPDATES_INVITE.
@@ -37946,6 +38030,20 @@ function normalizeChannelUsername(value) {
     return USERNAME_RE.test(raw) ? raw.toLowerCase() : null;
 }
 /** Ids and usernames named by the remote config / env. Pure; exported for tests. */
+/** Ids and usernames of active `clientChannels` docs (the caller filters status). */
+function collectClientChannelRefs(docs) {
+    const ids = new Set();
+    const usernames = new Set();
+    for (const doc of docs) {
+        const id = normalizeOwnChannelId(doc['channelId']);
+        if (id)
+            ids.add(id);
+        const username = normalizeChannelUsername(doc['username']);
+        if (username)
+            usernames.add(username);
+    }
+    return { ids: [...ids], usernames: [...usernames] };
+}
 function collectEnvOwnChannels(env) {
     const ids = new Set();
     const usernames = new Set();
@@ -38021,20 +38119,15 @@ const defaultOwnChannelMongoLoader = async (knownUsernames) => {
             if (id)
                 ids.add(id);
         }
-        const clients = await db.collection('clients')
-            .find({}, { projection: { channelLink: 1 } })
+        const clientChannels = await db.collection('clientChannels')
+            .find({ status: 'active' }, { projection: { _id: 0, channelId: 1, username: 1 } })
             .limit(MAX_USERNAMES)
             .toArray();
-        for (const doc of clients) {
-            const id = normalizeOwnChannelId(doc['channelLink']);
-            if (id) {
-                ids.add(id);
-                continue;
-            }
-            const username = normalizeChannelUsername(doc['channelLink']);
-            if (username)
-                usernames.add(username);
-        }
+        const clientRefs = collectClientChannelRefs(clientChannels);
+        for (const id of clientRefs.ids)
+            ids.add(id);
+        for (const username of clientRefs.usernames)
+            usernames.add(username);
         const wanted = [...usernames].slice(0, MAX_USERNAMES);
         if (wanted.length > 0) {
             const patterns = wanted.map((u) => new RegExp(`^${escapeRegex(u)}$`, 'i'));
@@ -66129,8 +66222,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "23cd308b6c50b0b77a9dff60c236db49cb25d5f4" : 0;
-    const builtAt =  true ? "2026-12-06T18:00:06.411Z" : 0;
+    const sha =  true ? "1fb0ec2e8e1472fdedfcb71e37f45b5a24669194" : 0;
+    const builtAt =  true ? "2026-12-07T07:19:16.509Z" : 0;
     return { sha, builtAt };
 }
 
@@ -80152,9 +80245,11 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _payments_upi__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../../payments/upi */ "./src/payments/upi.ts");
 /* harmony import */ var _payment_links__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ./payment-links */ "./src/conversation/messages/payment-links.ts");
 /* harmony import */ var _demo_menu__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ./demo-menu */ "./src/conversation/messages/demo-menu.ts");
+/* harmony import */ var _tg_core_utils_client_channel__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! @tg/core/utils/client-channel */ "../../packages/tg-core/src/utils/client-channel.ts");
 /**
  * Standard System Messages
  */
+
 
 
 
@@ -80164,8 +80259,12 @@ function getPynw() {
 function getNameGreet() {
     return `!!!** \n\nI'm **${process.env.name || "Unknown"}**\nAge: **24yrs**\nFrom: **Hyderabad**\n\nAll Online **Sex Services** AVAILABLE!!`;
 }
+/** Website + JOIN line; the JOIN line is left out when the client has no active channel (clientChannels). */
 function getChannelLinks() {
-    return `**My Website 👉🏻 ${process.env.link}\nJOIN 👉🏻 @${process.env.channelLink}**`;
+    const channel = (0,_tg_core_utils_client_channel__WEBPACK_IMPORTED_MODULE_3__.clientChannelUsername)();
+    return channel
+        ? `**My Website 👉🏻 ${process.env.link}\nJOIN 👉🏻 @${channel}**`
+        : `**My Website 👉🏻 ${process.env.link}**`;
 }
 const PayMsgArray = [
     `Just **Pay Now**\n\nNext Second itself..\nI will Call nd SHOW you **My BOOBs** 🙈!!\n`,
@@ -88483,15 +88582,16 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _outbound_campaigns_respond_to_paid_people__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ../outbound/campaigns/respond-to-paid-people */ "./src/outbound/campaigns/respond-to-paid-people.ts");
 /* harmony import */ var _telegram_permanent_failure__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ../telegram/permanent-failure */ "./src/telegram/permanent-failure/index.ts");
 /* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
-/* harmony import */ var _telegram_file_sender__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../telegram/file-sender */ "./src/telegram/file-sender.ts");
-/* harmony import */ var _calls__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../calls */ "./src/calls/index.ts");
-/* harmony import */ var _calls_inhouse_switch__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../calls/inhouse/switch */ "./src/calls/inhouse/switch.ts");
-/* harmony import */ var _calls_event_ladder_event_executor__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../calls/event-ladder/event-executor */ "./src/calls/event-ladder/event-executor.ts");
-/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
-/* harmony import */ var _greetings_generate_greeting__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ../greetings/generate-greeting */ "./src/greetings/generate-greeting.ts");
-/* harmony import */ var _jobs_delayed__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ../jobs/delayed */ "./src/jobs/delayed.ts");
-/* harmony import */ var _payments_ladder__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! ../payments/ladder */ "./src/payments/ladder.ts");
-/* harmony import */ var _tg_parked_constants__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(/*! @tg/parked/constants */ "../../packages/tg-parked/src/constants.ts");
+/* harmony import */ var _tg_core_utils_client_channel__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! @tg/core/utils/client-channel */ "../../packages/tg-core/src/utils/client-channel.ts");
+/* harmony import */ var _telegram_file_sender__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../telegram/file-sender */ "./src/telegram/file-sender.ts");
+/* harmony import */ var _calls__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../calls */ "./src/calls/index.ts");
+/* harmony import */ var _calls_inhouse_switch__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../calls/inhouse/switch */ "./src/calls/inhouse/switch.ts");
+/* harmony import */ var _calls_event_ladder_event_executor__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ../calls/event-ladder/event-executor */ "./src/calls/event-ladder/event-executor.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _greetings_generate_greeting__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ../greetings/generate-greeting */ "./src/greetings/generate-greeting.ts");
+/* harmony import */ var _jobs_delayed__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! ../jobs/delayed */ "./src/jobs/delayed.ts");
+/* harmony import */ var _payments_ladder__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(/*! ../payments/ladder */ "./src/payments/ladder.ts");
+/* harmony import */ var _tg_parked_constants__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(/*! @tg/parked/constants */ "../../packages/tg-parked/src/constants.ts");
 
 // Operator-typed commands go out immediately, one attempt (the pre-queue behaviour): never held on a
 // call, paced, or flood-retried for up to 30 min, and deleteMessage never waits on them.
@@ -88518,7 +88618,8 @@ const floodSafeSendFile = (client, entity, params, ctx) => (0,_telegram_flood_sa
 
 
 
-const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_17__.Logger("tg-aut:outhandler");
+
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_18__.Logger("tg-aut:outhandler");
 /** Delayed record 'outFollowup': one step of the chain, then schedules the next. */
 async function runOutFollowup(client, chatId, args) {
     const step = args.steps[args.index];
@@ -88535,7 +88636,7 @@ async function runOutFollowup(client, chatId, args) {
 function scheduleOutStep(chatId, args) {
     const step = args.steps[args.index];
     if (step)
-        (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_19__.scheduleDelayed)(chatId, "outFollowup", args, step.delayMs);
+        (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_20__.scheduleDelayed)(chatId, "outFollowup", args, step.delayMs);
 }
 function scheduleOutgoingFollowups(chatId, steps) {
     scheduleOutStep(chatId, { index: 0, steps });
@@ -88573,7 +88674,7 @@ async function markDemoShown(event, db, chatId) {
         { delayMs: 8000, send: { message: `${_conversation_messages_payment_links__WEBPACK_IMPORTED_MODULE_4__.payLinks.phonepe3}\n${_conversation_messages_payment_links__WEBPACK_IMPORTED_MODULE_4__.payLinks.paytm1}\n${_conversation_messages_payment_links__WEBPACK_IMPORTED_MODULE_4__.payLinks.gpay1}\n\n<b>I'm Waiting without dress for you!😚😚</b>`, parseMode: 'html', linkPreview: false } },
     ]);
     const userDetails = await db.read(chatId);
-    await db.update(chatId, { paidReply: true, limitTime: Date.now(), windowCount: _tg_parked_constants__WEBPACK_IMPORTED_MODULE_21__.WINDOW_COUNT_ESTABLISHED, ...(0,_payments_ladder__WEBPACK_IMPORTED_MODULE_20__.demoDeliveredUpdate)(userDetails) });
+    await db.update(chatId, { paidReply: true, limitTime: Date.now(), windowCount: _tg_parked_constants__WEBPACK_IMPORTED_MODULE_22__.WINDOW_COUNT_ESTABLISHED, ...(0,_payments_ladder__WEBPACK_IMPORTED_MODULE_21__.demoDeliveredUpdate)(userDetails) });
     await db.recordDemoGiven(chatId);
     await db.updateStatSingleKey(chatId, 'demoGivenToday', true);
 }
@@ -88582,7 +88683,7 @@ async function markFullShowGiven(event, db, chatId) {
     await (0,_telegram_delete_messages__WEBPACK_IMPORTED_MODULE_8__.deleteMessage)(event);
     await floodSafeSend(event.client, chatId, { message: `How is it?🙈` });
     const userDetails = await db.read(chatId);
-    await db.update(chatId, { paidReply: true, limitTime: Date.now() + _payments_ladder__WEBPACK_IMPORTED_MODULE_20__.OPERATOR_SHOW_HOLD_MS, windowCount: _tg_parked_constants__WEBPACK_IMPORTED_MODULE_21__.WINDOW_COUNT_ESTABLISHED, ...(0,_payments_ladder__WEBPACK_IMPORTED_MODULE_20__.showDeliveredUpdate)(userDetails) });
+    await db.update(chatId, { paidReply: true, limitTime: Date.now() + _payments_ladder__WEBPACK_IMPORTED_MODULE_21__.OPERATOR_SHOW_HOLD_MS, windowCount: _tg_parked_constants__WEBPACK_IMPORTED_MODULE_22__.WINDOW_COUNT_ESTABLISHED, ...(0,_payments_ladder__WEBPACK_IMPORTED_MODULE_21__.showDeliveredUpdate)(userDetails) });
     await db.recordFullShow(chatId);
 }
 /** 'psy': full-show prices, then the pay links. */
@@ -88599,15 +88700,18 @@ async function pitchFullShow(event, db, chatId) {
 async function sendGreetingAndLinks(event, chatId, receiver) {
     // Previous sales-first composition retained for quick rollback/reference:
     // const grtng = "Hii  **" + standardMessages.getNameGreet()
-    const grtng = (0,_greetings_generate_greeting__WEBPACK_IMPORTED_MODULE_18__.generateRandomGreeting)();
+    const grtng = (0,_greetings_generate_greeting__WEBPACK_IMPORTED_MODULE_19__.generateRandomGreeting)();
     try {
         await floodSafeSend(event.client, receiver, { message: grtng });
     }
     catch (error) {
         (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_12__.parseError)(error);
     }
+    const channel = (0,_tg_core_utils_client_channel__WEBPACK_IMPORTED_MODULE_13__.clientChannelUsername)();
     await floodSafeSend(event.client, chatId, {
-        message: `**My Videos/Updates Link:\n\nJOIN 👉🏻 @${process.env.channelLink}\nOPEN 👉🏻 ${process.env.link}**`
+        message: channel
+            ? `**My Videos/Updates Link:\n\nJOIN 👉🏻 @${channel}\nOPEN 👉🏻 ${process.env.link}**`
+            : `**My Videos/Updates Link:\n\nOPEN 👉🏻 ${process.env.link}**`
     });
     await (0,_telegram_delete_messages__WEBPACK_IMPORTED_MODULE_8__.deleteMessage)(event);
 }
@@ -88615,7 +88719,7 @@ async function sendGreetingAndLinks(event, chatId, receiver) {
 async function replyDontSpeak(event, db, chatId) {
     await (0,_telegram_delete_messages__WEBPACK_IMPORTED_MODULE_8__.deleteMessage)(event);
     const userDetails = await db.read(event.message.chatId.toString());
-    if (userDetails.payAmount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_20__.PAID_MIN) {
+    if (userDetails.payAmount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_21__.PAID_MIN) {
         if (!userDetails.demoGiven) {
             const didPaidToOthers = await db.checkIfPaidToOthers(event.message.chatId.toString());
             if (didPaidToOthers.paid !== "" || didPaidToOthers.demoGiven !== "") {
@@ -88626,7 +88730,7 @@ async function replyDontSpeak(event, db, chatId) {
             }
         }
         else {
-            const nudge = (0,_payments_ladder__WEBPACK_IMPORTED_MODULE_20__.afterDemoNudge)(userDetails);
+            const nudge = (0,_payments_ladder__WEBPACK_IMPORTED_MODULE_21__.afterDemoNudge)(userDetails);
             if (nudge !== 'demo-upsell') {
                 if (nudge === 'call') {
                     await floodSafeSend(event.client, chatId, { message: "Mute ok.. I Will Call now!!" });
@@ -88647,7 +88751,7 @@ async function replyDontSpeak(event, db, chatId) {
         }
     }
     else {
-        if (userDetails.payAmount > _payments_ladder__WEBPACK_IMPORTED_MODULE_20__.DEMO_GRANT_MIN) {
+        if (userDetails.payAmount > _payments_ladder__WEBPACK_IMPORTED_MODULE_21__.DEMO_GRANT_MIN) {
             await floodSafeSend(event.client, chatId, { message: _conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.noFreeDemo + "\n\n" + _conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.demo });
         }
         else if (userDetails.payAmount > 10) {
@@ -88666,13 +88770,13 @@ async function markDemoOver(event, db, chatId) {
     await (0,_telegram_delete_messages__WEBPACK_IMPORTED_MODULE_8__.deleteMessage)(event);
     await floodSafeSend(event.client, chatId, { message: "**Your Demo is Over Baby!!**\nPay again if u want more**\n\nNo MONEY? then No SERVICE!!\nDont WASTE your TIME!!**" });
     const dmvrChatId = event.message.chatId.toString();
-    await db.update(dmvrChatId, { paidReply: true, ...(0,_payments_ladder__WEBPACK_IMPORTED_MODULE_20__.demoDeliveredUpdate)(await db.read(dmvrChatId)) });
+    await db.update(dmvrChatId, { paidReply: true, ...(0,_payments_ladder__WEBPACK_IMPORTED_MODULE_21__.demoDeliveredUpdate)(await db.read(dmvrChatId)) });
     await db.updateStatSingleKey(event.message.chatId.toString(), 'paidReply', true);
 }
 /** 'clf': in-house calls off, then calloff. */
 async function turnCallsOff(event) {
     // Calls off means off: also stop in-house calls so the allow-list sync cannot reopen them.
-    (0,_calls_inhouse_switch__WEBPACK_IMPORTED_MODULE_15__.setInHouseCallsOverride)('off');
+    (0,_calls_inhouse_switch__WEBPACK_IMPORTED_MODULE_16__.setInHouseCallsOverride)('off');
     try {
         await (await Promise.resolve(/*! import() */).then(__webpack_require__.bind(__webpack_require__, /*! ../telegram/client-access */ "./src/telegram/client-access.ts"))).TelegramManager.getInstance()?.callManager?.disposeInHouse?.();
     }
@@ -88784,7 +88888,7 @@ async function OutEventPrint(event) {
             else if (text == 'addevents') {
                 await (0,_telegram_delete_messages__WEBPACK_IMPORTED_MODULE_8__.deleteMessage)(event);
                 try {
-                    await (0,_calls_event_ladder_event_executor__WEBPACK_IMPORTED_MODULE_16__.scheduleLadder)(event.message.chatId.toString());
+                    await (0,_calls_event_ladder_event_executor__WEBPACK_IMPORTED_MODULE_17__.scheduleLadder)(event.message.chatId.toString());
                 }
                 catch (error) {
                     logger.error('Cannot request Another call', error);
@@ -88892,7 +88996,7 @@ async function OutEventPrint(event) {
                 await db.updateSingleKey(event.message.chatId.toString(), _data_user_data_crud__WEBPACK_IMPORTED_MODULE_1__.user.paidReply, true);
             }
             else if (text === `inc`) {
-                await (0,_calls__WEBPACK_IMPORTED_MODULE_14__.requestCall)(event.message.chatId.toString());
+                await (0,_calls__WEBPACK_IMPORTED_MODULE_15__.requestCall)(event.message.chatId.toString());
                 await (0,_telegram_delete_messages__WEBPACK_IMPORTED_MODULE_8__.deleteMessage)(event);
             }
             else if (text === `dns`) {
@@ -88908,25 +89012,25 @@ async function OutEventPrint(event) {
             }
             else if (text === `.`) {
                 await floodSafeSendFile(event.client, receiver, {
-                    file: await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_13__.fileSender.getFileHandle(`./pic.jpg`),
+                    file: await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_14__.fileSender.getFileHandle(`./pic.jpg`),
                     caption: `Take the Demo For more!!`
                 });
                 await (0,_telegram_delete_messages__WEBPACK_IMPORTED_MODULE_8__.deleteMessage)(event);
             }
             else if (text === `prf`) {
-                await floodSafeSend(event.client, chatId, { file: [await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_13__.fileSender.getFileHandle('./prf1.jpg'), await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_13__.fileSender.getFileHandle('./prf2.jpg')], message: 'Happy Customers👆' });
+                await floodSafeSend(event.client, chatId, { file: [await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_14__.fileSender.getFileHandle('./prf1.jpg'), await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_14__.fileSender.getFileHandle('./prf2.jpg')], message: 'Happy Customers👆' });
                 await (0,_telegram_delete_messages__WEBPACK_IMPORTED_MODULE_8__.deleteMessage)(event);
             }
             else if (text === `dmp`) {
                 await floodSafeSend(event.client, chatId, {
-                    file: [await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_13__.fileSender.getFileHandle('./dmp1.jpg'), await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_13__.fileSender.getFileHandle('./dmp2.jpg'), await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_13__.fileSender.getFileHandle('./dmp3.jpg'), await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_13__.fileSender.getFileHandle('./dmp4.jpg')],
+                    file: [await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_14__.fileSender.getFileHandle('./dmp1.jpg'), await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_14__.fileSender.getFileHandle('./dmp2.jpg'), await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_14__.fileSender.getFileHandle('./dmp3.jpg'), await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_14__.fileSender.getFileHandle('./dmp4.jpg')],
                     message: "Take Demo Video Call, I Will show you Directly!!\nI'm not wearing clothes now!!♥️🙈\n\n**Just 50₹!!**"
                 });
                 await (0,_telegram_delete_messages__WEBPACK_IMPORTED_MODULE_8__.deleteMessage)(event);
             }
             else if (text === 'vc') {
                 await floodSafeSendFile(event.client, receiver, {
-                    file: await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_13__.fileSender.getFileHandle(`./voice.mp3`),
+                    file: await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_14__.fileSender.getFileHandle(`./voice.mp3`),
                     caption: `Listen My Voice!!`,
                     voiceNote: true
                 });
@@ -88957,15 +89061,15 @@ async function OutEventPrint(event) {
             }
             else if (text === `qr`) {
                 await (0,_telegram_delete_messages__WEBPACK_IMPORTED_MODULE_8__.deleteMessage)(event);
-                await floodSafeSendFile(event.client, receiver, { file: await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_13__.fileSender.getFileHandle('./QR.jpg'), caption: `${_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.qr}\n\n${_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.link}` });
+                await floodSafeSendFile(event.client, receiver, { file: await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_14__.fileSender.getFileHandle('./QR.jpg'), caption: `${_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.qr}\n\n${_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.link}` });
             }
             else if (text === `qr1`) {
                 await (0,_telegram_delete_messages__WEBPACK_IMPORTED_MODULE_8__.deleteMessage)(event);
-                await floodSafeSendFile(event.client, receiver, { file: await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_13__.fileSender.getFileHandle('./QR1.jpg'), caption: `${_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.qr}\n\n${_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.link}` });
+                await floodSafeSendFile(event.client, receiver, { file: await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_14__.fileSender.getFileHandle('./QR1.jpg'), caption: `${_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.qr}\n\n${_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.link}` });
             }
             else if (text === `qr2`) {
                 await (0,_telegram_delete_messages__WEBPACK_IMPORTED_MODULE_8__.deleteMessage)(event);
-                await floodSafeSendFile(event.client, receiver, { file: await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_13__.fileSender.getFileHandle('./QR2.jpg'), caption: `${_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.qr}\n\n${_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.link}` });
+                await floodSafeSendFile(event.client, receiver, { file: await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_14__.fileSender.getFileHandle('./QR2.jpg'), caption: `${_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.qr}\n\n${_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.link}` });
             }
             else if (text === `gp`) {
                 await event.client.sendMessage('me', { message: await db.getPaidList() });
@@ -136894,10 +136998,11 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var dotenv__WEBPACK_IMPORTED_MODULE_4___default = /*#__PURE__*/__webpack_require__.n(dotenv__WEBPACK_IMPORTED_MODULE_4__);
 /* harmony import */ var _tg_core_utils_runtime_config__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @tg/core/utils/runtime-config */ "../../packages/tg-core/src/utils/runtime-config.ts");
 /* harmony import */ var _tg_core_utils_apiKey__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! @tg/core/utils/apiKey */ "../../packages/tg-core/src/utils/apiKey.ts");
-/* harmony import */ var _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! @tg/core/utils/TelegramBots.config */ "../../packages/tg-core/src/utils/TelegramBots.config.ts");
-/* harmony import */ var _payments_upi__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ./payments/upi */ "./src/payments/upi.ts");
-/* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
-/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _tg_core_utils_client_channel__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! @tg/core/utils/client-channel */ "../../packages/tg-core/src/utils/client-channel.ts");
+/* harmony import */ var _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! @tg/core/utils/TelegramBots.config */ "../../packages/tg-core/src/utils/TelegramBots.config.ts");
+/* harmony import */ var _payments_upi__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ./payments/upi */ "./src/payments/upi.ts");
+/* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
 
 
 
@@ -136911,14 +137016,15 @@ __webpack_require__.r(__webpack_exports__);
 
 
 
+
 // __dirname when present (webpack replaces it with the bundle's real runtime dir); import.meta.url
 // gets inlined as the build-time CI path and breaks package.json FS reads/writes on the VM.
 const moduleDir =  true
     ? __webpack_dirname__
     : 0;
-const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_10__.Logger("tg-aut:entry");
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_11__.Logger("tg-aut:entry");
 // GramJS logs expected RPC refusals (CHANNEL_INVALID, ...) via console.error: route those to warn.
-_tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_10__.Logger.downgradeExpectedConsoleErrors();
+_tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_11__.Logger.downgradeExpectedConsoleErrors();
 const DEFAULT_BSON_BUFFER_SIZE = 1024 * 1024 * 2;
 function configureDotenv(requireFn) {
     try {
@@ -136960,7 +137066,7 @@ function readPackageJson(baseDir = moduleDir) {
         return JSON.parse(packageJsonContent);
     }
     catch (error) {
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_9__.parseError)(error, "Error reading package.json");
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_10__.parseError)(error, "Error reading package.json");
         throw error;
     }
 }
@@ -136970,7 +137076,7 @@ function writePackageJson(data, baseDir = moduleDir) {
         node_fs__WEBPACK_IMPORTED_MODULE_0___default().writeFileSync(getPackageJsonPath(baseDir), packageJsonContent, 'utf-8');
     }
     catch (error) {
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_9__.parseError)(error, "Error writing package.json");
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_10__.parseError)(error, "Error writing package.json");
         throw error;
     }
 }
@@ -136980,7 +137086,7 @@ function modifyPackageJson(action, packageName, version, dev = false, baseDir = 
         packageJson = readPackageJson(baseDir);
     }
     catch (error) {
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_9__.parseError)(error, "Failed to load package.json");
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_10__.parseError)(error, "Failed to load package.json");
         return false;
     }
     const section = dev ? 'devDependencies' : 'dependencies';
@@ -137017,7 +137123,7 @@ function modifyPackageJson(action, packageName, version, dev = false, baseDir = 
             }
             break;
         default:
-            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_9__.parseError)(new Error(`Unknown action: ${action}`), `Unknown action: ${action}`);
+            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_10__.parseError)(new Error(`Unknown action: ${action}`), `Unknown action: ${action}`);
             return false;
     }
     try {
@@ -137026,14 +137132,14 @@ function modifyPackageJson(action, packageName, version, dev = false, baseDir = 
         return true;
     }
     catch (error) {
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_9__.parseError)(error, "Failed to update package.json.");
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_10__.parseError)(error, "Failed to update package.json.");
         return false;
     }
 }
 const SERVICE_NAME = 'tg-aut';
 async function alertOperators(notice) {
     try {
-        await _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__.BotConfig.getInstance().sendMessage(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__.ChannelCategory.CLIENT_UPDATES, notice);
+        await _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.BotConfig.getInstance().sendMessage(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.ChannelCategory.CLIENT_UPDATES, notice);
     }
     catch (error) {
         logger.error("Failed to send runtime-config alert", error);
@@ -137054,6 +137160,12 @@ async function bootstrapEntry(deps = {}) {
     const result = await (deps.loadConfig ?? _tg_core_utils_runtime_config__WEBPACK_IMPORTED_MODULE_5__.loadRuntimeConfig)(options);
     (0,_tg_core_utils_runtime_config__WEBPACK_IMPORTED_MODULE_5__.applyRuntimeConfig)(result.config);
     logger.log(`✅ CONFIG applied | ${process.env.clientId || 'unknown-client'} | ${result.source}${result.base ? ` ${result.base}` : ''} | keys ${Object.keys(result.config).length}`);
+    // The client's channel (CMS clientChannels): once, before any message text is built. Never blocks boot.
+    await (deps.loadClientChannel ?? _tg_core_utils_client_channel__WEBPACK_IMPORTED_MODULE_7__.loadClientChannel)({
+        clientId: process.env.clientId,
+        apiKey: options.apiKey,
+        log: (message) => logger.log(`[client-channel] ${message}`),
+    });
     const notify = deps.notify ?? alertOperators;
     for (const notice of (0,_tg_core_utils_runtime_config__WEBPACK_IMPORTED_MODULE_5__.runtimeConfigBootNotices)(result, SERVICE_NAME))
         void notify(notice);
@@ -137062,12 +137174,12 @@ async function bootstrapEntry(deps = {}) {
             void notify((0,_tg_core_utils_runtime_config__WEBPACK_IMPORTED_MODULE_5__.runtimeConfigRefreshedNotice)(SERVICE_NAME));
         });
     }
-    await (deps.setUpiIds ?? _payments_upi__WEBPACK_IMPORTED_MODULE_8__.setUpiIds)();
+    await (deps.setUpiIds ?? _payments_upi__WEBPACK_IMPORTED_MODULE_9__.setUpiIds)();
     await (deps.importApp ?? (() => Promise.resolve(/*! import() */).then(__webpack_require__.bind(__webpack_require__, /*! ./bootstrap/start */ "./src/bootstrap/start.ts"))))();
 }
 function runEntryBootstrap(deps = {}) {
     return bootstrapEntry(deps).catch((error) => {
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_9__.parseError)(error, "Error during tg-aut entry bootstrap");
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_10__.parseError)(error, "Error during tg-aut entry bootstrap");
         throw error;
     });
 }
