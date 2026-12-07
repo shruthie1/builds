@@ -26491,10 +26491,12 @@ async function clearTtlOrThrow(client, ref) {
 }
 async function createChannelOnOwner(input, spec, deps) {
     let channelId;
-    const fail = (stage, error) => ({ ok: false, stage, error, ...(channelId ? { channelId } : {}) });
+    let username = null;
+    const fail = (stage, error) => ({
+        ok: false, stage, error, ...(channelId ? { channelId } : {}), ...(username ? { username } : {}),
+    });
     return withOwnerSession(input, deps, async (client, ctx) => {
         ctx.stage = 'check_username';
-        let username = null;
         for (const candidate of spec.usernames.slice(0, exports.USERNAME_TRIES)) {
             if (ctx.leaseLost())
                 return fail(ctx.stage, 'cms lease lost');
@@ -26859,6 +26861,10 @@ __decorate([
     __metadata("design:type", Date)
 ], ClientChannel.prototype, "retiredAt", void 0);
 __decorate([
+    (0, mongoose_1.Prop)({ type: String, default: null }),
+    __metadata("design:type", String)
+], ClientChannel.prototype, "retiredReason", void 0);
+__decorate([
     (0, mongoose_1.Prop)({ type: Date, default: null }),
     __metadata("design:type", Date)
 ], ClientChannel.prototype, "nextPostAt", void 0);
@@ -26938,7 +26944,14 @@ let ClientChannelsController = class ClientChannelsController {
         if (!doc?.username || !doc.ownerMobile)
             throw new common_1.NotFoundException(`no active owned channel for ${clientId}`);
         const result = await this.bufferClientService.clearOwnedChannelTtl(doc.ownerMobile, doc.username);
-        return { clientId, username: doc.username, owner: (0, monitor_util_1.maskMobile)(doc.ownerMobile), ...result };
+        const out = { clientId, username: doc.username, owner: (0, monitor_util_1.maskMobile)(doc.ownerMobile), ...result };
+        if (result.ok !== true)
+            throw new common_1.ConflictException(out);
+        return out;
+    }
+    retirePending(clientId, body) {
+        const reason = typeof body?.reason === 'string' && body.reason.trim() ? body.reason.trim().slice(0, 200) : 'operator retire-pending';
+        return this.service.retirePending(clientId, reason);
     }
 };
 exports.ClientChannelsController = ClientChannelsController;
@@ -26978,6 +26991,21 @@ __decorate([
     __metadata("design:paramtypes", [String]),
     __metadata("design:returntype", Promise)
 ], ClientChannelsController.prototype, "clearTtl", null);
+__decorate([
+    (0, common_1.Post)(':clientId/retire-pending'),
+    (0, common_1.HttpCode)(200),
+    (0, swagger_1.ApiOperation)({
+        summary: 'Operator exit for a pending channel reservation that cannot be resolved (review 2026-12-07): the pending doc '
+            + 'becomes retired (retiredAt + reason). The owner stays excluded; the next run creates a new channel on a new owner. '
+            + 'Returns owner (last 4), channelId and username. 404 when there is no pending doc.',
+    }),
+    (0, swagger_1.ApiParam)({ name: 'clientId' }),
+    __param(0, (0, common_1.Param)('clientId')),
+    __param(1, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String, Object]),
+    __metadata("design:returntype", void 0)
+], ClientChannelsController.prototype, "retirePending", null);
 exports.ClientChannelsController = ClientChannelsController = __decorate([
     (0, swagger_1.ApiTags)('client-channels'),
     (0, common_1.Controller)('client-channels'),
@@ -27142,11 +27170,12 @@ let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsServic
                 await this.model.deleteOne({ _id: reservation._id, status: 'pending' });
             }
             else {
-                if (created.channelId)
-                    await this.model.updateOne({ _id: reservation._id, status: 'pending' }, { $set: { channelId: created.channelId } });
+                const seen = { ...(created.channelId ? { channelId: created.channelId } : {}), ...(created.username ? { username: created.username } : {}) };
+                if (Object.keys(seen).length)
+                    await this.model.updateOne({ _id: reservation._id, status: 'pending' }, { $set: seen });
                 this.logger.warn(`client-channel kind=owner_kept_pending client=${clientId} owner=${masked} stage=${created.stage}`);
             }
-            return { ok: false, clientId, stage: created.stage, refused: created.refused, error: created.error, owner: masked, channelId: created.channelId };
+            return { ok: false, clientId, stage: created.stage, refused: created.refused, error: created.error, owner: masked, channelId: created.channelId, username: created.username };
         }
         const verify = await verifyChannel(bot, created.username);
         if (!verify.resolves || !verify.botAdmin) {
@@ -27166,13 +27195,32 @@ let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsServic
         });
         if (!pending.channelId)
             return unresolved('pending reservation has no channel id; check the owner account by hand');
-        const { chatId, ...verify } = await verifyChannel(bot, pending.username);
+        const { chatId, autoDelete, ...verify } = await verifyChannel(bot, pending.username);
         const sameChannel = chatId === String(pending.channelId);
         if (!verify.resolves || !verify.botAdmin || !sameChannel) {
             return unresolved(`resolves=${verify.resolves} botAdmin=${verify.botAdmin} sameChannel=${sameChannel}${verify.error ? ` ${verify.error}` : ''}`);
         }
-        await this.model.updateOne({ _id: pending._id, status: 'pending' }, { $set: { status: 'active', admins: [bot.username], createdAt: new Date() } });
+        if (autoDelete !== 0) {
+            const ttl = await this.bufferClientService.clearOwnedChannelTtl(pending.ownerMobile, pending.username);
+            if (ttl.ok !== true || ttl.after !== 0) {
+                return unresolved(`auto-delete ${autoDelete ?? 'unknown'} not cleared: ${ttl.ok === true ? `after=${ttl.after}` : `${ttl.stage} ${ttl.refused ?? ttl.error ?? ''}`.trim()}`);
+            }
+        }
+        const done = await this.model.updateOne({ _id: pending._id, status: 'pending' }, { $set: { status: 'active', admins: [bot.username], createdAt: new Date() } });
+        if (done.matchedCount === 0)
+            return unresolved('pending doc changed during the run (adopted or retired elsewhere); not adopted');
         return { ok: true, clientId, source: 'new', username: pending.username, channelId: pending.channelId, owner: owner ?? null, adopted: true, verify };
+    }
+    async retirePending(clientId, reason) {
+        if (this.running)
+            throw new common_1.ConflictException('a client-channel run is in progress');
+        const retiredAt = new Date();
+        const doc = await this.model.findOneAndUpdate({ clientId, status: 'pending' }, { $set: { status: 'retired', retiredAt, retiredReason: reason } }, { sort: { createdAt: -1 }, returnDocument: 'after' }).lean().exec();
+        if (!doc)
+            throw new common_1.NotFoundException(`no pending channel reservation for ${clientId}`);
+        const owner = doc.ownerMobile ? (0, monitor_util_1.maskMobile)(doc.ownerMobile) : null;
+        this.logger.warn(`client-channel kind=pending_retired client=${clientId} owner=${owner} channelId=${doc.channelId ?? 'none'} reason=${reason}`);
+        return { clientId, owner, channelId: doc.channelId ?? null, username: doc.username, retiredAt, reason };
     }
     async activeFor(clientId) {
         const doc = await this.model.findOne({ clientId, status: 'active' }, { _id: 0, username: 1, channelId: 1 }).lean().exec();
@@ -27232,7 +27280,10 @@ async function verifyChannel(bot, username) {
         const chat = await botApi(bot.token, 'getChat', { chat_id: `@${username}` });
         const resolves = chat?.type === 'channel' && String(chat?.username ?? '').toLowerCase() === username.toLowerCase();
         const member = await botApi(bot.token, 'getChatMember', { chat_id: chat.id, user_id: Number(bot.token.split(':')[0]) });
-        return { resolves, botAdmin: member?.status === 'administrator', chatId: chat?.id != null ? String(chat.id) : undefined };
+        return {
+            resolves, botAdmin: member?.status === 'administrator', chatId: chat?.id != null ? String(chat.id) : undefined,
+            autoDelete: Number(chat?.message_auto_delete_time ?? 0),
+        };
     }
     catch (error) {
         return { resolves: false, botAdmin: false, error: error instanceof Error ? error.message : String(error) };
