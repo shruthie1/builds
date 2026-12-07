@@ -26313,18 +26313,16 @@ __exportStar(__webpack_require__(/*! ./channel.schema */ "./src/components/chann
 
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.personaOf = exports.USERNAME_TRIES = exports.OWNER_CONNECT_MAX_AGE_MS = void 0;
+exports.isForeignMobile = exports.personaOf = exports.USERNAME_TRIES = void 0;
 exports.canonMobile = canonMobile;
 exports.readChannelOwnerMobiles = readChannelOwnerMobiles;
 exports.ownerMobileForms = ownerMobileForms;
 exports.usernameVariants = usernameVariants;
-exports.isEligibleOwner = isEligibleOwner;
-exports.pickOwner = pickOwner;
+exports.eligibleOwners = eligibleOwners;
 exports.channelRole = channelRole;
 exports.createChannelOnOwner = createChannelOnOwner;
 const mobile_utils_1 = __webpack_require__(/*! ../shared/mobile-utils */ "./src/components/shared/mobile-utils.ts");
 const client_channel_schema_1 = __webpack_require__(/*! ./client-channel.schema */ "./src/components/client-channels/client-channel.schema.ts");
-exports.OWNER_CONNECT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 exports.USERNAME_TRIES = 3;
 function canonMobile(value) {
     try {
@@ -26361,40 +26359,25 @@ function usernameVariants(clientId) {
     const base = `${(0, exports.personaOf)(clientId)}_vc_${clientNumber(clientId)}`;
     return [base, `${base}_1`, `${base}_2`].slice(0, exports.USERNAME_TRIES);
 }
-const ts = (v) => {
-    if (!v)
-        return 0;
-    const t = new Date(v).getTime();
-    return Number.isFinite(t) ? t : 0;
-};
-function isEligibleOwner(doc, ctx) {
-    const mobile = canonMobile(doc.mobile);
-    if (!mobile)
-        return false;
-    if (doc.status !== 'active')
-        return false;
-    if (doc.spamStatus !== 'harsh')
-        return false;
-    if (doc.inUse === true)
-        return false;
-    if (doc.hasSession !== true)
-        return false;
-    if (ctx.mains.has(mobile) || ctx.owners.has(mobile))
-        return false;
-    const connected = ts(doc.lastConnectedAt);
-    if (!connected || ctx.now - connected > exports.OWNER_CONNECT_MAX_AGE_MS)
-        return false;
-    if (ts(doc.lastHealthCheckAttemptAt) > connected)
-        return false;
-    return true;
-}
-function pickOwner(eligible, clientId, rng = Math.random) {
-    const persona = (0, exports.personaOf)(clientId);
-    const same = eligible.filter((d) => d.clientId && (0, exports.personaOf)(d.clientId) === persona);
-    const tier = same.length ? same : eligible;
-    if (!tier.length)
-        return null;
-    return tier[Math.min(tier.length - 1, Math.floor(rng() * tier.length))];
+const isForeignMobile = (mobile) => !/^91/.test(mobile);
+exports.isForeignMobile = isForeignMobile;
+function eligibleOwners(dormant, ctx) {
+    const out = [];
+    const seen = new Set();
+    for (const doc of dormant) {
+        const mobile = canonMobile(doc.mobile);
+        if (!mobile || seen.has(mobile))
+            continue;
+        if (!(0, exports.isForeignMobile)(mobile))
+            continue;
+        if (!doc.tgId)
+            continue;
+        if (ctx.mains.has(mobile) || ctx.owners.has(mobile))
+            continue;
+        seen.add(mobile);
+        out.push({ ...doc, mobile });
+    }
+    return out;
 }
 function channelRole(clientId, channelLink, all) {
     const key = String(channelLink ?? '').trim().toLowerCase();
@@ -26403,17 +26386,19 @@ function channelRole(clientId, channelLink, all) {
 }
 const errText = (error) => (error instanceof Error ? error.message : String(error));
 async function createChannelOnOwner(input, spec, deps) {
-    const doc = await deps.findPoolDoc(input);
+    const doc = await deps.findOwnerDoc(input);
     const mobile = typeof doc?.mobile === 'string' && doc.mobile.trim() ? doc.mobile.trim() : input;
     if (!doc)
-        return { ok: false, stage: 'precheck', refused: 'not_a_pool_doc' };
+        return { ok: false, stage: 'precheck', refused: 'no_user_doc' };
     if (doc.status !== 'active')
         return { ok: false, stage: 'precheck', refused: `status_${doc.status ?? 'missing'}` };
     if (doc.inUse === true)
         return { ok: false, stage: 'precheck', refused: 'in_use' };
+    if (doc.inPool === true)
+        return { ok: false, stage: 'precheck', refused: 'in_pool' };
     const poolSession = typeof doc.session === 'string' ? doc.session.trim() : '';
     if (!poolSession)
-        return { ok: false, stage: 'precheck', refused: 'no_pool_session' };
+        return { ok: false, stage: 'precheck', refused: 'no_session' };
     if ((await deps.primaryMobiles()).has(mobile))
         return { ok: false, stage: 'precheck', refused: 'is_main' };
     const use = await deps.poolKeyBusy(mobile, doc);
@@ -26630,6 +26615,7 @@ const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose
 const buffer_client_module_1 = __webpack_require__(/*! ../buffer-clients/buffer-client.module */ "./src/components/buffer-clients/buffer-client.module.ts");
 const client_module_1 = __webpack_require__(/*! ../clients/client.module */ "./src/components/clients/client.module.ts");
 const bots_module_1 = __webpack_require__(/*! ../bots/bots.module */ "./src/components/bots/bots.module.ts");
+const users_module_1 = __webpack_require__(/*! ../users/users.module */ "./src/components/users/users.module.ts");
 const client_channel_schema_1 = __webpack_require__(/*! ./client-channel.schema */ "./src/components/client-channels/client-channel.schema.ts");
 const client_channels_controller_1 = __webpack_require__(/*! ./client-channels.controller */ "./src/components/client-channels/client-channels.controller.ts");
 const client_channels_service_1 = __webpack_require__(/*! ./client-channels.service */ "./src/components/client-channels/client-channels.service.ts");
@@ -26643,6 +26629,7 @@ exports.ClientChannelsModule = ClientChannelsModule = __decorate([
             (0, common_1.forwardRef)(() => buffer_client_module_1.BufferClientModule),
             (0, common_1.forwardRef)(() => client_module_1.ClientModule),
             (0, common_1.forwardRef)(() => bots_module_1.BotsModule),
+            (0, common_1.forwardRef)(() => users_module_1.UsersModule),
         ],
         controllers: [client_channels_controller_1.ClientChannelsController],
         providers: [client_channels_service_1.ClientChannelsService],
@@ -26683,15 +26670,18 @@ const client_service_1 = __webpack_require__(/*! ../clients/client.service */ ".
 const bots_service_1 = __webpack_require__(/*! ../bots/bots.service */ "./src/components/bots/bots.service.ts");
 const channel_category_enum_1 = __webpack_require__(/*! ../bots/channel-category.enum */ "./src/components/bots/channel-category.enum.ts");
 const monitor_util_1 = __webpack_require__(/*! ../monitor/monitor-util */ "./src/components/monitor/monitor-util.ts");
+const users_service_1 = __webpack_require__(/*! ../users/users.service */ "./src/components/users/users.service.ts");
+const pool_session_in_use_1 = __webpack_require__(/*! ../shared/pool-session-in-use */ "./src/components/shared/pool-session-in-use.ts");
 const logger_1 = __webpack_require__(/*! ../../utils/logger */ "./src/utils/logger.ts");
 const client_channel_schema_1 = __webpack_require__(/*! ./client-channel.schema */ "./src/components/client-channels/client-channel.schema.ts");
 const client_channel_create_1 = __webpack_require__(/*! ./client-channel-create */ "./src/components/client-channels/client-channel-create.ts");
 let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsService {
-    constructor(model, clientService, bufferClientService, botsService) {
+    constructor(model, clientService, bufferClientService, botsService, usersService) {
         this.model = model;
         this.clientService = clientService;
         this.bufferClientService = bufferClientService;
         this.botsService = botsService;
+        this.usersService = usersService;
         this.logger = new logger_1.Logger(ClientChannelsService_1.name);
         this.running = false;
     }
@@ -26735,7 +26725,7 @@ let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsServic
             });
             return { ok: true, clientId, source: 'reused', username: channelLink, channelId, owner: null };
         }
-        const owner = await this.pickOwnerMobile(clientId);
+        const owner = await this.pickOwnerMobile();
         if (!owner)
             return { ok: false, clientId, stage: 'pick_owner', refused: 'no_eligible_owner' };
         const masked = (0, monitor_util_1.maskMobile)(owner);
@@ -26764,17 +26754,18 @@ let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsServic
             .sort((a, b) => new Date(b.lastValidatedAt ?? 0).getTime() - new Date(a.lastValidatedAt ?? 0).getTime());
         return live[0] ? { username: String(live[0].username).replace(/^@/, ''), token: String(live[0].token) } : null;
     }
-    async pickOwnerMobile(clientId) {
-        const now = Date.now();
-        const rows = await this.bufferClientService.model.find({
-            status: 'active', spamStatus: 'harsh', inUse: { $ne: true },
-            session: { $type: 'string', $ne: '' },
-            lastConnectedAt: { $gte: new Date(now - client_channel_create_1.OWNER_CONNECT_MAX_AGE_MS) },
-        }, { _id: 0, mobile: 1, clientId: 1, status: 1, spamStatus: 1, inUse: 1, lastConnectedAt: 1, lastHealthCheckAttemptAt: 1 }).lean().exec();
+    async pickOwnerMobile() {
+        const dormant = await this.usersService.getDormantAccounts(OWNER_CANDIDATES, 30, { foreignOnly: true, oldestFirst: true });
         const mains = new Set((await this.clientService.findAll()).map((c) => (0, client_channel_create_1.canonMobile)(c.mobile)).filter((m) => !!m));
-        const owners = await (0, client_channel_create_1.readChannelOwnerMobiles)(this.model.db);
-        const eligible = rows.map((r) => ({ ...r, hasSession: true })).filter((r) => (0, client_channel_create_1.isEligibleOwner)(r, { mains, owners, now }));
-        return (0, client_channel_create_1.pickOwner)(eligible, clientId)?.mobile ?? null;
+        const db = this.model.db;
+        const owners = await (0, client_channel_create_1.readChannelOwnerMobiles)(db);
+        for (const cand of (0, client_channel_create_1.eligibleOwners)(dormant, { mains, owners })) {
+            const use = await (0, pool_session_in_use_1.checkPoolSessionInUse)(db, cand.mobile, null);
+            if (!use.busy)
+                return cand.mobile;
+            this.logger.log(`client-channel kind=owner_skip mobile=${(0, monitor_util_1.maskMobile)(cand.mobile)} reason=${use.reason}`);
+        }
+        return null;
     }
 };
 exports.ClientChannelsService = ClientChannelsService;
@@ -26784,11 +26775,14 @@ exports.ClientChannelsService = ClientChannelsService = ClientChannelsService_1 
     __param(1, (0, common_1.Inject)((0, common_1.forwardRef)(() => client_service_1.ClientService))),
     __param(2, (0, common_1.Inject)((0, common_1.forwardRef)(() => buffer_client_service_1.BufferClientService))),
     __param(3, (0, common_1.Inject)((0, common_1.forwardRef)(() => bots_service_1.BotsService))),
+    __param(4, (0, common_1.Inject)((0, common_1.forwardRef)(() => users_service_1.UsersService))),
     __metadata("design:paramtypes", [mongoose_2.Model,
         client_service_1.ClientService,
         buffer_client_service_1.BufferClientService,
-        bots_service_1.BotsService])
+        bots_service_1.BotsService,
+        users_service_1.UsersService])
 ], ClientChannelsService);
+const OWNER_CANDIDATES = 20;
 async function botApi(token, method, params) {
     const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
         method: 'POST',
@@ -55499,7 +55493,20 @@ class BaseClientService {
     }
     async createOwnedChannel(mobile, spec) {
         const result = await (0, client_channel_create_1.createChannelOnOwner)(mobile, spec, {
-            findPoolDoc: (m) => this.findOne(m, false),
+            findOwnerDoc: async (m) => {
+                const rows = (await this.usersService.findByMobileAnyStatus(m)) ?? [];
+                const user = rows.find((u) => typeof u?.session === 'string' && u.session.trim()) ?? rows[0];
+                if (!user)
+                    return null;
+                const db = this.model?.db;
+                const forms = (0, client_channel_create_1.ownerMobileForms)(new Set([(0, client_channel_create_1.canonMobile)(user.mobile) ?? String(user.mobile)]));
+                let inPool = true;
+                if (db) {
+                    const hits = await Promise.all(['bufferClients', 'promoteClients'].map((n) => db.collection(n).findOne({ mobile: { $in: forms } }, { projection: { _id: 1 } })));
+                    inPool = hits.some(Boolean);
+                }
+                return { mobile: user.mobile, session: user.session, status: user.expired === true ? 'expired' : 'active', inPool };
+            },
             primaryMobiles: () => this.getPrimaryClientMobiles(),
             poolKeyBusy: (m, doc) => (0, pool_session_in_use_1.checkPoolSessionInUse)(this.model?.db, m, doc),
             acquireLease: (m) => this.acquirePoolLease(m),
@@ -65531,7 +65538,7 @@ let UsersService = UsersService_1 = class UsersService {
         const fill = (await sample({}, limit)).filter(u => !seen.has(u.mobile));
         return [...foreign, ...fill].slice(0, limit);
     }
-    async getDormantAccounts(limit = 10, idleDays = 30) {
+    async getDormantAccounts(limit = 10, idleDays = 30, opts = {}) {
         const cutoff = new Date(Date.now() - idleDays * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
         const excluded = [];
         try {
@@ -65552,12 +65559,14 @@ let UsersService = UsersService_1 = class UsersService {
                     lastActive: { $lt: cutoff },
                 },
             },
-            { $sample: { size: Math.max(1, n) } },
+            ...(opts.oldestFirst
+                ? [{ $sort: { lastActive: 1, _id: 1 } }, { $limit: Math.max(1, n) * 4 }]
+                : [{ $sample: { size: Math.max(1, n) } }]),
         ]).exec();
         const seen = new Set();
         const unique = (docs) => docs.filter(u => !seen.has(u.mobile) && !seen.has(`tg:${u.tgId}`) && seen.add(u.mobile) && seen.add(`tg:${u.tgId}`));
         const foreign = unique(await sample({ $not: /^\+?91/ }, limit));
-        if (foreign.length >= limit)
+        if (opts.foreignOnly || foreign.length >= limit)
             return foreign.slice(0, limit);
         return [...foreign, ...unique(await sample({}, limit))].slice(0, limit);
     }
