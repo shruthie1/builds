@@ -21270,7 +21270,14 @@ let BotsService = BotsService_1 = class BotsService {
         proposedActions.push(`add a random dormant account as repair admin in ${target.category} (join by one-use invite link, promoted by @${promoter.bot.username})`);
         if (dryRun)
             return { failures, proposedActions, stopPrivilegedWork: false, coverage };
-        const pool = await this.usersService.getDormantAccounts(this.maxRepairAdminTries * 4).catch(() => []);
+        let pool;
+        try {
+            pool = await this.usersService.getDormantAccounts(this.maxRepairAdminTries * 4);
+        }
+        catch (err) {
+            failures.push(`${target.category}: repair admin skipped, dormant account read failed: ${err?.message || err}`);
+            return { failures, proposedActions, stopPrivilegedWork: false, coverage };
+        }
         const managers = new Set(this.getChannelManagerMobiles());
         const candidates = pool.filter(u => u?.mobile && u.tgId && !managers.has(u.mobile) && !managing.has(u.mobile) && !this.adminActionBlocked(u.mobile));
         if (candidates.length === 0) {
@@ -24146,7 +24153,7 @@ let BufferClientService = BufferClientService_1 = class BufferClientService exte
             capFor: (clientId) => capPerClient?.get(clientId) ?? this.MAX_HEALTHY_BUFFER_CLIENTS_PER_CLIENT,
             maxNewPerRun: this.config.maxNewClientsPerTrigger,
             inactiveSince: client_helper_utils_1.ClientHelperUtils.getDateStringDaysAgo(this.INACTIVE_USER_CUTOFF_DAYS, this.ONE_DAY_MS),
-            ownerMobiles: () => this.getChannelOwnerMobiles(),
+            ownerExclusion: () => this.channelOwnerExclusion(),
             enrolOne: (document, clientId, availableDate) => this.createBufferClientFromUser(document, clientId, availableDate),
         });
     }
@@ -26306,6 +26313,38 @@ __exportStar(__webpack_require__(/*! ./channel.schema */ "./src/components/chann
 
 /***/ },
 
+/***/ "./src/components/client-channels/channel-owner-guard.ts"
+/*!***************************************************************!*\
+  !*** ./src/components/client-channels/channel-owner-guard.ts ***!
+  \***************************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.ChannelOwnerRefusedError = void 0;
+exports.channelOwnerExclusion = channelOwnerExclusion;
+exports.assertNotChannelOwner = assertNotChannelOwner;
+const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
+const client_channel_create_1 = __webpack_require__(/*! ./client-channel-create */ "./src/components/client-channels/client-channel-create.ts");
+class ChannelOwnerRefusedError extends common_1.BadRequestException {
+    constructor(mobile) {
+        super(`Mobile ••••${String(mobile).slice(-4)} owns a client channel; it is never used for pools, bots or maintenance`);
+    }
+}
+exports.ChannelOwnerRefusedError = ChannelOwnerRefusedError;
+async function channelOwnerExclusion(db) {
+    return (0, client_channel_create_1.ownerMobileForms)(await (0, client_channel_create_1.readChannelOwnerMobiles)(db));
+}
+async function assertNotChannelOwner(db, mobile) {
+    const owners = await (0, client_channel_create_1.readChannelOwnerMobiles)(db);
+    const canon = (0, client_channel_create_1.canonMobile)(mobile);
+    if (canon && owners.has(canon))
+        throw new ChannelOwnerRefusedError(mobile);
+}
+
+
+/***/ },
+
 /***/ "./src/components/client-channels/client-channel-create.ts"
 /*!*****************************************************************!*\
   !*** ./src/components/client-channels/client-channel-create.ts ***!
@@ -26335,7 +26374,7 @@ function canonMobile(value) {
 }
 async function readChannelOwnerMobiles(db) {
     if (!db)
-        return new Set();
+        throw new Error('clientChannels owner read: no database handle');
     const rows = await db.collection(client_channel_schema_1.CLIENT_CHANNELS_COLLECTION)
         .find({ ownerMobile: { $type: 'string' } }, { projection: { _id: 0, ownerMobile: 1 } })
         .toArray();
@@ -26790,7 +26829,7 @@ __decorate([
     __metadata("design:type", Number)
 ], ClientChannel.prototype, "pinnedMsgId", void 0);
 __decorate([
-    (0, mongoose_1.Prop)({ required: true, enum: ['active', 'retired'] }),
+    (0, mongoose_1.Prop)({ required: true, enum: ['pending', 'active', 'retired'] }),
     __metadata("design:type", String)
 ], ClientChannel.prototype, "status", void 0);
 __decorate([
@@ -27072,21 +27111,32 @@ let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsServic
         if (!owner)
             return { ok: false, clientId, stage: 'pick_owner', refused: 'no_eligible_owner' };
         const masked = (0, monitor_util_1.maskMobile)(owner);
+        const reservation = await this.model.create({
+            clientId, channelId: null, username: (0, client_channel_create_1.usernameVariants)(clientId)[0], ownerMobile: (0, client_channel_create_1.canonMobile)(owner) ?? owner,
+            admins: [], pinnedMsgId: null, status: 'pending', source: 'new', createdAt: new Date(), retiredAt: null,
+        });
         const created = await this.bufferClientService.createOwnedChannel(owner, {
             title: String(client.name ?? clientId),
             usernames: (0, client_channel_create_1.usernameVariants)(clientId),
             botUsername: bot.username,
         });
         if (created.ok !== true) {
+            if (NO_CHANNEL_STAGES.has(created.stage)) {
+                await this.model.deleteOne({ _id: reservation._id, status: 'pending' });
+            }
+            else {
+                this.logger.warn(`client-channel kind=owner_kept_pending client=${clientId} owner=${masked} stage=${created.stage}`);
+            }
             return { ok: false, clientId, stage: created.stage, refused: created.refused, error: created.error, owner: masked, channelId: created.channelId };
         }
         const verify = await verifyChannel(bot, created.username);
         if (!verify.resolves || !verify.botAdmin) {
+            await this.model.updateOne({ _id: reservation._id, status: 'pending' }, { $set: { channelId: created.channelId, username: created.username } });
+            this.logger.warn(`client-channel kind=owner_kept_pending client=${clientId} owner=${masked} stage=verify`);
             return { ok: false, clientId, stage: 'verify', error: `resolves=${verify.resolves} botAdmin=${verify.botAdmin}${verify.error ? ` ${verify.error}` : ''}`, owner: masked, channelId: created.channelId };
         }
-        await this.model.create({
-            clientId, channelId: created.channelId, username: created.username, ownerMobile: (0, client_channel_create_1.canonMobile)(owner) ?? owner,
-            admins: [bot.username], pinnedMsgId: null, status: 'active', source: 'new', createdAt: new Date(), retiredAt: null,
+        await this.model.updateOne({ _id: reservation._id, status: 'pending' }, {
+            $set: { channelId: created.channelId, username: created.username, admins: [bot.username], status: 'active', createdAt: new Date() },
         });
         return { ok: true, clientId, source: 'new', username: created.username, channelId: created.channelId, owner: masked, verify };
     }
@@ -27129,6 +27179,7 @@ exports.ClientChannelsService = ClientChannelsService = ClientChannelsService_1 
         bots_service_1.BotsService,
         users_service_1.UsersService])
 ], ClientChannelsService);
+const NO_CHANNEL_STAGES = new Set(['precheck', 'lease', 'connect', 'check_username']);
 const OWNER_CANDIDATES = 20;
 async function botApi(token, method, params) {
     const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
@@ -27682,7 +27733,7 @@ const monitor_util_1 = __webpack_require__(/*! ../monitor/monitor-util */ "./src
 const account_role_events_1 = __webpack_require__(/*! ./account-role-events */ "./src/components/clients/account-role-events.ts");
 const account_facet_read_1 = __webpack_require__(/*! ../shared/account-facet-read */ "./src/components/shared/account-facet-read.ts");
 const buffer_client_schema_1 = __webpack_require__(/*! ../buffer-clients/schemas/buffer-client.schema */ "./src/components/buffer-clients/schemas/buffer-client.schema.ts");
-const client_channel_create_1 = __webpack_require__(/*! ../client-channels/client-channel-create */ "./src/components/client-channels/client-channel-create.ts");
+const channel_owner_guard_1 = __webpack_require__(/*! ../client-channels/channel-owner-guard */ "./src/components/client-channels/channel-owner-guard.ts");
 const spambot_probe_1 = __webpack_require__(/*! ../Telegram/utils/spambot-probe */ "./src/components/Telegram/utils/spambot-probe.ts");
 const degraded_swap_1 = __webpack_require__(/*! ./degraded-swap */ "./src/components/clients/degraded-swap.ts");
 const session_retire_guard_1 = __webpack_require__(/*! ../shared/session-retire-guard */ "./src/components/shared/session-retire-guard.ts");
@@ -29916,7 +29967,7 @@ let ClientService = ClientService_1 = class ClientService {
             if (client.clientId !== clientId && client.mobile)
                 busy.add(client.mobile);
         }
-        for (const mobile of (0, client_channel_create_1.ownerMobileForms)(await (0, client_channel_create_1.readChannelOwnerMobiles)(this.clientModel?.db)))
+        for (const mobile of await (0, channel_owner_guard_1.channelOwnerExclusion)(this.clientModel?.db))
             busy.add(mobile);
         return [...busy];
     }
@@ -50211,7 +50262,7 @@ let PromoteClientService = PromoteClientService_1 = class PromoteClientService e
             capFor: (clientId) => this.MAX_HEALTHY_PROMOTE_CLIENTS_PER_CLIENT,
             maxNewPerRun: this.config.maxNewClientsPerTrigger,
             inactiveSince: client_helper_utils_1.ClientHelperUtils.getDateStringDaysAgo(this.INACTIVE_USER_CUTOFF_DAYS, this.ONE_DAY_MS),
-            ownerMobiles: () => this.getChannelOwnerMobiles(),
+            ownerExclusion: () => this.channelOwnerExclusion(),
             enrolOne: (document, clientId, availableDate) => this.createPromoteClientFromUser(document, clientId, availableDate),
         });
     }
@@ -53883,6 +53934,7 @@ const account_health_1 = __webpack_require__(/*! ./account-health */ "./src/comp
 const pool_session_in_use_1 = __webpack_require__(/*! ./pool-session-in-use */ "./src/components/shared/pool-session-in-use.ts");
 const pool_authorizations_1 = __webpack_require__(/*! ./pool-authorizations */ "./src/components/shared/pool-authorizations.ts");
 const client_channel_create_1 = __webpack_require__(/*! ../client-channels/client-channel-create */ "./src/components/client-channels/client-channel-create.ts");
+const channel_owner_guard_1 = __webpack_require__(/*! ../client-channels/channel-owner-guard */ "./src/components/client-channels/channel-owner-guard.ts");
 const session_retire_guard_1 = __webpack_require__(/*! ./session-retire-guard */ "./src/components/shared/session-retire-guard.ts");
 const cms_pool_lease_1 = __webpack_require__(/*! ./cms-pool-lease */ "./src/components/shared/cms-pool-lease.ts");
 const auth_operations_1 = __webpack_require__(/*! ../Telegram/manager/auth-operations */ "./src/components/Telegram/manager/auth-operations.ts");
@@ -54665,8 +54717,8 @@ class BaseClientService {
         });
         return primaryClientMobiles;
     }
-    getChannelOwnerMobiles() {
-        return (0, client_channel_create_1.readChannelOwnerMobiles)(this.model?.db);
+    channelOwnerExclusion() {
+        return (0, channel_owner_guard_1.channelOwnerExclusion)(this.model?.db);
     }
     isPrimaryClientMobile(mobile, primaryClientMobiles) {
         return !!mobile && primaryClientMobiles.has(mobile);
@@ -54976,7 +55028,7 @@ class BaseClientService {
         const excludedMobiles = new Set([
             ...this.joinChannelMap.keys(),
             ...primaryClientMobiles,
-            ...(0, client_channel_create_1.ownerMobileForms)(await this.getChannelOwnerMobiles()),
+            ...(await this.channelOwnerExclusion()),
         ]);
         const query = {
             status: 'active',
@@ -55100,7 +55152,7 @@ class BaseClientService {
         const cfg = this.poolProfile.joinSweep;
         const pacing = pool_profile_1.ONBOARDING_PACING.joinSweep;
         const query = {
-            mobile: { $nin: Array.from(new Set([...preservedMobiles, ...primaryClientMobiles, ...(0, client_channel_create_1.ownerMobileForms)(await this.getChannelOwnerMobiles())])) },
+            mobile: { $nin: Array.from(new Set([...preservedMobiles, ...primaryClientMobiles, ...(await this.channelOwnerExclusion())])) },
             status: 'active',
             ...this.getJoinCapacityEligibilityFilter(),
         };
@@ -58879,7 +58931,6 @@ exports.runEnrolmentBatch = runEnrolmentBatch;
 const Helpers_1 = __webpack_require__(/*! telegram/Helpers */ "telegram/Helpers");
 const client_helper_utils_1 = __webpack_require__(/*! ../client-helper.utils */ "./src/components/shared/client-helper.utils.ts");
 const monitor_util_1 = __webpack_require__(/*! ../../monitor/monitor-util */ "./src/components/monitor/monitor-util.ts");
-const client_channel_create_1 = __webpack_require__(/*! ../../client-channels/client-channel-create */ "./src/components/client-channels/client-channel-create.ts");
 function buildEnrolmentExclusions(...groups) {
     return groups.flat().filter((id) => typeof id === 'string' && id.length > 0);
 }
@@ -58936,7 +58987,9 @@ async function runEnrolmentBatch(input) {
         return { createdCount: 0, attemptedCount: 0, createdEntries: [] };
     let ownerForms;
     try {
-        ownerForms = (0, client_channel_create_1.ownerMobileForms)(await input.ownerMobiles());
+        ownerForms = await input.ownerExclusion();
+        if (!Array.isArray(ownerForms))
+            throw new Error('owner exclusion is not a list');
     }
     catch (error) {
         input.logger.error(`enrolment kind=owner_read_failed pool=${input.label}; run skipped`, error);
@@ -59351,6 +59404,7 @@ const candidate_source_1 = __webpack_require__(/*! ./candidate-source */ "./src/
 const pool_profile_1 = __webpack_require__(/*! ./pool-profile */ "./src/components/shared/onboarding/pool-profile.ts");
 const account_role_events_1 = __webpack_require__(/*! ../../clients/account-role-events */ "./src/components/clients/account-role-events.ts");
 const pool_claim_1 = __webpack_require__(/*! ./pool-claim */ "./src/components/shared/onboarding/pool-claim.ts");
+const channel_owner_guard_1 = __webpack_require__(/*! ../../client-channels/channel-owner-guard */ "./src/components/client-channels/channel-owner-guard.ts");
 async function setAsPoolClient(port, mobile, clientId, availableDate) {
     const { profile } = port;
     const cfg = profile.setAs;
@@ -59373,6 +59427,7 @@ async function setAsPoolClient(port, mobile, clientId, availableDate) {
     if (await port.otherPoolExistsByMobile(canonicalMobile)) {
         throw new common_1.BadRequestException(`Mobile ${canonicalMobile} is already enrolled in ${otherCollection}; refusing to create a cross-pool ${cfg.entityName}`);
     }
+    await (0, channel_owner_guard_1.assertNotChannelOwner)(port.model.db, canonicalMobile);
     const inactiveSince = port.enrolmentInactiveSince();
     const eligible = await port.usersService.executeQuery({ mobile: canonicalMobile, ...(0, candidate_source_1.enrolmentEligibilityFilter)(inactiveSince) }, { tgId: 1 }, 1);
     if (eligible.length === 0) {
@@ -65609,6 +65664,7 @@ const buffer_client_service_1 = __webpack_require__(/*! ../buffer-clients/buffer
 const promote_client_service_1 = __webpack_require__(/*! ../promote-clients/promote-client.service */ "./src/components/promote-clients/promote-client.service.ts");
 const rich_message_1 = __webpack_require__(/*! ../../utils/rich-message */ "./src/utils/rich-message.ts");
 const monitor_util_1 = __webpack_require__(/*! ../monitor/monitor-util */ "./src/components/monitor/monitor-util.ts");
+const channel_owner_guard_1 = __webpack_require__(/*! ../client-channels/channel-owner-guard */ "./src/components/client-channels/channel-owner-guard.ts");
 const pool_session_in_use_1 = __webpack_require__(/*! ../shared/pool-session-in-use */ "./src/components/shared/pool-session-in-use.ts");
 const cms_pool_lease_1 = __webpack_require__(/*! ../shared/cms-pool-lease */ "./src/components/shared/cms-pool-lease.ts");
 const session_retire_guard_1 = __webpack_require__(/*! ../shared/session-retire-guard */ "./src/components/shared/session-retire-guard.ts");
@@ -65899,7 +65955,7 @@ let UsersService = UsersService_1 = class UsersService {
         const base = {
             expired: { $ne: true },
             session: { $exists: true, $nin: [null, ''] },
-            mobile: { $exists: true, $nin: [null, ''] },
+            mobile: { $exists: true, $nin: [null, '', ...await this.channelOwnerExclusion()] },
         };
         const sample = async (matchExtra, n) => {
             if (n <= 0)
@@ -65918,7 +65974,7 @@ let UsersService = UsersService_1 = class UsersService {
     }
     async getDormantAccounts(limit = 10, idleDays = 30, opts = {}) {
         const cutoff = new Date(Date.now() - idleDays * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-        const excluded = [];
+        const excluded = [...await this.channelOwnerExclusion()];
         try {
             excluded.push(...await this.telegramService.getOwnAccountMobiles());
         }
@@ -65947,6 +66003,9 @@ let UsersService = UsersService_1 = class UsersService {
         if (opts.foreignOnly || foreign.length >= limit)
             return foreign.slice(0, limit);
         return [...foreign, ...unique(await sample({}, limit))].slice(0, limit);
+    }
+    channelOwnerExclusion() {
+        return (0, channel_owner_guard_1.channelOwnerExclusion)(this.userModel.db);
     }
     hasQueryConstraint(query, field) {
         if (!query || typeof query !== 'object')
@@ -68291,14 +68350,17 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
         const poolMobiles = new Set(lifecycleMobiles);
         let owners;
         try {
-            owners = await this.bufferClientService.getChannelOwnerMobiles();
+            const forms = await this.bufferClientService.channelOwnerExclusion();
+            if (!Array.isArray(forms))
+                throw new Error('owner exclusion is not a list');
+            owners = new Set(forms);
         }
         catch (error) {
             this.logger.error('Raw-user maintenance skipped: client-channel owner read failed', error);
             return [];
         }
-        const excludedMobiles = [...lifecycleMobiles, ...(0, client_channel_create_1.ownerMobileForms)(owners)];
-        this.logger.log(`Raw-user query excludes lifecycle pool mobiles: buffer=${bufferClients.length}, promote=${promoteClients.length}, unique=${lifecycleMobiles.length}, channelOwners=${owners.size}`);
+        const excludedMobiles = [...lifecycleMobiles, ...owners];
+        this.logger.log(`Raw-user query excludes lifecycle pool mobiles: buffer=${bufferClients.length}, promote=${promoteClients.length}, unique=${lifecycleMobiles.length}, channelOwners=${owners.size / 2}`);
         const rows = await this.usersService.executeQuery({
             expired: false,
             updatedAt: { $lt: weekAgo },
@@ -68323,7 +68385,7 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
             if (seenMobiles.has(row.mobile) || poolMobiles.has(row.mobile))
                 continue;
             const canon = (0, client_channel_create_1.canonMobile)(row.mobile);
-            if (canon && owners.has(canon))
+            if (owners.has(row.mobile) || (canon && owners.has(canon)))
                 continue;
             seenMobiles.add(row.mobile);
             representatives.push(row);
