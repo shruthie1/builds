@@ -26642,21 +26642,19 @@ const POST_MODELS = [
 ];
 const REPLY_TOKENS = 200;
 const GROQ_REASONING_ALLOWANCE = 600;
-const POST_PROMPT = 'Write one very short Telegram channel post body for a late-night update by girlfriend to her secret lover, consisting of two short lines separated by a double line break (one blank line between them), max 60 characters per line and 120 characters total, in natural casual simple Indian English. Use a warm, seductive, teasing private-chat tone like a daily room check-in ("back in my room now," "I\'m available now," "shall we start?") with soft invitations and gentle flirting, never crude. Avoid forced slang, regional stereotypes, and repetitive catchphrases; use at most two emojis. Use light Telegram formatting (such as bold or italics) to highlight key teasing phrases, and include no headings, links, or handles (these are added by the publisher). End with a light teasing or preference question inviting an emoji reaction.';
-const BOLD_ITALIC = /(\*\*\*|___)(.+?)\1/g;
-const BOLD = /(\*\*|__)(.+?)\1/g;
-const ITALIC = /([*_])(.+?)\1/g;
+const POST_PROMPT = 'Write one Telegram channel post body from a flirty Indian girl to her secret lovers. Two short lines separated by one blank line, max 60 characters per line, casual Indian English with a light Hindi touch (na, yaar, baby). Pick ONE fresh scenario each time, for example: alone in my room, parents went out, just woke up, changing my dress, bored and lonely tonight, missing you, just online now, door locked and in the mood. Tone: hot, naughty, confident; mild sexual words are fine (sexy, hot, naughty, kiss, tease, nothing on), no graphic body or sex-act words. End with a short assertive call to engage that varies each time, for example: are you free now?, message me na, come fast, who is awake?, react if you want me, wanna join me? At most two emojis. Use **bold** on 1-2 key words. No headings, links or handles. Do not repeat the previous post.';
+const BOLD_ITALIC = /\*\*\*(.+?)\*\*\*|(?<!\w)___(.+?)___(?!\w)/g;
+const BOLD = /\*\*(.+?)\*\*|(?<!\w)__(.+?)__(?!\w)/g;
+const ITALIC = /\*(.+?)\*|(?<!\w)_(.+?)_(?!\w)/g;
+const LEFTOVER = /\*|(?<!\w)_|_(?!\w)/g;
 function italics(text) {
-    return text.replace(ITALIC, '<i>$2</i>');
+    return text.replace(ITALIC, (_m, star, under) => `<i>${star ?? under}</i>`);
 }
 function markdownToHtml(escaped) {
     const html = escaped
-        .replace(BOLD_ITALIC, (_m, _d, inner) => `<b><i>${inner.replace(/[*_]/g, '')}</i></b>`)
-        .replace(BOLD, (_m, _d, inner) => `<b>${italics(inner)}</b>`);
-    return italics(html).replace(/[*_]/g, '');
-}
-function visibleText(text) {
-    return markdownToHtml(text).replace(/<\/?[bi]>/g, '');
+        .replace(BOLD_ITALIC, (_m, star, under) => `<b><i>${(star ?? under ?? '').replace(LEFTOVER, '')}</i></b>`)
+        .replace(BOLD, (_m, star, under) => `<b>${italics(star ?? under ?? '')}</b>`);
+    return italics(html).replace(LEFTOVER, '');
 }
 const keyIndex = { gemini: 0, groq: 0 };
 function postKeys(env = process.env) {
@@ -26665,19 +26663,16 @@ function postKeys(env = process.env) {
         groq: String(env.GROQ_API_KEYS ?? '').split(/[,\s]+/).filter(Boolean),
     };
 }
-function parsePost(raw, previous) {
-    let text = raw.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+function parsePost(raw) {
+    const text = raw.replace(/<think>[\s\S]*?<\/think>/g, '').replace(/```[a-z]*/gi, '').trim();
+    let post = text;
     try {
-        text = JSON.parse(text)?.message;
+        const message = JSON.parse(text)?.message;
+        if (typeof message === 'string')
+            post = message;
     }
     catch { }
-    const rawLines = typeof text === 'string' ? text.trim().split(/\r?\n/) : [];
-    const lines = rawLines.map((line) => line.trim()).filter(Boolean);
-    const post = lines.join('\n\n');
-    if (lines.length !== 2 || rawLines.length > 3 || visibleText(lines.join('\n')).length > 120 || lines.some((line) => visibleText(line).length > 60) || post === previous || /https?:|www\.|t\.me\/|@[a-zA-Z0-9_]/i.test(post)) {
-        return null;
-    }
-    return post;
+    return typeof post === 'string' && post.trim() ? post.replace(/[ \t]+$/gm, '').trim() : null;
 }
 function clientChannelPostIntervalMs(env = process.env) {
     const raw = env.CLIENT_CHANNEL_POST_INTERVAL_DAYS;
@@ -26830,7 +26825,7 @@ let ClientChannelPostsService = ClientChannelPostsService_1 = class ClientChanne
                 const raw = provider === 'gemini'
                     ? (data.candidates?.[0]?.content?.parts ?? []).filter((part) => !part.thought).map((part) => part.text ?? '').join('')
                     : String(data.choices?.[0]?.message?.content ?? '');
-                const post = parsePost(raw, previous);
+                const post = parsePost(raw);
                 if (post)
                     return post;
                 invalid = true;
