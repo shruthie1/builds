@@ -15537,11 +15537,11 @@ __webpack_require__.r(__webpack_exports__);
 
 const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_0__.Logger("tg-channel-state:ai-generate-msgs");
 const fallbackChain = (0,_tg_llm__WEBPACK_IMPORTED_MODULE_4__.createDefaultChain)();
-// Each provider attempt (Gemma model 1, Gemma model 2, Groq, Gemini Flash Lite) gets its own 10 s; the chain
-// as a whole gets 45 s, so slow earlier links cannot use up the budget before the last one is tried
-// (owner 2026-10-27: 35 s for three attempts; 2026-12-08: Flash Lite added last, +10 s).
+// Each attempt gets its own 10 s: Gemma 26b, Gemma 31b, Groq gpt-oss, Groq qwen, Gemini 3.1 Flash Lite,
+// Gemini 3.5 Flash Lite. The chain as a whole gets 6 x 10 s + 5 s, so slow earlier links cannot use up the
+// budget before the last one is tried (owner 2026-10-27: 35 s for three attempts; 2026-12-08: six attempts).
 const PROVIDER_ATTEMPT_TIMEOUT = 10000;
-const GENERATE_TIMEOUT = 45000;
+const GENERATE_TIMEOUT = 65000;
 function cleanText(text) {
     return text
         .replace(/\\n/g, '\n')
@@ -44254,6 +44254,7 @@ class FallbackChain {
 
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   GEMINI_35_FLASH_LITE_MODEL: () => (/* binding */ GEMINI_35_FLASH_LITE_MODEL),
 /* harmony export */   GEMINI_FLASH_LITE_MODEL: () => (/* binding */ GEMINI_FLASH_LITE_MODEL),
 /* harmony export */   GemmaProvider: () => (/* binding */ GemmaProvider),
 /* harmony export */   createGeminiFlashLiteProvider: () => (/* binding */ createGeminiFlashLiteProvider)
@@ -44271,8 +44272,9 @@ const MODELS = [
     'models/gemma-4-26b-a4b-it',
     'models/gemma-4-31b-it',
 ];
-/** Last link of the default chain (owner 2026-12-08). Model id checked against GET v1beta/models 2026-12-08. */
+/** Last links of the default chain (owner 2026-12-08), in order. Ids checked against GET v1beta/models 2026-12-08. */
 const GEMINI_FLASH_LITE_MODEL = 'models/gemini-3.1-flash-lite';
+const GEMINI_35_FLASH_LITE_MODEL = 'models/gemini-3.5-flash-lite';
 const JSON_TIMEOUT = 10000;
 const TEXT_TIMEOUT = 5000;
 const DEFAULT_MAX_TOKENS = 200;
@@ -44382,9 +44384,9 @@ class GemmaProvider {
         throw lastError || new Error(`All ${this.name} models failed`);
     }
 }
-/** Gemini 3.1 Flash Lite through the Gemma provider code (same SDK, GEMINI_KEY_* keys, reply format). */
+/** Gemini 3.1 then 3.5 Flash Lite through the Gemma provider code (same SDK, GEMINI_KEY_* keys, reply format). */
 function createGeminiFlashLiteProvider() {
-    return new GemmaProvider('GeminiFlashLite', [GEMINI_FLASH_LITE_MODEL]);
+    return new GemmaProvider('GeminiFlashLite', [GEMINI_FLASH_LITE_MODEL, GEMINI_35_FLASH_LITE_MODEL]);
 }
 
 
@@ -44398,8 +44400,11 @@ function createGeminiFlashLiteProvider() {
 
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   GROQ_QWEN_MODEL: () => (/* binding */ GROQ_QWEN_MODEL),
 /* harmony export */   GROQ_REASONING_ALLOWANCE: () => (/* binding */ GROQ_REASONING_ALLOWANCE),
-/* harmony export */   GroqProvider: () => (/* binding */ GroqProvider)
+/* harmony export */   GroqProvider: () => (/* binding */ GroqProvider),
+/* harmony export */   createGroqQwenProvider: () => (/* binding */ createGroqQwenProvider),
+/* harmony export */   stripThinking: () => (/* binding */ stripThinking)
 /* harmony export */ });
 /* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
 // src/LLMProviders/groq.ts
@@ -44408,6 +44413,8 @@ const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_0__.Logger('Gr
 const BASE_URL = 'https://api.groq.com/openai/v1/chat/completions';
 // llama-3.3-70b-versatile was removed by Groq (404 model_not_found, 2026-10-13); gpt-oss-120b verified live.
 const MODEL = 'openai/gpt-oss-120b';
+/** Second Groq link (owner 2026-12-08). Model id checked against GET /openai/v1/models 2026-12-08. */
+const GROQ_QWEN_MODEL = 'qwen/qwen3.8-27b';
 const DEFAULT_TIMEOUT = 10000;
 const DEFAULT_MAX_TOKENS = 200;
 const DEFAULT_TEMPERATURE = 1;
@@ -44416,6 +44423,22 @@ const DEFAULT_TEMPERATURE = 1;
 // is typically a few hundred tokens, so +600 leaves room for it plus the caller's reply budget
 // (800 tokens ≈ 1-2 s at Groq's gpt-oss speed, well inside the 10 s timeout).
 const GROQ_REASONING_ALLOWANCE = 600;
+const GPT_OSS_CONFIG = {
+    model: MODEL,
+    // gpt-oss reasons before answering; keep that short so max_tokens goes to the reply.
+    reasoning: { reasoning_effort: 'low' },
+    reasoningAllowance: GROQ_REASONING_ALLOWANCE,
+};
+// Qwen: reasoning off, and any reasoning Groq still produces is left out of the reply.
+const QWEN_CONFIG = {
+    model: GROQ_QWEN_MODEL,
+    reasoning: { reasoning_effort: 'none', reasoning_format: 'hidden' },
+    reasoningAllowance: 0,
+};
+/** Removes a leading <think>...</think> block, if a model put its reasoning in the reply anyway. */
+function stripThinking(text) {
+    return text.replace(/^\s*<think>[\s\S]*?<\/think>/i, '').trim();
+}
 let currentKeyIndex = 0;
 function loadGroqKeys() {
     const keys = [];
@@ -44433,8 +44456,9 @@ function loadGroqKeys() {
     return keys;
 }
 class GroqProvider {
-    constructor() {
-        this.name = 'Groq';
+    constructor(name = 'Groq', config = GPT_OSS_CONFIG) {
+        this.name = name;
+        this.config = config;
     }
     isAvailable() {
         return loadGroqKeys().length > 0;
@@ -44458,12 +44482,11 @@ class GroqProvider {
                         'Authorization': `Bearer ${apiKey}`,
                     },
                     body: JSON.stringify({
-                        model: MODEL,
+                        model: this.config.model,
                         messages: [{ role: 'user', content: prompt }],
-                        max_tokens: maxTokens + GROQ_REASONING_ALLOWANCE,
+                        max_tokens: maxTokens + this.config.reasoningAllowance,
                         temperature,
-                        // gpt-oss reasons before answering; keep that short so max_tokens goes to the reply.
-                        reasoning_effort: 'low',
+                        ...this.config.reasoning,
                     }),
                     signal: AbortSignal.timeout(timeout),
                 });
@@ -44471,28 +44494,29 @@ class GroqProvider {
                 if (!res.ok) {
                     const body = await res.text().catch(() => '');
                     const status = res.status;
-                    const err = Object.assign(new Error(`Groq API error: ${status} ${res.statusText} - ${body}`), { status });
+                    const err = Object.assign(new Error(`${this.name} API error: ${status} ${res.statusText} - ${body}`), { status });
                     if ((status === 429 || status === 401 || status === 403) && attempt < apiKeys.length - 1) {
-                        logger.warn(`[Groq] Key ${attempt + 1}/${apiKeys.length} failed (${status}), rotating...`);
+                        logger.warn(`[${this.name}] Key ${attempt + 1}/${apiKeys.length} failed (${status}), rotating...`);
                         lastError = err;
                         continue;
                     }
                     throw err;
                 }
                 const data = await res.json();
-                const text = data.choices?.[0]?.message?.content?.trim();
+                const rawText = data.choices?.[0]?.message?.content;
+                const text = typeof rawText === 'string' ? stripThinking(rawText) : undefined;
                 // Even with the reasoning allowance, a reply cut at the limit is not usable: let the chain fall through.
                 if (data.choices?.[0]?.finish_reason === 'length') {
-                    throw new Error('Groq reply truncated at max_tokens');
+                    throw new Error(`${this.name} reply truncated at max_tokens`);
                 }
                 if (!text) {
-                    throw new Error('Groq returned empty response');
+                    throw new Error(`${this.name} returned empty response`);
                 }
-                logger.debug(`[Groq] Generated in ${latencyMs}ms: ${text.substring(0, 80)}...`);
+                logger.debug(`[${this.name}] Generated in ${latencyMs}ms: ${text.substring(0, 80)}...`);
                 return {
                     text,
                     provider: this.name,
-                    model: MODEL,
+                    model: this.config.model,
                     latencyMs,
                     tokens: data.usage ? {
                         prompt: data.usage.prompt_tokens,
@@ -44504,7 +44528,7 @@ class GroqProvider {
                 lastError = error;
                 const status = error?.status;
                 if ((status === 429 || status === 401 || status === 403) && attempt < apiKeys.length - 1) {
-                    logger.warn(`[Groq] Key ${attempt + 1}/${apiKeys.length} failed, rotating...`);
+                    logger.warn(`[${this.name}] Key ${attempt + 1}/${apiKeys.length} failed, rotating...`);
                     continue;
                 }
                 throw error;
@@ -44512,6 +44536,10 @@ class GroqProvider {
         }
         throw lastError || new Error('All Groq keys failed');
     }
+}
+/** Groq qwen/qwen3.8-27b, the second Groq link (owner 2026-12-08). Same keys and code as gpt-oss. */
+function createGroqQwenProvider() {
+    return new GroqProvider('GroqQwen', QWEN_CONFIG);
 }
 
 
@@ -44526,12 +44554,15 @@ class GroqProvider {
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   FallbackChain: () => (/* reexport safe */ _fallback_chain__WEBPACK_IMPORTED_MODULE_2__.FallbackChain),
+/* harmony export */   GEMINI_35_FLASH_LITE_MODEL: () => (/* reexport safe */ _gemma__WEBPACK_IMPORTED_MODULE_0__.GEMINI_35_FLASH_LITE_MODEL),
 /* harmony export */   GEMINI_FLASH_LITE_MODEL: () => (/* reexport safe */ _gemma__WEBPACK_IMPORTED_MODULE_0__.GEMINI_FLASH_LITE_MODEL),
+/* harmony export */   GROQ_QWEN_MODEL: () => (/* reexport safe */ _groq__WEBPACK_IMPORTED_MODULE_1__.GROQ_QWEN_MODEL),
 /* harmony export */   GemmaProvider: () => (/* reexport safe */ _gemma__WEBPACK_IMPORTED_MODULE_0__.GemmaProvider),
 /* harmony export */   GroqProvider: () => (/* reexport safe */ _groq__WEBPACK_IMPORTED_MODULE_1__.GroqProvider),
 /* harmony export */   applyMathBold: () => (/* reexport safe */ _math_bold__WEBPACK_IMPORTED_MODULE_3__.applyMathBold),
 /* harmony export */   createDefaultChain: () => (/* binding */ createDefaultChain),
 /* harmony export */   createGeminiFlashLiteProvider: () => (/* reexport safe */ _gemma__WEBPACK_IMPORTED_MODULE_0__.createGeminiFlashLiteProvider),
+/* harmony export */   createGroqQwenProvider: () => (/* reexport safe */ _groq__WEBPACK_IMPORTED_MODULE_1__.createGroqQwenProvider),
 /* harmony export */   toMathBold: () => (/* reexport safe */ _math_bold__WEBPACK_IMPORTED_MODULE_3__.toMathBold)
 /* harmony export */ });
 /* harmony import */ var _gemma__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ./gemma */ "../../packages/tg-llm/src/gemma.ts");
@@ -44547,8 +44578,9 @@ __webpack_require__.r(__webpack_exports__);
 
 
 /**
- * Creates the default fallback chain: Gemma -> Groq -> Gemini 3.1 Flash Lite.
- * Flash Lite was added last 2026-12-08 (owner): it uses the same GEMINI_KEY_* keys as Gemma.
+ * Creates the default fallback chain (owner 2026-12-08):
+ * Gemma (26b, 31b) -> Groq gpt-oss-120b -> Groq qwen3.8-27b -> Gemini 3.1 Flash Lite -> Gemini 3.5 Flash Lite.
+ * The Gemini links use the same GEMINI_KEY_* keys and code as Gemma; GroqQwen uses the Groq keys and code.
  * Cerebras was removed 2026-10-27 (its credit ran out: every call returned 402 Payment Required).
  * Providers without API keys are automatically skipped.
  */
@@ -44556,6 +44588,7 @@ function createDefaultChain() {
     return new _fallback_chain__WEBPACK_IMPORTED_MODULE_2__.FallbackChain([
         new _gemma__WEBPACK_IMPORTED_MODULE_0__.GemmaProvider(),
         new _groq__WEBPACK_IMPORTED_MODULE_1__.GroqProvider(),
+        (0,_groq__WEBPACK_IMPORTED_MODULE_1__.createGroqQwenProvider)(),
         (0,_gemma__WEBPACK_IMPORTED_MODULE_0__.createGeminiFlashLiteProvider)(),
     ]);
 }
@@ -55623,8 +55656,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "f358ee9d3a2920423abf5a11cd597e3756a48d3d" : 0;
-    const builtAt =  true ? "2026-12-08T17:12:01.016Z" : 0;
+    const sha =  true ? "fa4fb06abd7498b84ccf54a8380b66717839afd0" : 0;
+    const builtAt =  true ? "2026-12-08T17:38:47.875Z" : 0;
     return { sha, builtAt };
 }
 
