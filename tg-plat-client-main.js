@@ -20346,10 +20346,11 @@ __webpack_require__.r(__webpack_exports__);
 
 const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_0__.Logger("tg-channel-state:ai-generate-msgs");
 const fallbackChain = (0,_tg_llm__WEBPACK_IMPORTED_MODULE_4__.createDefaultChain)();
-// Each provider attempt (Gemma model 1, Gemma model 2, Groq) gets its own 10 s; the chain as a whole
-// gets 35 s, so a slow Gemma can no longer use up the budget before Groq is tried (owner 2026-10-27).
+// Each provider attempt (Gemma model 1, Gemma model 2, Groq, Gemini Flash Lite) gets its own 10 s; the chain
+// as a whole gets 45 s, so slow earlier links cannot use up the budget before the last one is tried
+// (owner 2026-10-27: 35 s for three attempts; 2026-12-08: Flash Lite added last, +10 s).
 const PROVIDER_ATTEMPT_TIMEOUT = 10000;
-const GENERATE_TIMEOUT = 35000;
+const GENERATE_TIMEOUT = 45000;
 function cleanText(text) {
     return text
         .replace(/\\n/g, '\n')
@@ -51501,7 +51502,9 @@ class FallbackChain {
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   GemmaProvider: () => (/* binding */ GemmaProvider)
+/* harmony export */   GEMINI_FLASH_LITE_MODEL: () => (/* binding */ GEMINI_FLASH_LITE_MODEL),
+/* harmony export */   GemmaProvider: () => (/* binding */ GemmaProvider),
+/* harmony export */   createGeminiFlashLiteProvider: () => (/* binding */ createGeminiFlashLiteProvider)
 /* harmony export */ });
 /* harmony import */ var _google_genai__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @google/genai */ "@google/genai");
 /* harmony import */ var _google_genai__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(_google_genai__WEBPACK_IMPORTED_MODULE_0__);
@@ -51516,6 +51519,8 @@ const MODELS = [
     'models/gemma-4-26b-a4b-it',
     'models/gemma-4-31b-it',
 ];
+/** Last link of the default chain (owner 2026-12-08). Model id checked against GET v1beta/models 2026-12-08. */
+const GEMINI_FLASH_LITE_MODEL = 'models/gemini-3.1-flash-lite';
 const JSON_TIMEOUT = 10000;
 const TEXT_TIMEOUT = 5000;
 const DEFAULT_MAX_TOKENS = 200;
@@ -51531,8 +51536,10 @@ function getClient(apiKey) {
     return client;
 }
 class GemmaProvider {
-    constructor() {
-        this.name = 'Gemma';
+    /** Same SDK, keys and JSON reply format for any Google model; the name and models default to Gemma. */
+    constructor(name = 'Gemma', models = MODELS) {
+        this.name = name;
+        this.models = models;
     }
     isAvailable() {
         return (0,_tg_core_utils_gemini_keys__WEBPACK_IMPORTED_MODULE_2__.loadGeminiKeys)().length > 0;
@@ -51545,8 +51552,8 @@ class GemmaProvider {
         }
         let lastError = null;
         // Try each model, rotating keys on failure
-        for (let modelIndex = 0; modelIndex < MODELS.length; modelIndex++) {
-            const model = MODELS[modelIndex];
+        for (let modelIndex = 0; modelIndex < this.models.length; modelIndex++) {
+            const model = this.models[modelIndex];
             const apiKey = apiKeys[currentKeyIndex % apiKeys.length];
             currentKeyIndex = (currentKeyIndex + 1) % apiKeys.length;
             try {
@@ -51570,12 +51577,12 @@ class GemmaProvider {
                 // Manual timeout using Promise.race
                 const result = await Promise.race([
                     resultPromise,
-                    new Promise((_, reject) => setTimeout(() => reject(new Error(`Gemma timeout after ${timeout}ms`)), timeout)),
+                    new Promise((_, reject) => setTimeout(() => reject(new Error(`${this.name} timeout after ${timeout}ms`)), timeout)),
                 ]);
                 const latencyMs = Date.now() - start;
                 const raw = result.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
                 if (!raw)
-                    throw new Error('Gemma returned empty response');
+                    throw new Error(`${this.name} returned empty response`);
                 let text;
                 try {
                     const parsed = JSON.parse(raw);
@@ -51593,13 +51600,13 @@ class GemmaProvider {
                 }
                 text = text.trim();
                 if (!text || text.length < 5)
-                    throw new Error('Gemma response too short after cleanup');
+                    throw new Error(`${this.name} response too short after cleanup`);
                 // Reject responses full of control characters (U+0000-U+001F except newline/tab)
                 const controlCharRatio = (text.match(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g) || []).length / text.length;
                 if (controlCharRatio > 0.3) {
-                    throw new Error(`Gemma returned garbled response (${Math.round(controlCharRatio * 100)}% control chars)`);
+                    throw new Error(`${this.name} returned garbled response (${Math.round(controlCharRatio * 100)}% control chars)`);
                 }
-                logger.debug(`[Gemma] Generated in ${latencyMs}ms (${model}): ${text.substring(0, 80)}...`);
+                logger.debug(`[${this.name}] Generated in ${latencyMs}ms (${model}): ${text.substring(0, 80)}...`);
                 return {
                     text,
                     provider: this.name,
@@ -51610,18 +51617,22 @@ class GemmaProvider {
             catch (error) {
                 lastError = error;
                 const status = error?.status || error?.statusCode;
-                logger.warn(`[Gemma] ${model} failed: ${error?.message || error}`);
+                logger.warn(`[${this.name}] ${model} failed: ${error?.message || error}`);
                 // On auth errors, try rotating key for same model
                 if (status === 401 || status === 403 || status === 429) {
                     if (apiKeys.length > 1) {
-                        logger.debug('[Gemma] Rotating API key');
+                        logger.debug(`[${this.name}] Rotating API key`);
                     }
                 }
                 // On model/server errors, fall through to next model
             }
         }
-        throw lastError || new Error('All Gemma models failed');
+        throw lastError || new Error(`All ${this.name} models failed`);
     }
+}
+/** Gemini 3.1 Flash Lite through the Gemma provider code (same SDK, GEMINI_KEY_* keys, reply format). */
+function createGeminiFlashLiteProvider() {
+    return new GemmaProvider('GeminiFlashLite', [GEMINI_FLASH_LITE_MODEL]);
 }
 
 
@@ -51765,10 +51776,12 @@ class GroqProvider {
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   FallbackChain: () => (/* reexport safe */ _fallback_chain__WEBPACK_IMPORTED_MODULE_2__.FallbackChain),
+/* harmony export */   GEMINI_FLASH_LITE_MODEL: () => (/* reexport safe */ _gemma__WEBPACK_IMPORTED_MODULE_0__.GEMINI_FLASH_LITE_MODEL),
 /* harmony export */   GemmaProvider: () => (/* reexport safe */ _gemma__WEBPACK_IMPORTED_MODULE_0__.GemmaProvider),
 /* harmony export */   GroqProvider: () => (/* reexport safe */ _groq__WEBPACK_IMPORTED_MODULE_1__.GroqProvider),
 /* harmony export */   applyMathBold: () => (/* reexport safe */ _math_bold__WEBPACK_IMPORTED_MODULE_3__.applyMathBold),
 /* harmony export */   createDefaultChain: () => (/* binding */ createDefaultChain),
+/* harmony export */   createGeminiFlashLiteProvider: () => (/* reexport safe */ _gemma__WEBPACK_IMPORTED_MODULE_0__.createGeminiFlashLiteProvider),
 /* harmony export */   toMathBold: () => (/* reexport safe */ _math_bold__WEBPACK_IMPORTED_MODULE_3__.toMathBold)
 /* harmony export */ });
 /* harmony import */ var _gemma__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ./gemma */ "../../packages/tg-llm/src/gemma.ts");
@@ -51784,7 +51797,8 @@ __webpack_require__.r(__webpack_exports__);
 
 
 /**
- * Creates the default fallback chain: Gemma -> Groq.
+ * Creates the default fallback chain: Gemma -> Groq -> Gemini 3.1 Flash Lite.
+ * Flash Lite was added last 2026-12-08 (owner): it uses the same GEMINI_KEY_* keys as Gemma.
  * Cerebras was removed 2026-10-27 (its credit ran out: every call returned 402 Payment Required).
  * Providers without API keys are automatically skipped.
  */
@@ -51792,6 +51806,7 @@ function createDefaultChain() {
     return new _fallback_chain__WEBPACK_IMPORTED_MODULE_2__.FallbackChain([
         new _gemma__WEBPACK_IMPORTED_MODULE_0__.GemmaProvider(),
         new _groq__WEBPACK_IMPORTED_MODULE_1__.GroqProvider(),
+        (0,_gemma__WEBPACK_IMPORTED_MODULE_0__.createGeminiFlashLiteProvider)(),
     ]);
 }
 
@@ -66381,8 +66396,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "d20971bf7b8732538a2f058d00cd5390a2f75d26" : 0;
-    const builtAt =  true ? "2026-12-08T02:56:01.096Z" : 0;
+    const sha =  true ? "f358ee9d3a2920423abf5a11cd597e3756a48d3d" : 0;
+    const builtAt =  true ? "2026-12-08T17:12:05.835Z" : 0;
     return { sha, builtAt };
 }
 
