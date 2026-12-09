@@ -26610,6 +26610,7 @@ Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.joinAndEngageWithClientChannel = joinAndEngageWithClientChannel;
 const telegram_1 = __webpack_require__(/*! telegram */ "telegram");
 const Helpers_1 = __webpack_require__(/*! telegram/Helpers */ "telegram/Helpers");
+const client_channel_reaction_1 = __webpack_require__(/*! ./client-channel-reaction */ "./src/components/client-channels/client-channel-reaction.ts");
 async function joinAndEngageWithClientChannel(client, channel, comments) {
     const entity = await client.getEntity(channel.username);
     if (!(entity instanceof telegram_1.Api.Channel) || entity.id.toString() !== channel.channelId.replace(/^-100/, ''))
@@ -26619,17 +26620,7 @@ async function joinAndEngageWithClientChannel(client, channel, comments) {
     const full = await client.invoke(new telegram_1.Api.channels.GetFullChannel({ channel: entity }));
     if (!(full.fullChat instanceof telegram_1.Api.ChannelFull))
         return;
-    const allowed = full.fullChat.availableReactions;
-    const positive = ['👍', '❤', '🔥', '👏'];
-    const allowedPositive = allowed instanceof telegram_1.Api.ChatReactionsSome
-        ? allowed.reactions.find((reaction) => reaction instanceof telegram_1.Api.ReactionEmoji
-            && positive.includes(reaction.emoticon.replace(/\uFE0F/g, '')))
-        : undefined;
-    const emoji = allowed instanceof telegram_1.Api.ChatReactionsAll
-        ? positive[0]
-        : allowedPositive instanceof telegram_1.Api.ReactionEmoji
-            ? allowedPositive.emoticon
-            : undefined;
+    const emoji = (0, client_channel_reaction_1.pickReaction)(full.fullChat.availableReactions);
     if (!emoji && !comments)
         return;
     const messages = await client.getMessages(entity, { limit: 10 });
@@ -26965,6 +26956,35 @@ exports.ClientChannelPostsService = ClientChannelPostsService = ClientChannelPos
         client_service_1.ClientService,
         bots_service_1.BotsService])
 ], ClientChannelPostsService);
+
+
+/***/ },
+
+/***/ "./src/components/client-channels/client-channel-reaction.ts"
+/*!*******************************************************************!*\
+  !*** ./src/components/client-channels/client-channel-reaction.ts ***!
+  \*******************************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.POSITIVE_REACTIONS = void 0;
+exports.pickReaction = pickReaction;
+const telegram_1 = __webpack_require__(/*! telegram */ "telegram");
+exports.POSITIVE_REACTIONS = ['👍', '❤', '🔥', '👏', '😍', '🥰', '😘', '💯', '🤩', '❤‍🔥', '😁', '🎉'];
+const normalise = (emoji) => emoji.replace(/\uFE0F/g, '');
+function pickReaction(allowed, random = Math.random) {
+    const pick = (list) => (list.length ? list[Math.min(list.length - 1, Math.floor(random() * list.length))] : undefined);
+    if (allowed instanceof telegram_1.Api.ChatReactionsAll)
+        return pick(exports.POSITIVE_REACTIONS);
+    if (!(allowed instanceof telegram_1.Api.ChatReactionsSome))
+        return undefined;
+    const emojis = allowed.reactions
+        .filter((reaction) => reaction instanceof telegram_1.Api.ReactionEmoji)
+        .map((reaction) => reaction.emoticon);
+    const positive = emojis.filter((emoji) => exports.POSITIVE_REACTIONS.includes(normalise(emoji)));
+    return pick(positive);
+}
 
 
 /***/ },
