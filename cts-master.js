@@ -26635,7 +26635,7 @@ function reactionConfirmed(result, msgId, emoji) {
     const updates = result instanceof telegram_1.Api.Updates || result instanceof telegram_1.Api.UpdatesCombined ? result.updates
         : result instanceof telegram_1.Api.UpdateShort ? [result.update] : [];
     return updates.some((update) => update instanceof telegram_1.Api.UpdateMessageReactions && update.msgId === msgId
-        && update.reactions.results.some((r) => r.chosenOrder !== undefined
+        && update.reactions.results.some((r) => r.chosenOrder != null
             && r.reaction instanceof telegram_1.Api.ReactionEmoji && r.reaction.emoticon === emoji));
 }
 async function joinAndEngageWithClientChannel(client, channel, comments, outcome = (0, client_channel_engage_outcome_1.newEngageOutcome)()) {
@@ -26665,7 +26665,7 @@ async function joinAndEngageWithClientChannel(client, channel, comments, outcome
         return outcome;
     const messages = await client.getMessages(entity, { limit: 10 });
     const post = messages.find((message) => message instanceof telegram_1.Api.Message
-        && message.post && !message.reactions?.results.some((reaction) => reaction.chosenOrder !== undefined));
+        && message.post && !message.reactions?.results.some((reaction) => reaction.chosenOrder != null));
     if (emoji) {
         outcome.reason = post ? outcome.reason
             : messages.some((message) => message instanceof telegram_1.Api.Message && message.post) ? 'already_reacted' : 'no_post';
