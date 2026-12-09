@@ -34296,14 +34296,14 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _runtime_config__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ./runtime-config */ "../../packages/tg-core/src/utils/runtime-config.ts");
 
 /**
- * The client's own Telegram channel (owner 2026-12-07). CMS `clientChannels` is the single source of truth;
- * `clients.channelLink` is retired. Read once at boot from CMS `GET /client-channels/active/:clientId`
- * (username + id only), right after the runtime config. No polling.
+ * The client's own Telegram channel (owner 2026-12-07). CMS `clientChannels` is the single source of truth.
+ * `clients.channelLink` is removed (owner 2026-12-09) and never read. Read once at boot from CMS
+ * `GET /client-channels/active/:clientId` (username + id only), right after the runtime config. No polling.
  *
  * env after boot:
  *   - clientChannelUsername / clientChannelId set: CMS answered with an active channel.
  *   - set to '': CMS answered and the client has no active channel (omit the channel line).
- *   - unset: CMS could not be asked; fall back to the legacy channelLink while it still exists.
+ *   - unset: CMS could not be asked; omit the channel line (never a retired channel).
  */
 const CLIENT_CHANNEL_USERNAME_ENV = 'clientChannelUsername';
 const CLIENT_CHANNEL_ID_ENV = 'clientChannelId';
@@ -34313,13 +34313,12 @@ function cleanUsername(value) {
         return null;
     return text;
 }
-/** The channel username for message text, without '@'; null means: leave the channel line out. */
+/**
+ * The channel username for message text, from CMS clientChannels only, without '@'.
+ * null means: leave the channel line out (no active channel, or CMS could not be asked at boot).
+ */
 function clientChannelUsername(env = process.env) {
-    const fromCms = env[CLIENT_CHANNEL_USERNAME_ENV];
-    if (fromCms !== undefined)
-        return cleanUsername(fromCms);
-    // TODO(PENDING-WORK PC2): drop this fallback once clients.channelLink is $unset on every client doc.
-    return cleanUsername(env.channelLink);
+    return cleanUsername(env[CLIENT_CHANNEL_USERNAME_ENV]);
 }
 /**
  * One try per runtime config base (tgcms first). Sets the env keys on an answer; leaves them unset when no base
@@ -66429,8 +66428,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "fa4fb06abd7498b84ccf54a8380b66717839afd0" : 0;
-    const builtAt =  true ? "2026-12-08T17:38:49.877Z" : 0;
+    const sha =  true ? "12ecd655163098bb4fe94dff8a6006dc44d4e321" : 0;
+    const builtAt =  true ? "2026-12-09T03:05:25.397Z" : 0;
     return { sha, builtAt };
 }
 
@@ -88221,15 +88220,17 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
 /* harmony import */ var _telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../telegram/flood-safe-send */ "./src/telegram/flood-safe-send.ts");
 /* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
-/* harmony import */ var _tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! @tg/core/state/state-redis */ "../../packages/tg-core/src/state/state-redis.ts");
-/* harmony import */ var _generate_greeting__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ./generate-greeting */ "./src/greetings/generate-greeting.ts");
-/* harmony import */ var _jobs_delayed__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ../jobs/delayed */ "./src/jobs/delayed.ts");
-/* harmony import */ var _outbound_send_executor__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ../outbound/send-executor */ "./src/outbound/send-executor.ts");
-/* harmony import */ var _policies_send_policy__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../policies/send-policy */ "./src/policies/send-policy.ts");
-/* harmony import */ var _outbound_flood_gate__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../outbound/flood-gate */ "./src/outbound/flood-gate.ts");
-/* harmony import */ var _outbound_hot_account__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../outbound/hot-account */ "./src/outbound/hot-account.ts");
-/* harmony import */ var _conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../conversation/state/chat-moments */ "./src/conversation/state/chat-moments.ts");
-/* harmony import */ var _replier_human_typing__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../replier/human-typing */ "./src/replier/human-typing.ts");
+/* harmony import */ var _tg_core_utils_client_channel__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! @tg/core/utils/client-channel */ "../../packages/tg-core/src/utils/client-channel.ts");
+/* harmony import */ var _tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! @tg/core/state/state-redis */ "../../packages/tg-core/src/state/state-redis.ts");
+/* harmony import */ var _generate_greeting__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ./generate-greeting */ "./src/greetings/generate-greeting.ts");
+/* harmony import */ var _jobs_delayed__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ../jobs/delayed */ "./src/jobs/delayed.ts");
+/* harmony import */ var _outbound_send_executor__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../outbound/send-executor */ "./src/outbound/send-executor.ts");
+/* harmony import */ var _policies_send_policy__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../policies/send-policy */ "./src/policies/send-policy.ts");
+/* harmony import */ var _outbound_flood_gate__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../outbound/flood-gate */ "./src/outbound/flood-gate.ts");
+/* harmony import */ var _outbound_hot_account__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../outbound/hot-account */ "./src/outbound/hot-account.ts");
+/* harmony import */ var _conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../conversation/state/chat-moments */ "./src/conversation/state/chat-moments.ts");
+/* harmony import */ var _replier_human_typing__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ../replier/human-typing */ "./src/replier/human-typing.ts");
+
 
 
 
@@ -88271,10 +88272,10 @@ const GREETED_TTL_SECONDS = 12 * 60 * 60;
 /** Greeting rate window (10/10 min, 30/h) and the pending queue are both kept for 1 h. */
 const GREETING_STATE_TTL_MS = 60 * 60 * 1000;
 function greetedKey(chatId) {
-    return (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_8__.stateKey)("tgaut::greeted", process.env.clientId, chatId);
+    return (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_9__.stateKey)("tgaut::greeted", process.env.clientId, chatId);
 }
-const greetingRateMirror = new _tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_8__.RedisTimeWindow(() => (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_8__.stateKey)("tgaut::greetrate", (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_8__.currentMobile)()), GREETING_STATE_TTL_MS, "tgaut.greetrate");
-const greetingQueueMirror = new _tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_8__.RedisHash(() => (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_8__.stateKey)("tgaut::greetq", (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_8__.currentMobile)()), GREETING_STATE_TTL_MS, "tgaut.greetq");
+const greetingRateMirror = new _tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_9__.RedisTimeWindow(() => (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_9__.stateKey)("tgaut::greetrate", (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_9__.currentMobile)()), GREETING_STATE_TTL_MS, "tgaut.greetrate");
+const greetingQueueMirror = new _tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_9__.RedisHash(() => (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_9__.stateKey)("tgaut::greetq", (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_9__.currentMobile)()), GREETING_STATE_TTL_MS, "tgaut.greetq");
 let greetingClientResolver = null;
 /** Queue items restored after a restart have no client object: the app supplies the live one here. */
 function setGreetingClientResolver(resolver) {
@@ -88288,7 +88289,7 @@ async function claimGreeting(chatId) {
     const key = greetedKey(chatId);
     if (!key)
         return "unavailable";
-    const result = await (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_8__.readState)("tgaut.greeted", async (redis) => (await redis.set(key, "1", "EX", GREETED_TTL_SECONDS, "NX")) === "OK" ? "claimed" : "already");
+    const result = await (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_9__.readState)("tgaut.greeted", async (redis) => (await redis.set(key, "1", "EX", GREETED_TTL_SECONDS, "NX")) === "OK" ? "claimed" : "already");
     return result ?? "unavailable";
 }
 /**
@@ -88299,14 +88300,14 @@ function releaseGreeting(chatId) {
     const key = greetedKey(chatId);
     if (!key)
         return;
-    void (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_8__.writeOnce)("tgaut.greeted release", (m) => { m.del(key); });
+    void (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_9__.writeOnce)("tgaut.greeted release", (m) => { m.del(key); });
 }
 /**
  * One greeting text: send-policy kind 'greetingText', protected (never skipped or delayed by the policy, on any account).
  * A refused chat is still not tried: the OutboundQueue rejects it and the send resolves with nothing (false here).
  */
 async function sendGreetingText(client, chatId, params, label) {
-    const { result } = await (0,_outbound_send_executor__WEBPACK_IMPORTED_MODULE_11__.sendWithPolicy)({ kind: 'greetingText', chatId, label, send: () => (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_6__.sendMessageWithTimeout)(client, chatId, params, { intent: 'greetingText' }) });
+    const { result } = await (0,_outbound_send_executor__WEBPACK_IMPORTED_MODULE_12__.sendWithPolicy)({ kind: 'greetingText', chatId, label, send: () => (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_6__.sendMessageWithTimeout)(client, chatId, params, { intent: 'greetingText' }) });
     return Boolean(result);
 }
 const GREETING_VOICE_CAPTION = "I'm not **Wearing Dress** Nw!🙈\n\nTake the **Demo** Babyy😚😚!!";
@@ -88317,15 +88318,15 @@ function greetingVoiceRecordId(chatId) {
 }
 /** Hot account: keep the voice note for the user's next message; the record falls due (expires) after the pending horizon. */
 function holdGreetingVoice(chatId, at, hot) {
-    const remaining = at + _policies_send_policy__WEBPACK_IMPORTED_MODULE_12__.SEND_POLICY.greetingVoicePendingMs - Date.now();
+    const remaining = at + _policies_send_policy__WEBPACK_IMPORTED_MODULE_13__.SEND_POLICY.greetingVoicePendingMs - Date.now();
     if (remaining <= 0)
         return;
     const args = { at, held: true, hot };
-    (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_10__.scheduleDelayed)(chatId, 'greetingVoice', args, remaining, greetingVoiceRecordId(chatId));
+    (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_11__.scheduleDelayed)(chatId, 'greetingVoice', args, remaining, greetingVoiceRecordId(chatId));
 }
 /** A greeting voice note is held for this chat's next message. */
 function hasHeldGreetingVoice(chatId) {
-    return Boolean(_jobs_delayed__WEBPACK_IMPORTED_MODULE_10__.delayedQueue.queue.get(greetingVoiceRecordId(chatId))?.args?.held);
+    return Boolean(_jobs_delayed__WEBPACK_IMPORTED_MODULE_11__.delayedQueue.queue.get(greetingVoiceRecordId(chatId))?.args?.held);
 }
 /**
  * The user wrote: send the chat's held greeting voice note (if any) once, through the replier behind the reply to that
@@ -88334,13 +88335,13 @@ function hasHeldGreetingVoice(chatId) {
  */
 async function sendHeldGreetingVoice(chatId) {
     const id = greetingVoiceRecordId(chatId);
-    const record = _jobs_delayed__WEBPACK_IMPORTED_MODULE_10__.delayedQueue.queue.get(id);
+    const record = _jobs_delayed__WEBPACK_IMPORTED_MODULE_11__.delayedQueue.queue.get(id);
     const args = record?.args;
     if (!args?.held)
         return;
-    (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_10__.cancelDelayed)(id);
+    (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_11__.cancelDelayed)(id);
     try {
-        await (0,_outbound_send_executor__WEBPACK_IMPORTED_MODULE_11__.sendHeldOnInbound)({
+        await (0,_outbound_send_executor__WEBPACK_IMPORTED_MODULE_12__.sendHeldOnInbound)({
             kind: 'greetingVoice', chatId, label: 'greeting-voice', plannedAt: args.at, queued: true,
             // Loaded on use: the replier module starts its own loop and timers (bundled anyway: promo-pic imports it).
             send: async () => (await Promise.resolve(/*! import() */).then(__webpack_require__.bind(__webpack_require__, /*! ../replier */ "./src/replier/index.ts"))).queueReply(chatId, GREETING_VOICE_CAPTION, { file: GREETING_VOICE_FILE, kind: 'answer', intent: 'greetingVoice' }),
@@ -88368,7 +88369,7 @@ async function GreetingsFromQueue(queueItem) {
             logger.log(`${firstName}: New user detected, sending welcome message...`);
             delivered = await handleNewUserDirect(client, chatId, firstName, msgsTotal);
         }
-        if (delivered === 0 && _outbound_flood_gate__WEBPACK_IMPORTED_MODULE_13__.floodGate.isRefused(chatId)) {
+        if (delivered === 0 && _outbound_flood_gate__WEBPACK_IMPORTED_MODULE_14__.floodGate.isRefused(chatId)) {
             // Nothing reached the user: not a greeting. The caller forgets the greeted marks, so the user's next message
             // (which lifts the refusal, inbound-event-router) gets a fresh greeting instead of `greeting-already-sent`.
             logger.warn(`${chatId}: greeting refused by Telegram (PEER_FLOOD), nothing delivered; not counted as greeted`);
@@ -88376,13 +88377,13 @@ async function GreetingsFromQueue(queueItem) {
         }
         // Delayed record (survives a restart): the intro voice note, timed by the send policy (free account), or held
         // for the user's next message (hot account).
-        const plan = (0,_outbound_send_executor__WEBPACK_IMPORTED_MODULE_11__.planSend)('greetingVoice', chatId, 'greeting-voice');
+        const plan = (0,_outbound_send_executor__WEBPACK_IMPORTED_MODULE_12__.planSend)('greetingVoice', chatId, 'greeting-voice');
         if (plan?.deferred) {
             holdGreetingVoice(chatId, plan.plannedAt, plan.deferred.reason);
         }
         else if (plan) {
             const args = { at: plan.plannedAt, delayMs: plan.delayMs };
-            (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_10__.scheduleDelayed)(chatId, 'greetingVoice', args, plan.delayMs, greetingVoiceRecordId(chatId));
+            (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_11__.scheduleDelayed)(chatId, 'greetingVoice', args, plan.delayMs, greetingVoiceRecordId(chatId));
         }
         return 'sent';
     }
@@ -88399,15 +88400,15 @@ async function GreetingsFromQueue(queueItem) {
 async function runGreetingVoice(client, chatId, args = {}) {
     if (args.held) {
         const now = Date.now();
-        (0,_outbound_send_executor__WEBPACK_IMPORTED_MODULE_11__.logSendPolicy)({
+        (0,_outbound_send_executor__WEBPACK_IMPORTED_MODULE_12__.logSendPolicy)({
             kind: 'greetingVoice', chatId, decision: 'skip', reason: 'expired: the user did not write', outcome: 'skipped',
-            hotReason: _outbound_hot_account__WEBPACK_IMPORTED_MODULE_14__.hotAccount.view(now).reason || 'free', arm: undefined, now, label: 'greeting-voice',
+            hotReason: _outbound_hot_account__WEBPACK_IMPORTED_MODULE_15__.hotAccount.view(now).reason || 'free', arm: undefined, now, label: 'greeting-voice',
             extra: args.at !== undefined ? { sinceGreetingMs: now - args.at } : undefined,
         });
         return;
     }
     try {
-        const r = await (0,_outbound_send_executor__WEBPACK_IMPORTED_MODULE_11__.sendWithPolicy)({
+        const r = await (0,_outbound_send_executor__WEBPACK_IMPORTED_MODULE_12__.sendWithPolicy)({
             kind: 'greetingVoice', chatId, label: 'greeting-voice', scheduledAt: args.at, plannedArm: args.arm, plannedDelayMs: args.delayMs, queued: true,
             send: () => sendVoiceNoteDirect(client, chatId),
         });
@@ -88438,14 +88439,14 @@ async function handleExistingUserDirect(client, chatId, firstName) {
     const demoPrices = `<b>DEMO</b> Nude pics: <b>25₹</b>\n<b>DEMO</b> Video Call: <b>50₹</b>\n<b>DEMO</b> Voice Call: <b>40₹</b>`;
     const payLink = `<b>My Website 👉🏻 <a href='https://${process.env.link}'>PaidGirl/${process.env.name?.split(" ")[0] || "Unknown"}</a></b>`;
     const message = `Hii ${firstName}...!!\n\n${payLink}`;
-    await (0,_replier_human_typing__WEBPACK_IMPORTED_MODULE_16__.showHumanTyping)(client, chatId, 5000);
+    await (0,_replier_human_typing__WEBPACK_IMPORTED_MODULE_17__.showHumanTyping)(client, chatId, 5000);
     let delivered = Number(await sendGreetingText(client, chatId, {
         message,
         parseMode: 'html'
     }, 'greeting-existing'));
     await new Promise(resolve => setTimeout(resolve, DELAYS.DEMO_PRICES));
     const secondMessage = `${demoPrices}\n\n${_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_0__.getPynw()}`;
-    await (0,_replier_human_typing__WEBPACK_IMPORTED_MODULE_16__.showHumanTyping)(client, chatId, 6);
+    await (0,_replier_human_typing__WEBPACK_IMPORTED_MODULE_17__.showHumanTyping)(client, chatId, 6);
     delivered += Number(await sendGreetingText(client, chatId, {
         message: secondMessage,
         parseMode: 'html'
@@ -88457,12 +88458,16 @@ async function handleNewUserDirect(client, chatId, firstName, totalMsgs) {
     if (totalMsgs < MESSAGE_LIMITS.MIN_MSGS_FOR_DEMO) {
         // Previous sales-first composition retained for quick rollback/reference:
         // const greeting = `Hii  **${firstName}${standardMessages.getNameGreet()}${generateRandomGreeting()}`;
-        const greeting = (0,_generate_greeting__WEBPACK_IMPORTED_MODULE_9__.generateRandomGreeting)();
-        await (0,_replier_human_typing__WEBPACK_IMPORTED_MODULE_16__.showHumanTyping)(client, chatId, 10000);
+        const greeting = (0,_generate_greeting__WEBPACK_IMPORTED_MODULE_10__.generateRandomGreeting)();
+        await (0,_replier_human_typing__WEBPACK_IMPORTED_MODULE_17__.showHumanTyping)(client, chatId, 10000);
         let delivered = Number(await sendGreetingText(client, chatId, { message: greeting, linkPreview: true }, 'greeting'));
         await new Promise(resolve => setTimeout(resolve, DELAYS.CHANNEL_LINKS));
-        await (0,_replier_human_typing__WEBPACK_IMPORTED_MODULE_16__.showHumanTyping)(client, chatId, 5000);
-        const channelLinks = `<b>My Links👇🏻:</b>\n\n<b>My Website 👉🏻 <a href='https://${process.env.link}'>PaidGirl/${process.env.name?.split(" ")[0] || "Unknown"}</a></b>\n\nhttps://${process.env.link}`; //\n<b>JOIN 👉🏻 @${process.env.channelLink}</b>`;
+        await (0,_replier_human_typing__WEBPACK_IMPORTED_MODULE_17__.showHumanTyping)(client, chatId, 5000);
+        // JOIN line (owner 2026-12-09): the client's active channel from CMS clientChannels; left out when there is
+        // none or CMS could not be asked at boot.
+        const channel = (0,_tg_core_utils_client_channel__WEBPACK_IMPORTED_MODULE_8__.clientChannelUsername)();
+        const joinLine = channel ? `\n<b>JOIN 👉🏻 @${channel}</b>` : '';
+        const channelLinks = `<b>My Links👇🏻:</b>\n\n<b>My Website 👉🏻 <a href='https://${process.env.link}'>PaidGirl/${process.env.name?.split(" ")[0] || "Unknown"}</a></b>\n\nhttps://${process.env.link}${joinLine}`;
         delivered += Number(await sendGreetingText(client, chatId, { message: channelLinks, linkPreview: true, parseMode: 'html' }, 'greeting-links'));
         return delivered;
     }
@@ -88470,7 +88475,7 @@ async function handleNewUserDirect(client, chatId, firstName, totalMsgs) {
         const demoPrices = `• <b>DEMO</b> Nude pics: <b>25₹</b>\n• <b>DEMO</b> Video Call: <b>50₹</b>\n• <b>DEMO</b> Voice Call: <b>40₹</b>`;
         const payLink = `<b>Pay on My Website 👇 <a href='https://${process.env.link}'>PaidGirl/${process.env.name?.split(" ")[0] || "Unknown"}</a></b>\n\nhttps://${process.env.link}`;
         const message = `${demoPrices}\n\n\n${payLink}\n\n${_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_0__.getPynw()}`;
-        await (0,_replier_human_typing__WEBPACK_IMPORTED_MODULE_16__.showHumanTyping)(client, chatId, 3000);
+        await (0,_replier_human_typing__WEBPACK_IMPORTED_MODULE_17__.showHumanTyping)(client, chatId, 3000);
         return Number(await sendGreetingText(client, chatId, {
             message,
             parseMode: 'html'
@@ -88587,12 +88592,12 @@ class NewUserRateLimiter {
             if (outcome === 'refused') {
                 // Not greeted: forget the 20-min 'greeting' moment (event-print) and the 12 h claims, so the user's next
                 // message is answered with a fresh greeting. It still counts against the greeting rate window below.
-                (0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_15__.clearMoments)(chatId, 'greeting');
+                (0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_16__.clearMoments)(chatId, 'greeting');
                 if (claim === "claimed")
                     releaseGreeting(chatId);
-                (0,_outbound_send_executor__WEBPACK_IMPORTED_MODULE_11__.logSendPolicy)({
+                (0,_outbound_send_executor__WEBPACK_IMPORTED_MODULE_12__.logSendPolicy)({
                     kind: 'greetingText', chatId, decision: 'sendNow', reason: 'greeting refused, not counted as greeted', outcome: 'refused',
-                    hotReason: _outbound_hot_account__WEBPACK_IMPORTED_MODULE_14__.hotAccount.view(now).reason, arm: undefined, now,
+                    hotReason: _outbound_hot_account__WEBPACK_IMPORTED_MODULE_15__.hotAccount.view(now).reason, arm: undefined, now,
                 });
             }
             else {
