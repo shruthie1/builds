@@ -27822,14 +27822,14 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _runtime_config__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ./runtime-config */ "../../packages/tg-core/src/utils/runtime-config.ts");
 
 /**
- * The client's own Telegram channel (owner 2026-12-07). CMS `clientChannels` is the single source of truth;
- * `clients.channelLink` is retired. Read once at boot from CMS `GET /client-channels/active/:clientId`
- * (username + id only), right after the runtime config. No polling.
+ * The client's own Telegram channel (owner 2026-12-07). CMS `clientChannels` is the single source of truth.
+ * `clients.channelLink` is removed (owner 2026-12-09) and never read. Read once at boot from CMS
+ * `GET /client-channels/active/:clientId` (username + id only), right after the runtime config. No polling.
  *
  * env after boot:
  *   - clientChannelUsername / clientChannelId set: CMS answered with an active channel.
  *   - set to '': CMS answered and the client has no active channel (omit the channel line).
- *   - unset: CMS could not be asked; fall back to the legacy channelLink while it still exists.
+ *   - unset: CMS could not be asked; omit the channel line (never a retired channel).
  */
 const CLIENT_CHANNEL_USERNAME_ENV = 'clientChannelUsername';
 const CLIENT_CHANNEL_ID_ENV = 'clientChannelId';
@@ -27839,13 +27839,12 @@ function cleanUsername(value) {
         return null;
     return text;
 }
-/** The channel username for message text, without '@'; null means: leave the channel line out. */
+/**
+ * The channel username for message text, from CMS clientChannels only, without '@'.
+ * null means: leave the channel line out (no active channel, or CMS could not be asked at boot).
+ */
 function clientChannelUsername(env = process.env) {
-    const fromCms = env[CLIENT_CHANNEL_USERNAME_ENV];
-    if (fromCms !== undefined)
-        return cleanUsername(fromCms);
-    // TODO(PENDING-WORK PC2): drop this fallback once clients.channelLink is $unset on every client doc.
-    return cleanUsername(env.channelLink);
+    return cleanUsername(env[CLIENT_CHANNEL_USERNAME_ENV]);
 }
 /**
  * One try per runtime config base (tgcms first). Sets the env keys on an answer; leaves them unset when no base
@@ -55656,8 +55655,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "fa4fb06abd7498b84ccf54a8380b66717839afd0" : 0;
-    const builtAt =  true ? "2026-12-08T17:38:47.875Z" : 0;
+    const sha =  true ? "12ecd655163098bb4fe94dff8a6006dc44d4e321" : 0;
+    const builtAt =  true ? "2026-12-09T03:05:20.460Z" : 0;
     return { sha, builtAt };
 }
 
