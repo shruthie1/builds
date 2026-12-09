@@ -28058,7 +28058,7 @@ let ClientService = ClientService_1 = class ClientService {
     async findAllMasked() {
         const clients = await this.findAll();
         return clients.map((client) => {
-            const { session, mobile, password, degraded, swapRetry, deadMain, swapLease, swappedAt, sessionChangedAt, channelLink, ...maskedClient } = client;
+            const { session, mobile, password, degraded, swapRetry, deadMain, swapLease, swappedAt, sessionChangedAt, ...maskedClient } = client;
             return maskedClient;
         });
     }
@@ -28088,7 +28088,7 @@ let ClientService = ClientService_1 = class ClientService {
     }
     async findOneMasked(clientId) {
         const client = await this.findOne(clientId, true);
-        const { session, mobile, password, degraded, swapRetry, deadMain, swapLease, swappedAt, sessionChangedAt, channelLink, ...maskedClient } = client;
+        const { session, mobile, password, degraded, swapRetry, deadMain, swapLease, swappedAt, sessionChangedAt, ...maskedClient } = client;
         return maskedClient;
     }
     async findAllObject() {
@@ -28101,7 +28101,7 @@ let ClientService = ClientService_1 = class ClientService {
     async findAllMaskedObject(query) {
         const filteredClients = query ? await this.search(query) : await this.findAll();
         return filteredClients.reduce((acc, client) => {
-            const { session, mobile, password, degraded, swapRetry, deadMain, swapLease, swappedAt, sessionChangedAt, channelLink, ...maskedClient } = client;
+            const { session, mobile, password, degraded, swapRetry, deadMain, swapLease, swappedAt, sessionChangedAt, ...maskedClient } = client;
             acc[client.clientId] = { clientId: client.clientId, ...maskedClient };
             return acc;
         }, {});
