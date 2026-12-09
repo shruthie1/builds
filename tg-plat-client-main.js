@@ -59106,6 +59106,8 @@ const HEDGE_GROUP_SIZE = 3;
 /** The secondary Gemini step (gemini-2.5-flash-lite by default; GEMINI2_VISION_MODEL=off drops it). */
 const SECONDARY_GEMINI = 'gemini2';
 const TEXT_ONLY = new Set(['rapidapi', 'ocr-space']);
+/** Image models that run only after the text readers (providers/index.ts LAST_RESORT_PROVIDER_ORDER). */
+const LAST_RESORT = new Set(_providers__WEBPACK_IMPORTED_MODULE_3__.LAST_RESORT_PROVIDER_ORDER);
 /** rulesApplied tag (and VisionResult.transactionList) for a payment History list judged `unclear`. */
 const TRANSACTION_LIST_RULE = 'CAT-transaction-list';
 const R12_CONFIDENCE_THRESHOLD = 0.4;
@@ -59214,6 +59216,12 @@ async function runChain(image, opts) {
             else
                 logger.warn(`[vision] unknown provider in VISION_PROVIDERS: ${name}`);
         }
+        // last-resort links ride after the configured chain, whatever VISION_PROVIDERS says (stage 3 below)
+        for (const name of _providers__WEBPACK_IMPORTED_MODULE_3__.LAST_RESORT_PROVIDER_ORDER) {
+            const p = registry.get(name);
+            if (p && !providers.includes(p))
+                providers.push(p);
+        }
     }
     // 1. pre-check (R01-R05)
     const minWords = Number(env.VISION_MIN_WORDS) > 0 ? Number(env.VISION_MIN_WORDS) : 5;
@@ -59308,7 +59316,7 @@ async function runChain(image, opts) {
     // OCR-grade read may no longer turn that screen into a payment (ramya1-7519451583-26543, 2026-12-04: a keypad screen,
     // rapidapi read a keypad digit as Rs 7). Owner approved 2026-12-07.
     let imageNotPayment = false;
-    const primaryIndex = providers.findIndex((p) => !TEXT_ONLY.has(p.name));
+    const primaryIndex = providers.findIndex((p) => !TEXT_ONLY.has(p.name) && !LAST_RESORT.has(p.name));
     const ownUpiIds = () => {
         try {
             const v = typeof opts.ownUpiIds === 'function' ? opts.ownUpiIds() : opts.ownUpiIds;
@@ -59327,7 +59335,10 @@ async function runChain(image, opts) {
     };
     const attempt = async (i, parent) => {
         const provider = providers[i];
-        const remaining = primaryOnly ? 0 : providers.length - i - 1;
+        // providers still to come in the same tier: last-resort links never count for the configured chain, so its last
+        // step decides exactly as it did before they were added (a low-confidence read there is still the final answer)
+        const tier = LAST_RESORT.has(provider.name);
+        const remaining = primaryOnly ? 0 : providers.slice(i + 1).filter((p) => LAST_RESORT.has(p.name) === tier).length;
         const isPrimary = i === primaryIndex;
         const t0 = clock();
         let model = '';
@@ -59594,8 +59605,9 @@ async function runChain(image, opts) {
             totalLatencyMs: clock() - started, fallbackUsed: win.index > 0,
         };
     };
-    const imageModels = providers.map((_, k) => k).filter((k) => !TEXT_ONLY.has(providers[k].name));
+    const imageModels = providers.map((_, k) => k).filter((k) => !TEXT_ONLY.has(providers[k].name) && !LAST_RESORT.has(providers[k].name));
     const textReaders = providers.map((_, k) => k).filter((k) => TEXT_ONLY.has(providers[k].name));
+    const lastResort = providers.map((_, k) => k).filter((k) => LAST_RESORT.has(providers[k].name));
     // Stage 1: image-model panel. The primary plus its hedged peers, then every further image model one at a time (the
     // deadline guard in runGroup is the only stop). After a no-text pre-check only the primary runs.
     let next = 0;
@@ -59630,6 +59642,13 @@ async function runChain(image, opts) {
     }
     // Stage 2: text readers (OCR-grade amounts, last resort), in order.
     for (const k of primaryOnly && imageModels.length > 0 ? [] : textReaders) {
+        const { win } = await runGroup([k]);
+        if (win)
+            return succeed(win);
+    }
+    // Stage 3: last-resort image models (owner 2026-12-08), only when every stage above found no winner. Same gates as
+    // any fallback image model: accept-only, and skipped like the rest after a no-text pre-check the primary judged.
+    for (const k of primaryOnly ? [] : lastResort) {
         const { win } = await runGroup([k]);
         if (win)
             return succeed(win);
@@ -59725,6 +59744,9 @@ const DEFAULT_BUDGETS_MS = {
     nvidia: 15000,
     rapidapi: 15000,
     'ocr-space': 15000,
+    // last-resort link (providers/index.ts LAST_RESORT_PROVIDER_ORDER), same budget as its sibling. Not counted in the
+    // deadline sum above: it runs on what is left, so it helps when earlier steps fail fast (503s), not after timeouts.
+    nvidia2: 15000,
 };
 const DEFAULT_BUDGET_MS = 30000;
 /** V2:R07b: Gemma outer budget covers two sequential 15 s models (inner spec is 35 s). */
@@ -60677,11 +60699,13 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   GEMMA_MODELS: () => (/* reexport safe */ _providers_gemma__WEBPACK_IMPORTED_MODULE_15__.GEMMA_MODELS),
 /* harmony export */   GEMMA_R07B_BUDGET_MS: () => (/* reexport safe */ _chain_config__WEBPACK_IMPORTED_MODULE_24__.GEMMA_R07B_BUDGET_MS),
 /* harmony export */   GENERATION_CONFIG: () => (/* reexport safe */ _contract_prompt__WEBPACK_IMPORTED_MODULE_9__.GENERATION_CONFIG),
+/* harmony export */   LAST_RESORT_PROVIDER_ORDER: () => (/* reexport safe */ _providers__WEBPACK_IMPORTED_MODULE_21__.LAST_RESORT_PROVIDER_ORDER),
 /* harmony export */   MAX_PAYMENT_AMOUNT: () => (/* reexport safe */ _rules_amount__WEBPACK_IMPORTED_MODULE_1__.MAX_PAYMENT_AMOUNT),
 /* harmony export */   MIN_PAYMENT_AMOUNT: () => (/* reexport safe */ _rules_amount__WEBPACK_IMPORTED_MODULE_1__.MIN_PAYMENT_AMOUNT),
 /* harmony export */   MIN_PROVIDER_SLOT_MS: () => (/* reexport safe */ _chain_config__WEBPACK_IMPORTED_MODULE_24__.MIN_PROVIDER_SLOT_MS),
 /* harmony export */   NOOP_LOGGER: () => (/* reexport safe */ _transport_retry__WEBPACK_IMPORTED_MODULE_10__.NOOP_LOGGER),
 /* harmony export */   NO_RULES: () => (/* reexport safe */ _rules_v2__WEBPACK_IMPORTED_MODULE_0__.NO_RULES),
+/* harmony export */   NVIDIA2_MODEL: () => (/* reexport safe */ _providers__WEBPACK_IMPORTED_MODULE_21__.NVIDIA2_MODEL),
 /* harmony export */   NVIDIA_CAPACITY_RETRY_MS: () => (/* reexport safe */ _providers_nvidia__WEBPACK_IMPORTED_MODULE_17__.NVIDIA_CAPACITY_RETRY_MS),
 /* harmony export */   OPERATIONAL_CLASSES: () => (/* reexport safe */ _chain_outcome__WEBPACK_IMPORTED_MODULE_25__.OPERATIONAL_CLASSES),
 /* harmony export */   PAYMENT_APP_NAME: () => (/* reexport safe */ _rules_payment_evidence__WEBPACK_IMPORTED_MODULE_22__.PAYMENT_APP_NAME),
@@ -61213,6 +61237,8 @@ async function postJson(fetchFn, url, headers, body, signal) {
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   DEFAULT_PROVIDER_ORDER: () => (/* binding */ DEFAULT_PROVIDER_ORDER),
+/* harmony export */   LAST_RESORT_PROVIDER_ORDER: () => (/* binding */ LAST_RESORT_PROVIDER_ORDER),
+/* harmony export */   NVIDIA2_MODEL: () => (/* binding */ NVIDIA2_MODEL),
 /* harmony export */   createProviders: () => (/* binding */ createProviders),
 /* harmony export */   getDefaultProviders: () => (/* binding */ getDefaultProviders),
 /* harmony export */   resetDefaultProviders: () => (/* binding */ resetDefaultProviders)
@@ -61245,6 +61271,17 @@ __webpack_require__.r(__webpack_exports__);
  */
 const DEFAULT_PROVIDER_ORDER = ['gemini', 'groq', 'gemma', 'gemini2', 'mistral', 'nvidia', 'rapidapi', 'ocr-space'];
 /**
+ * Last-resort image models (owner, 2026-12-08): appended after the whole chain above, text readers included, whatever
+ * VISION_PROVIDERS says, so they run only on a screenshot that today ends with no winner (all providers failed, or no
+ * amount verifiable). Same prompt, output contract and post-processing as their sibling; fallback authority only
+ * (accept, never reject). Rollback: git revert (no env flag).
+ * nvidia2 = nemotron-3.5-super-vl (on NVIDIA's GET /models 2026-12-08; synthetic receipt: every field right, 2.5 s).
+ * Left out after the same check: gemini-3.5-flash-lite (dropped the ₹ sign from its transcription, so rule R31 turned a
+ * ₹250 receipt into 50), mistral-small/medium (0 requests/min on our key), Groq (no vision model besides the qwen step).
+ */
+const LAST_RESORT_PROVIDER_ORDER = ['nvidia2'];
+const NVIDIA2_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
+/**
  * Every provider owns its key-pool STATE (cursor + benched keys), even when two read the same key strings (Gemma falls
  * back to GEMINI_API_KEYS when GEMMA_API_KEYS is unset). A 429 quota benches a key for up to an hour, and Gemma's or
  * gemini2's quota must never bench the primary Gemini.
@@ -61259,6 +61296,7 @@ function createProviders(deps = {}) {
         (0,_gemma__WEBPACK_IMPORTED_MODULE_1__.createGemmaProvider)(deps),
         (0,_rapidapi__WEBPACK_IMPORTED_MODULE_6__.createRapidapiProvider)(deps),
         (0,_ocr_space__WEBPACK_IMPORTED_MODULE_5__.createOcrSpaceProvider)(deps),
+        (0,_nvidia__WEBPACK_IMPORTED_MODULE_4__.createNvidiaProvider)({ ...deps, name: 'nvidia2', model: NVIDIA2_MODEL }),
     ];
     return new Map(providers.map((p) => [p.name, p]));
 }
@@ -61451,9 +61489,12 @@ const NVIDIA_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
 const NVIDIA_KEY_ENV = ['NVIDIA_API_KEYS', 'NVIDIA_API_KEY'];
 // nemotron-nano-12b-v2-vl reached end of life 2026-08-26 (HTTP 410). The omni model, thinking off, reads receipts in 8-11 s.
 const NVIDIA_DEFAULT_MODEL = 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning';
-/** Reasoning-capable omni model: thinking is switched off per request (measured 8-11 s vs 23-77 s with thinking). */
+/**
+ * Reasoning-capable models: thinking is switched off per request (omni measured 8-11 s vs 23-77 s with thinking; the
+ * last-resort super-vl timed out at 2 x 15 s with thinking on, 2026-12-08).
+ */
 function isNvidiaReasoningModel(model) {
-    return /nemotron-3-nano-omni/i.test(model);
+    return /nemotron-3-nano-omni|nemotron-3\.5-super-vl/i.test(model);
 }
 /** Drop any reasoning text that leaks into content (<think>...</think>, or a dangling closing tag). */
 function stripReasoning(text) {
@@ -61468,9 +61509,10 @@ const NVIDIA_CAPACITY_RETRY_MS = 3000;
 function createNvidiaProvider(opts = {}) {
     const innerTimeoutMs = opts.innerTimeoutMs ?? 15000; // omni model measured 7.7-11.5 s; equal to the 15 s outer budget (chain/config.ts)
     const fetchFn = (0,_http__WEBPACK_IMPORTED_MODULE_4__.defaultFetch)(opts);
-    const pool = new _transport_key_pool__WEBPACK_IMPORTED_MODULE_2__.EnvKeyPool({ name: 'nvidia', envNames: NVIDIA_KEY_ENV, strategy: 'round-robin', logger: opts.logger, now: opts.now, random: opts.random });
+    const name = opts.name ?? 'nvidia';
+    const pool = new _transport_key_pool__WEBPACK_IMPORTED_MODULE_2__.EnvKeyPool({ name, envNames: NVIDIA_KEY_ENV, strategy: 'round-robin', logger: opts.logger, now: opts.now, random: opts.random });
     return {
-        name: 'nvidia',
+        name,
         kind: 'llm',
         innerTimeoutMs,
         confidenceCap: 0.85,
@@ -61479,11 +61521,11 @@ function createNvidiaProvider(opts = {}) {
         async call(image, signal, v2Call) {
             const v2 = v2Call ?? opts.v2;
             const env = (0,_provider__WEBPACK_IMPORTED_MODULE_5__.envOf)(opts);
-            const model = env.NVIDIA_VISION_MODEL || NVIDIA_DEFAULT_MODEL;
+            const model = opts.model || env.NVIDIA_VISION_MODEL || NVIDIA_DEFAULT_MODEL;
             const prompt = (0,_contract_prompt__WEBPACK_IMPORTED_MODULE_0__.analysisPromptWithKeys)((0,_contract_schema__WEBPACK_IMPORTED_MODULE_1__.toKeysBlock)());
             const dataUrl = `data:${_provider__WEBPACK_IMPORTED_MODULE_5__.IMAGE_MIME};base64,${(0,_provider__WEBPACK_IMPORTED_MODULE_5__.toBase64)(image)}`;
             return (0,_transport_retry__WEBPACK_IMPORTED_MODULE_3__.runWithKeys)({
-                name: 'nvidia',
+                name,
                 pool: pool.get(env, v2),
                 keyEnvNames: NVIDIA_KEY_ENV,
                 timeoutMs: innerTimeoutMs,
@@ -66428,8 +66470,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "d7fb1d0498ad4247a4a5a4d2eb7c4a0849672a97" : 0;
-    const builtAt =  true ? "2026-12-09T04:20:52.798Z" : 0;
+    const sha =  true ? "26defa84a643e7aeb9c7cb45fcceefa9e1451c4e" : 0;
+    const builtAt =  true ? "2026-12-09T04:24:10.016Z" : 0;
     return { sha, builtAt };
 }
 
