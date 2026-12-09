@@ -26599,6 +26599,23 @@ async function clearChannelTtlOnOwner(input, username, deps) {
 
 /***/ },
 
+/***/ "./src/components/client-channels/client-channel-engage-outcome.ts"
+/*!*************************************************************************!*\
+  !*** ./src/components/client-channels/client-channel-engage-outcome.ts ***!
+  \*************************************************************************/
+(__unused_webpack_module, exports) {
+
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.newEngageOutcome = void 0;
+const newEngageOutcome = () => ({
+    channel: null, joined: false, reaction: null, reason: 'pending', post: null, confirmed: null, comment: 'off',
+});
+exports.newEngageOutcome = newEngageOutcome;
+
+
+/***/ },
+
 /***/ "./src/components/client-channels/client-channel-engagement.ts"
 /*!*********************************************************************!*\
   !*** ./src/components/client-channels/client-channel-engagement.ts ***!
@@ -26607,51 +26624,97 @@ async function clearChannelTtlOnOwner(input, username, deps) {
 
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.newEngageOutcome = void 0;
 exports.joinAndEngageWithClientChannel = joinAndEngageWithClientChannel;
 const telegram_1 = __webpack_require__(/*! telegram */ "telegram");
 const Helpers_1 = __webpack_require__(/*! telegram/Helpers */ "telegram/Helpers");
 const client_channel_reaction_1 = __webpack_require__(/*! ./client-channel-reaction */ "./src/components/client-channels/client-channel-reaction.ts");
-async function joinAndEngageWithClientChannel(client, channel, comments) {
+const client_channel_engage_outcome_1 = __webpack_require__(/*! ./client-channel-engage-outcome */ "./src/components/client-channels/client-channel-engage-outcome.ts");
+Object.defineProperty(exports, "newEngageOutcome", { enumerable: true, get: function () { return client_channel_engage_outcome_1.newEngageOutcome; } });
+function reactionConfirmed(result, msgId, emoji) {
+    const updates = result instanceof telegram_1.Api.Updates || result instanceof telegram_1.Api.UpdatesCombined ? result.updates
+        : result instanceof telegram_1.Api.UpdateShort ? [result.update] : [];
+    return updates.some((update) => update instanceof telegram_1.Api.UpdateMessageReactions && update.msgId === msgId
+        && update.reactions.results.some((r) => r.chosenOrder !== undefined
+            && r.reaction instanceof telegram_1.Api.ReactionEmoji && r.reaction.emoticon === emoji));
+}
+async function joinAndEngageWithClientChannel(client, channel, comments, outcome = (0, client_channel_engage_outcome_1.newEngageOutcome)()) {
+    outcome.channel = channel.username;
     const entity = await client.getEntity(channel.username);
-    if (!(entity instanceof telegram_1.Api.Channel) || entity.id.toString() !== channel.channelId.replace(/^-100/, ''))
-        return;
-    if (entity.left)
+    if (!(entity instanceof telegram_1.Api.Channel)) {
+        outcome.reason = 'not_channel';
+        return outcome;
+    }
+    if (entity.id.toString() !== channel.channelId.replace(/^-100/, '')) {
+        outcome.reason = 'id_mismatch';
+        return outcome;
+    }
+    if (entity.left) {
         await client.invoke(new telegram_1.Api.channels.JoinChannel({ channel: entity }));
+        outcome.joined = true;
+    }
     const full = await client.invoke(new telegram_1.Api.channels.GetFullChannel({ channel: entity }));
-    if (!(full.fullChat instanceof telegram_1.Api.ChannelFull))
-        return;
+    if (!(full.fullChat instanceof telegram_1.Api.ChannelFull)) {
+        outcome.reason = 'not_channel_full';
+        return outcome;
+    }
     const emoji = (0, client_channel_reaction_1.pickReaction)(full.fullChat.availableReactions);
+    if (!emoji)
+        outcome.reason = 'reactions_off';
     if (!emoji && !comments)
-        return;
+        return outcome;
     const messages = await client.getMessages(entity, { limit: 10 });
     const post = messages.find((message) => message instanceof telegram_1.Api.Message
         && message.post && !message.reactions?.results.some((reaction) => reaction.chosenOrder !== undefined));
+    if (emoji) {
+        outcome.reason = post ? outcome.reason
+            : messages.some((message) => message instanceof telegram_1.Api.Message && message.post) ? 'already_reacted' : 'no_post';
+    }
     if (post && emoji) {
-        await client.invoke(new telegram_1.Api.messages.SendReaction({
+        const sent = await client.invoke(new telegram_1.Api.messages.SendReaction({
             peer: entity, msgId: post.id, reaction: [new telegram_1.Api.ReactionEmoji({ emoticon: emoji })],
         }));
+        Object.assign(outcome, { reason: 'reacted', reaction: emoji, post: post.id, confirmed: reactionConfirmed(sent, post.id, emoji) });
     }
     const linkedId = full.fullChat.linkedChatId?.toString();
-    if (!comments || !linkedId)
-        return;
+    if (!comments)
+        return outcome;
+    if (!linkedId) {
+        outcome.comment = 'no_discussion';
+        return outcome;
+    }
     const latest = messages.filter((message) => message instanceof telegram_1.Api.Message && Boolean(message.post))
         .sort((a, b) => b.id - a.id)[0];
-    if (!latest || latest.id <= (comments.lastAttemptedPostId ?? 0)
-        || !latest.replies?.comments || latest.replies.channelId?.toString() !== linkedId)
-        return;
+    if (!latest) {
+        outcome.comment = 'no_post';
+        return outcome;
+    }
+    if (latest.id <= (comments.lastAttemptedPostId ?? 0)) {
+        outcome.comment = 'not_newer';
+        return outcome;
+    }
+    if (!latest.replies?.comments || latest.replies.channelId?.toString() !== linkedId) {
+        outcome.comment = 'no_comments';
+        return outcome;
+    }
     const discussion = await client.invoke(new telegram_1.Api.messages.GetDiscussionMessage({ peer: entity, msgId: latest.id }));
     const group = discussion.chats.find((chat) => chat instanceof telegram_1.Api.Channel && chat.id.toString() === linkedId);
     const thread = discussion.messages.filter((message) => message instanceof telegram_1.Api.Message
         && message.peerId instanceof telegram_1.Api.PeerChannel && message.peerId.channelId.toString() === linkedId)
         .sort((a, b) => a.id - b.id)[0];
     if (!group || !thread || !group.megagroup || group.broadcast || group.restricted
-        || (group.left && (group.joinToSend || group.joinRequest)))
-        return;
+        || (group.left && (group.joinToSend || group.joinRequest))) {
+        outcome.comment = 'no_group';
+        return outcome;
+    }
     const personal = group.bannedRights;
     const defaults = group.creator || group.adminRights ? undefined : group.defaultBannedRights;
     if (personal?.viewMessages || personal?.sendMessages || personal?.sendPlain
-        || defaults?.sendMessages || defaults?.sendPlain)
-        return;
+        || defaults?.sendMessages || defaults?.sendPlain) {
+        outcome.comment = 'no_rights';
+        return outcome;
+    }
+    outcome.comment = 'attempted';
     await comments.attempt(latest.id, latest.message ?? '', async (body) => {
         await client.invoke(new telegram_1.Api.messages.SendMessage({
             peer: group,
@@ -26660,6 +26723,7 @@ async function joinAndEngageWithClientChannel(client, channel, comments) {
             randomId: (0, Helpers_1.generateRandomLong)(), sendAs: new telegram_1.Api.InputPeerSelf(), noWebpage: true,
         }));
     });
+    return outcome;
 }
 
 
@@ -27298,6 +27362,7 @@ const pool_session_in_use_1 = __webpack_require__(/*! ../shared/pool-session-in-
 const logger_1 = __webpack_require__(/*! ../../utils/logger */ "./src/utils/logger.ts");
 const client_channel_schema_1 = __webpack_require__(/*! ./client-channel.schema */ "./src/components/client-channels/client-channel.schema.ts");
 const client_channel_engagement_1 = __webpack_require__(/*! ./client-channel-engagement */ "./src/components/client-channels/client-channel-engagement.ts");
+const client_channel_engage_outcome_1 = __webpack_require__(/*! ./client-channel-engage-outcome */ "./src/components/client-channels/client-channel-engage-outcome.ts");
 const client_channel_comment_state_schema_1 = __webpack_require__(/*! ./client-channel-comment-state.schema */ "./src/components/client-channels/client-channel-comment-state.schema.ts");
 const client_channel_posts_service_1 = __webpack_require__(/*! ./client-channel-posts.service */ "./src/components/client-channels/client-channel-posts.service.ts");
 const channel_live_facts_1 = __webpack_require__(/*! ../../utils/telegram-utils/channel-live-facts */ "./src/utils/telegram-utils/channel-live-facts.ts");
@@ -27314,17 +27379,19 @@ let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsServic
         this.logger = new logger_1.Logger(ClientChannelsService_1.name);
         this.running = false;
     }
-    async engageRandomChannel(client, userTgId) {
+    async engageRandomChannel(client, userTgId, outcome = (0, client_channel_engage_outcome_1.newEngageOutcome)()) {
         const [channel] = await this.model.aggregate([
             { $match: { status: 'active', channelId: { $type: 'string', $ne: '' }, username: { $type: 'string', $ne: '' } } },
             { $sample: { size: 1 } },
             { $project: { _id: 1, channelId: 1, username: 1 } },
         ]);
-        if (!channel)
-            return;
+        if (!channel) {
+            outcome.reason = 'no_channel';
+            return outcome;
+        }
         const stateId = `${userTgId}:${(0, channel_live_facts_1.normalizeTelegramChannelId)(channel.channelId)}`;
         const active = () => this.model.exists({ _id: channel._id, channelId: channel.channelId, status: 'active' });
-        await (0, client_channel_engagement_1.joinAndEngageWithClientChannel)(client, channel, {
+        return (0, client_channel_engagement_1.joinAndEngageWithClientChannel)(client, channel, {
             attempt: async (postId, postText, send) => {
                 if (!/^\d+$/.test(userTgId) || !await active())
                     return;
@@ -27353,7 +27420,7 @@ let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsServic
                     $or: [{ lastPublishedPostId: { $lt: postId } }, { lastPublishedPostId: null }],
                 }, { $set: { lastPublishedPostId: postId, lastPublishedAt: new Date() } });
             },
-        });
+        }, outcome);
     }
     async run(clientId) {
         if (this.running)
@@ -68590,6 +68657,7 @@ var __metadata = (this && this.__metadata) || function (k, v) {
 var AccountMaintenanceService_1;
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.AccountMaintenanceService = void 0;
+exports.engageLine = engageLine;
 const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
 const Helpers_1 = __webpack_require__(/*! telegram/Helpers */ "telegram/Helpers");
 const components_1 = __webpack_require__(/*! ../../components */ "./src/components/index.ts");
@@ -68599,6 +68667,16 @@ const channel_eligibility_1 = __webpack_require__(/*! ./channel-eligibility */ "
 const session_retire_guard_1 = __webpack_require__(/*! ../../components/shared/session-retire-guard */ "./src/components/shared/session-retire-guard.ts");
 const client_channels_service_1 = __webpack_require__(/*! ../../components/client-channels/client-channels.service */ "./src/components/client-channels/client-channels.service.ts");
 const client_channel_create_1 = __webpack_require__(/*! ../../components/client-channels/client-channel-create */ "./src/components/client-channels/client-channel-create.ts");
+const client_channel_engage_outcome_1 = __webpack_require__(/*! ../../components/client-channels/client-channel-engage-outcome */ "./src/components/client-channels/client-channel-engage-outcome.ts");
+function engageLine(o, mobile, reason = o.reason) {
+    const confirmed = o.confirmed === null ? '-' : o.confirmed ? 'yes' : 'no';
+    return `client-channel engage channel=${o.channel ?? '-'} acct=${String(mobile ?? '').slice(-4)} joined=${o.joined}`
+        + ` reaction=${o.reaction ?? 'none'} reason=${reason} post=${o.post ?? '-'} confirmed=${confirmed} comment=${o.comment}`;
+}
+function engageErrorCode(raw) {
+    const code = raw?.errorMessage ?? /\b[A-Z][A-Z0-9_]{3,}\b/.exec(raw?.message ?? '')?.[0] ?? String(raw?.message ?? 'unknown').split(/\s+/)[0];
+    return code.replace(/\s+/g, '_').slice(0, 60) || 'unknown';
+}
 const MAINTENANCE_DEAD_CODES = ['USER_DEACTIVATED_BAN', 'USER_DEACTIVATED', 'SESSION_REVOKED', 'AUTH_KEY_UNREGISTERED'];
 const DUPLICATE_DOC_OVERFETCH = 5;
 const MAINTENANCE_RETRY_BASE_MS = 3 * 60 * 60 * 1000;
@@ -68780,15 +68858,24 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
                 this.logger.warn(`Online status update failed for ${user.mobile}: ${(0, utils_1.parseError)(statusError, 'UpdateStatus', false).message}`);
             }
             await this.persistDiscoveredChannels(dialogs);
+            const outcome = (0, client_channel_engage_outcome_1.newEngageOutcome)();
             try {
-                await this.clientChannelsService.engageRandomChannel(manager.client, me.id.toString());
+                await this.clientChannelsService.engageRandomChannel(manager.client, me.id.toString(), outcome);
+                this.logger.log(engageLine(outcome, user.mobile));
             }
             catch (engagementError) {
                 const raw = engagementError;
                 const text = `${raw?.errorMessage ?? ''} ${raw?.message ?? ''}`;
-                if (MAINTENANCE_DEAD_CODES.some((code) => (0, session_retire_guard_1.containsToken)(text, code)))
+                const hidden = (0, session_retire_guard_1.containsToken)(text, 'USERNAME_NOT_OCCUPIED') || /No user has ".*" as username/.test(text);
+                const code = engageErrorCode(raw);
+                if (!hidden && MAINTENANCE_DEAD_CODES.some((token) => (0, session_retire_guard_1.containsToken)(text, token))) {
+                    this.logger.warn(engageLine(outcome, user.mobile, `error:${code}`));
                     throw engagementError;
-                this.logger.warn(`Client-channel engagement skipped: ${(0, utils_1.parseError)(engagementError, 'ClientChannelEngagement', false).message}`);
+                }
+                if (hidden)
+                    this.logger.log(engageLine(outcome, user.mobile, 'username_hidden'));
+                else
+                    this.logger.warn(`${engageLine(outcome, user.mobile, `error:${code}`)} detail=${(0, utils_1.parseError)(engagementError, 'ClientChannelEngagement', false).message}`);
             }
         }
         catch (error) {
