@@ -66428,8 +66428,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "12ecd655163098bb4fe94dff8a6006dc44d4e321" : 0;
-    const builtAt =  true ? "2026-12-09T03:05:25.397Z" : 0;
+    const sha =  true ? "d7fb1d0498ad4247a4a5a4d2eb7c4a0849672a97" : 0;
+    const builtAt =  true ? "2026-12-09T04:20:52.798Z" : 0;
     return { sha, builtAt };
 }
 
@@ -111170,6 +111170,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   rowPrintedMinute: () => (/* binding */ rowPrintedMinute),
 /* harmony export */   sameAmount: () => (/* binding */ sameAmount),
 /* harmony export */   samePayee: () => (/* binding */ samePayee),
+/* harmony export */   samePaymentAsWarning: () => (/* binding */ samePaymentAsWarning),
 /* harmony export */   sameUpiId: () => (/* binding */ sameUpiId),
 /* harmony export */   servedMinuteKey: () => (/* binding */ servedMinuteKey),
 /* harmony export */   utrOneDigitOff: () => (/* binding */ utrOneDigitOff)
@@ -111745,6 +111746,21 @@ function fraudGraceOpen(row, nowMs) {
     return Number.isFinite(opened) && nowMs - opened < FRAUD_GRACE_MS;
 }
 /**
+ * This screenshot shows the same payment as a fake warning's row: the History page the warning asked for, not a second
+ * fake (owner 2026-12-09: divya1 ₹350 paid to our id that was missing from /upi-ids, blocked as SECOND_FAKE when the user
+ * sent the History page). Same amount and the same UTR; when either side has no UTR, the same amount, payee and printed
+ * minute. A different receipt is still a second fake.
+ */
+function samePaymentAsWarning(facts, row) {
+    if (!sameAmount(row.amount, facts.amount))
+        return false;
+    const rowUtr = normalizeUtr(row.utr);
+    if (rowUtr && facts.utr)
+        return rowUtr === facts.utr;
+    const factsMinute = factsPrintedMinute(facts);
+    return factsMinute !== null && factsMinute === rowPrintedMinute(row) && samePayee(facts, row);
+}
+/**
  * An open fraud request whose 15-min deadline (ask.openedAt + FRAUD_GRACE_MS, both on the Mongo row) has passed and
  * that has not blocked the user yet: the block is due now (checked on the user's next touch, any persona).
  */
@@ -111980,7 +111996,17 @@ class PaymentFlow {
             this.note('fake_blocked', [...reasons, 'ALREADY_BLOCKED']);
             return;
         }
-        const secondFake = await session.fraudGraceOpen();
+        const graceRows = await session.fraudGraceRows();
+        // The same payment as the open warning (same UTR; with no UTR, same amount, payee and printed minute) is the page
+        // the warning asked for, not a second fake: the warning and its deadline stand (owner 2026-12-09, divya1 ₹350).
+        if (graceRows.length > 0 && graceRows.every((r) => (0,_decide__WEBPACK_IMPORTED_MODULE_0__.samePaymentAsWarning)(session.facts, r))) {
+            this.note('fraud_ask', [...reasons, 'SAME_PAYMENT_AS_WARNING']);
+            this.io.warn(`[payment-gate] ${chatId}: same payment as the open fake warning (${label}): the warning stands, not blocking now`);
+            await this.io.reply(this.pick(_messages__WEBPACK_IMPORTED_MODULE_3__.FRAUD_WARNING_OPEN_MESSAGES));
+            await this.io.notifyOps({ title: 'Not credited', summary: 'Same payment sent again while the fake warning is open; the 15-min deadline stands.', fields: [{ label: 'Reason', value: label, code: false }] });
+            return;
+        }
+        const secondFake = graceRows.length > 0;
         await session.openAsk('fraud', reasons);
         this.note('fraud_ask', reasons);
         if (secondFake) {
@@ -112546,8 +112572,12 @@ class GateSession {
     }
     /** An earlier fake/edited warning from this user (any persona) is still in its grace period. */
     async fraudGraceOpen() {
+        return (await this.fraudGraceRows()).length > 0;
+    }
+    /** The earlier fake/edited warnings of this user (any persona) still in their grace period. */
+    async fraudGraceRows() {
         const now = this.deps.now();
-        return (await this.openAsks()).some((r) => !this.isOwnRow(r) && (0,_decide__WEBPACK_IMPORTED_MODULE_3__.fraudGraceOpen)(r, now));
+        return (await this.openAsks()).filter((r) => !this.isOwnRow(r) && (0,_decide__WEBPACK_IMPORTED_MODULE_3__.fraudGraceOpen)(r, now));
     }
     /** The holds check() found, raised by flow.ts only after the credit rules accepted (history.ts PostRulesHolds). */
     postRulesHolds() {
