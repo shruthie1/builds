@@ -26397,6 +26397,21 @@ exports.ClientChannelCommentSchema = mongoose_1.SchemaFactory.createForClass(Cli
 
 /***/ },
 
+/***/ "./src/components/client-channels/client-channel-comments.config.ts"
+/*!**************************************************************************!*\
+  !*** ./src/components/client-channels/client-channel-comments.config.ts ***!
+  \**************************************************************************/
+(__unused_webpack_module, exports) {
+
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.clientChannelCommentsEnabled = void 0;
+const clientChannelCommentsEnabled = () => process.env.CLIENT_CHANNEL_COMMENTS_ENABLED?.trim().toLowerCase() === 'true';
+exports.clientChannelCommentsEnabled = clientChannelCommentsEnabled;
+
+
+/***/ },
+
 /***/ "./src/components/client-channels/client-channel-create.ts"
 /*!*****************************************************************!*\
   !*** ./src/components/client-channels/client-channel-create.ts ***!
@@ -26411,6 +26426,7 @@ exports.readChannelOwnerMobiles = readChannelOwnerMobiles;
 exports.ownerMobileForms = ownerMobileForms;
 exports.usernameVariants = usernameVariants;
 exports.eligibleOwners = eligibleOwners;
+exports.withOwnerSession = withOwnerSession;
 exports.createChannelOnOwner = createChannelOnOwner;
 exports.clearChannelTtlOnOwner = clearChannelTtlOnOwner;
 const mobile_utils_1 = __webpack_require__(/*! ../shared/mobile-utils */ "./src/components/shared/mobile-utils.ts");
@@ -26594,6 +26610,132 @@ async function clearChannelTtlOnOwner(input, username, deps) {
         const ttl = await clearTtlOrThrow(client, username);
         return { ok: true, before: ttl.before, after: ttl.after, ownerDefault };
     }, fail);
+}
+
+
+/***/ },
+
+/***/ "./src/components/client-channels/client-channel-discussion.ts"
+/*!*********************************************************************!*\
+  !*** ./src/components/client-channels/client-channel-discussion.ts ***!
+  \*********************************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.ensureDiscussionOnOwner = ensureDiscussionOnOwner;
+exports.discussionClient = discussionClient;
+const telegram_1 = __webpack_require__(/*! telegram */ "telegram");
+const big_integer_1 = __importDefault(__webpack_require__(/*! big-integer */ "big-integer"));
+const client_channel_create_1 = __webpack_require__(/*! ./client-channel-create */ "./src/components/client-channels/client-channel-create.ts");
+const client_channel_comments_config_1 = __webpack_require__(/*! ./client-channel-comments.config */ "./src/components/client-channels/client-channel-comments.config.ts");
+async function ensureDiscussionOnOwner(mobile, spec, deps) {
+    const fail = (stage, error) => ({ ok: false, stage, error });
+    return (0, client_channel_create_1.withOwnerSession)(mobile, deps, async (client, ctx) => {
+        const check = async () => {
+            if (ctx.leaseLost())
+                throw new Error('cms lease lost');
+            if ((0, client_channel_comments_config_1.clientChannelCommentsEnabled)())
+                throw new Error('disable automated comments before linking discussions');
+            if (!await spec.active())
+                throw new Error('client channel is no longer active');
+        };
+        ctx.stage = 'discussion_read';
+        await check();
+        let linked = await client.discussion.read(spec.username, spec.channelId);
+        if (linked && spec.group && linked.id !== spec.group.id)
+            throw new Error('a different discussion group is already linked');
+        let group = linked ?? spec.group;
+        if (!group) {
+            ctx.stage = 'discussion_create';
+            await check();
+            if (!await spec.claim())
+                throw new Error('group creation already attempted; reconcile its result before retrying');
+            group = await client.discussion.create(spec.title);
+        }
+        await spec.save(group);
+        ctx.stage = 'discussion_prepare';
+        await check();
+        await client.discussion.prepare(group, spec.channelId);
+        if (!linked) {
+            ctx.stage = 'discussion_link';
+            await check();
+            linked = await client.discussion.read(spec.username, spec.channelId);
+            if (linked && linked.id !== group.id)
+                throw new Error('a different discussion group is already linked');
+            if (!linked)
+                await client.discussion.link(spec.username, group);
+        }
+        ctx.stage = 'discussion_verify';
+        await check();
+        if ((await client.discussion.read(spec.username, spec.channelId))?.id !== group.id)
+            throw new Error('discussion link verification failed');
+        return { ok: true, groupId: group.id };
+    }, fail);
+}
+function discussionClient(client) {
+    const input = (g) => new telegram_1.Api.InputChannel({ channelId: (0, big_integer_1.default)(g.id), accessHash: (0, big_integer_1.default)(g.accessHash) });
+    const groupOf = (chat) => {
+        if (!chat.megagroup || chat.broadcast || !chat.accessHash)
+            throw new Error('discussion is not an accessible supergroup');
+        return { id: chat.id.toString(), accessHash: chat.accessHash.toString() };
+    };
+    return {
+        read: async (username, channelId) => {
+            const channel = await client.getEntity(username);
+            if (!(channel instanceof telegram_1.Api.Channel) || !channel.broadcast || !channel.creator
+                || channel.id.toString() !== channelId.replace(/^-100/, ''))
+                throw new Error('channel identity or ownership mismatch');
+            const full = await client.invoke(new telegram_1.Api.channels.GetFullChannel({ channel }));
+            if (!(full.fullChat instanceof telegram_1.Api.ChannelFull))
+                throw new Error('missing channel details');
+            const linked = full.fullChat.linkedChatId?.toString();
+            if (!linked)
+                return null;
+            const group = full.chats.find((c) => c instanceof telegram_1.Api.Channel && c.id.toString() === linked);
+            if (!group)
+                throw new Error('linked discussion group missing from channel details');
+            return groupOf(group);
+        },
+        create: async (title) => {
+            const result = await client.invoke(new telegram_1.Api.channels.CreateChannel({ title, about: 'Subscriber discussion and feedback.', megagroup: true }));
+            const group = 'chats' in result && result.chats.find((c) => c instanceof telegram_1.Api.Channel && Boolean(c.megagroup));
+            if (!group)
+                throw new Error('CreateChannel returned no discussion group');
+            return groupOf(group);
+        },
+        prepare: async (group, channelId) => {
+            const channel = input(group);
+            let full = await client.invoke(new telegram_1.Api.channels.GetFullChannel({ channel }));
+            if (!(full.fullChat instanceof telegram_1.Api.ChannelFull))
+                throw new Error('missing discussion details');
+            if (full.fullChat.linkedChatId && full.fullChat.linkedChatId.toString() !== channelId.replace(/^-100/, '')) {
+                throw new Error('discussion group is already linked to another channel');
+            }
+            const chat = full.chats.find((c) => c instanceof telegram_1.Api.Channel && c.id.toString() === group.id);
+            if (!chat?.creator || !chat.megagroup || chat.broadcast)
+                throw new Error('discussion ownership or type mismatch');
+            if (chat.defaultBannedRights?.sendMessages || chat.defaultBannedRights?.sendPlain)
+                throw new Error('discussion does not permit subscriber messages');
+            if (full.fullChat.hiddenPrehistory)
+                await client.invoke(new telegram_1.Api.channels.TogglePreHistoryHidden({ channel, enabled: false }));
+            if (full.fullChat.ttlPeriod)
+                await client.invoke(new telegram_1.Api.messages.SetHistoryTTL({
+                    peer: new telegram_1.Api.InputPeerChannel({ channelId: channel.channelId, accessHash: channel.accessHash }), period: 0,
+                }));
+            full = await client.invoke(new telegram_1.Api.channels.GetFullChannel({ channel }));
+            if (!(full.fullChat instanceof telegram_1.Api.ChannelFull) || full.fullChat.hiddenPrehistory || full.fullChat.ttlPeriod)
+                throw new Error('discussion settings verification failed');
+        },
+        link: async (username, group) => {
+            if (!await client.invoke(new telegram_1.Api.channels.SetDiscussionGroup({ broadcast: await client.getInputEntity(username), group: input(group) }))) {
+                throw new Error('SetDiscussionGroup returned false');
+            }
+        },
+    };
 }
 
 
@@ -27145,6 +27287,18 @@ __decorate([
     (0, mongoose_1.Prop)({ type: String, enum: ['availability', 'engagement'], default: null }),
     __metadata("design:type", String)
 ], ClientChannel.prototype, "lastPostKind", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ type: String, default: null }),
+    __metadata("design:type", String)
+], ClientChannel.prototype, "discussionGroupId", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ type: String, default: null }),
+    __metadata("design:type", String)
+], ClientChannel.prototype, "discussionGroupAccessHash", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ type: Date, default: null }),
+    __metadata("design:type", Date)
+], ClientChannel.prototype, "discussionCreationAttemptedAt", void 0);
 exports.ClientChannel = ClientChannel = __decorate([
     (0, mongoose_1.Schema)({ collection: exports.CLIENT_CHANNELS_COLLECTION, versionKey: false, timestamps: false })
 ], ClientChannel);
@@ -27206,6 +27360,7 @@ let ClientChannelsController = class ClientChannelsController {
             throw new common_1.ConflictException(out);
         return out;
     }
+    discussion(clientId) { return this.service.ensureDiscussion(clientId); }
     retirePending(clientId, body) {
         const reason = typeof body?.reason === 'string' && body.reason.trim() ? body.reason.trim().slice(0, 200) : 'operator retire-pending';
         return this.service.retirePending(clientId, reason);
@@ -27248,6 +27403,15 @@ __decorate([
     __metadata("design:paramtypes", [String]),
     __metadata("design:returntype", Promise)
 ], ClientChannelsController.prototype, "clearTtl", null);
+__decorate([
+    (0, common_1.Post)(':clientId/discussion'),
+    (0, common_1.HttpCode)(200),
+    (0, swagger_1.ApiOperation)({ summary: 'Create/reuse and link a subscriber discussion group; managed comments must be disabled.' }),
+    __param(0, (0, common_1.Param)('clientId')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String]),
+    __metadata("design:returntype", void 0)
+], ClientChannelsController.prototype, "discussion", null);
 __decorate([
     (0, common_1.Post)(':clientId/retire-pending'),
     (0, common_1.HttpCode)(200),
@@ -27362,6 +27526,7 @@ const pool_session_in_use_1 = __webpack_require__(/*! ../shared/pool-session-in-
 const logger_1 = __webpack_require__(/*! ../../utils/logger */ "./src/utils/logger.ts");
 const client_channel_schema_1 = __webpack_require__(/*! ./client-channel.schema */ "./src/components/client-channels/client-channel.schema.ts");
 const client_channel_engagement_1 = __webpack_require__(/*! ./client-channel-engagement */ "./src/components/client-channels/client-channel-engagement.ts");
+const client_channel_comments_config_1 = __webpack_require__(/*! ./client-channel-comments.config */ "./src/components/client-channels/client-channel-comments.config.ts");
 const client_channel_engage_outcome_1 = __webpack_require__(/*! ./client-channel-engage-outcome */ "./src/components/client-channels/client-channel-engage-outcome.ts");
 const client_channel_comment_state_schema_1 = __webpack_require__(/*! ./client-channel-comment-state.schema */ "./src/components/client-channels/client-channel-comment-state.schema.ts");
 const client_channel_posts_service_1 = __webpack_require__(/*! ./client-channel-posts.service */ "./src/components/client-channels/client-channel-posts.service.ts");
@@ -27391,9 +27556,9 @@ let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsServic
         }
         const stateId = `${userTgId}:${(0, channel_live_facts_1.normalizeTelegramChannelId)(channel.channelId)}`;
         const active = () => this.model.exists({ _id: channel._id, channelId: channel.channelId, status: 'active' });
-        return (0, client_channel_engagement_1.joinAndEngageWithClientChannel)(client, channel, {
+        return (0, client_channel_engagement_1.joinAndEngageWithClientChannel)(client, channel, (0, client_channel_comments_config_1.clientChannelCommentsEnabled)() ? {
             attempt: async (postId, postText, send) => {
-                if (!/^\d+$/.test(userTgId) || !await active())
+                if (!(0, client_channel_comments_config_1.clientChannelCommentsEnabled)() || !/^\d+$/.test(userTgId) || !await active())
                     return;
                 try {
                     const claim = await this.commentState.findOneAndUpdate({
@@ -27412,7 +27577,7 @@ let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsServic
                     throw error;
                 }
                 const body = await this.postText.generateTeamReply(postText);
-                if (!body || !await active())
+                if (!body || !(0, client_channel_comments_config_1.clientChannelCommentsEnabled)() || !await active())
                     return;
                 await send(body);
                 await this.commentState.updateOne({
@@ -27420,7 +27585,7 @@ let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsServic
                     $or: [{ lastPublishedPostId: { $lt: postId } }, { lastPublishedPostId: null }],
                 }, { $set: { lastPublishedPostId: postId, lastPublishedAt: new Date() } });
             },
-        }, outcome);
+        } : undefined, outcome);
     }
     async run(clientId) {
         if (this.running)
@@ -27522,6 +27687,43 @@ let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsServic
         const owner = doc.ownerMobile ? (0, monitor_util_1.maskMobile)(doc.ownerMobile) : null;
         this.logger.warn(`client-channel kind=pending_retired client=${clientId} owner=${owner} channelId=${doc.channelId ?? 'none'} reason=${reason}`);
         return { clientId, owner, channelId: doc.channelId ?? null, username: doc.username, retiredAt, reason };
+    }
+    async ensureDiscussion(clientId) {
+        if ((0, client_channel_comments_config_1.clientChannelCommentsEnabled)())
+            throw new common_1.ConflictException('Disable CLIENT_CHANNEL_COMMENTS_ENABLED before linking discussions');
+        if (this.running)
+            throw new common_1.ConflictException('a client-channel operation is in progress');
+        this.running = true;
+        try {
+            const doc = await this.model.findOne({ clientId, status: 'active' }).lean();
+            if (!doc?.ownerMobile || !doc.channelId || !doc.username)
+                throw new common_1.NotFoundException('No active owned channel');
+            if (Boolean(doc.discussionGroupId) !== Boolean(doc.discussionGroupAccessHash)) {
+                throw new common_1.ConflictException('Incomplete saved discussion identity; reconcile before retrying');
+            }
+            const persona = (await this.clientService.findAll()).find((c) => c.clientId === clientId);
+            const result = await this.bufferClientService.ensureOwnedDiscussion(doc.ownerMobile, {
+                username: doc.username, channelId: doc.channelId, title: `${persona?.name || clientId} Discussion`.slice(0, 128),
+                group: doc.discussionGroupId ? { id: doc.discussionGroupId, accessHash: doc.discussionGroupAccessHash } : null,
+                active: async () => !!await this.model.exists({ _id: doc._id, status: 'active', ownerMobile: doc.ownerMobile, channelId: doc.channelId }),
+                claim: async () => !!await this.model.findOneAndUpdate({
+                    _id: doc._id, status: 'active', discussionCreationAttemptedAt: null,
+                }, { $set: { discussionCreationAttemptedAt: new Date() } }, { new: true }).lean(),
+                save: async (group) => {
+                    const saved = await this.model.updateOne({ _id: doc._id }, { $set: {
+                            discussionGroupId: group.id, discussionGroupAccessHash: group.accessHash,
+                        } });
+                    if (saved.matchedCount !== 1)
+                        throw new Error('Could not save discussion identity');
+                },
+            });
+            if (!result.ok)
+                throw new common_1.ConflictException({ clientId, ...result });
+            return { clientId, ...result };
+        }
+        finally {
+            this.running = false;
+        }
     }
     async activeFor(clientId) {
         const doc = await this.model.findOne({ clientId, status: 'active' }, { _id: 0, username: 1, channelId: 1 }).lean().exec();
@@ -54324,6 +54526,7 @@ const pool_session_in_use_1 = __webpack_require__(/*! ./pool-session-in-use */ "
 const pool_authorizations_1 = __webpack_require__(/*! ./pool-authorizations */ "./src/components/shared/pool-authorizations.ts");
 const client_channel_create_1 = __webpack_require__(/*! ../client-channels/client-channel-create */ "./src/components/client-channels/client-channel-create.ts");
 const channel_owner_guard_1 = __webpack_require__(/*! ../client-channels/channel-owner-guard */ "./src/components/client-channels/channel-owner-guard.ts");
+const client_channel_discussion_1 = __webpack_require__(/*! ../client-channels/client-channel-discussion */ "./src/components/client-channels/client-channel-discussion.ts");
 const session_retire_guard_1 = __webpack_require__(/*! ./session-retire-guard */ "./src/components/shared/session-retire-guard.ts");
 const cms_pool_lease_1 = __webpack_require__(/*! ./cms-pool-lease */ "./src/components/shared/cms-pool-lease.ts");
 const auth_operations_1 = __webpack_require__(/*! ../Telegram/manager/auth-operations */ "./src/components/Telegram/manager/auth-operations.ts");
@@ -56279,6 +56482,9 @@ class BaseClientService {
         this.logger.log(`client-channel kind=clear_ttl mobile=${(0, monitor_util_1.maskMobile)(mobile)} channel=@${username} ${JSON.stringify(result)}`);
         return result;
     }
+    async ensureOwnedDiscussion(mobile, spec) {
+        return (0, client_channel_discussion_1.ensureDiscussionOnOwner)(mobile, spec, this.ownerChannelDeps());
+    }
     ownerChannelDeps() {
         return {
             findOwnerDoc: async (m) => {
@@ -56312,6 +56518,7 @@ class BaseClientService {
                     return c;
                 };
                 return {
+                    discussion: (0, client_channel_discussion_1.discussionClient)(client),
                     connect: () => client.connect(),
                     checkUsername: async (username) => Boolean(await client.invoke(new telegram_1.Api.channels.CheckUsername({ channel: new telegram_1.Api.InputChannelEmpty(), username }))),
                     createBroadcast: async (title) => {
