@@ -26397,21 +26397,6 @@ exports.ClientChannelCommentSchema = mongoose_1.SchemaFactory.createForClass(Cli
 
 /***/ },
 
-/***/ "./src/components/client-channels/client-channel-comments.config.ts"
-/*!**************************************************************************!*\
-  !*** ./src/components/client-channels/client-channel-comments.config.ts ***!
-  \**************************************************************************/
-(__unused_webpack_module, exports) {
-
-
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.clientChannelCommentsEnabled = void 0;
-const clientChannelCommentsEnabled = () => process.env.CLIENT_CHANNEL_COMMENTS_ENABLED?.trim().toLowerCase() === 'true';
-exports.clientChannelCommentsEnabled = clientChannelCommentsEnabled;
-
-
-/***/ },
-
 /***/ "./src/components/client-channels/client-channel-create.ts"
 /*!*****************************************************************!*\
   !*** ./src/components/client-channels/client-channel-create.ts ***!
@@ -26631,15 +26616,12 @@ exports.discussionClient = discussionClient;
 const telegram_1 = __webpack_require__(/*! telegram */ "telegram");
 const big_integer_1 = __importDefault(__webpack_require__(/*! big-integer */ "big-integer"));
 const client_channel_create_1 = __webpack_require__(/*! ./client-channel-create */ "./src/components/client-channels/client-channel-create.ts");
-const client_channel_comments_config_1 = __webpack_require__(/*! ./client-channel-comments.config */ "./src/components/client-channels/client-channel-comments.config.ts");
 async function ensureDiscussionOnOwner(mobile, spec, deps) {
     const fail = (stage, error) => ({ ok: false, stage, error });
     return (0, client_channel_create_1.withOwnerSession)(mobile, deps, async (client, ctx) => {
         const check = async () => {
             if (ctx.leaseLost())
                 throw new Error('cms lease lost');
-            if ((0, client_channel_comments_config_1.clientChannelCommentsEnabled)())
-                throw new Error('disable automated comments before linking discussions');
             if (!await spec.active())
                 throw new Error('client channel is no longer active');
         };
@@ -27406,7 +27388,7 @@ __decorate([
 __decorate([
     (0, common_1.Post)(':clientId/discussion'),
     (0, common_1.HttpCode)(200),
-    (0, swagger_1.ApiOperation)({ summary: 'Create/reuse and link a subscriber discussion group; managed comments must be disabled.' }),
+    (0, swagger_1.ApiOperation)({ summary: 'Create/reuse and link a subscriber discussion group.' }),
     __param(0, (0, common_1.Param)('clientId')),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [String]),
@@ -27526,7 +27508,6 @@ const pool_session_in_use_1 = __webpack_require__(/*! ../shared/pool-session-in-
 const logger_1 = __webpack_require__(/*! ../../utils/logger */ "./src/utils/logger.ts");
 const client_channel_schema_1 = __webpack_require__(/*! ./client-channel.schema */ "./src/components/client-channels/client-channel.schema.ts");
 const client_channel_engagement_1 = __webpack_require__(/*! ./client-channel-engagement */ "./src/components/client-channels/client-channel-engagement.ts");
-const client_channel_comments_config_1 = __webpack_require__(/*! ./client-channel-comments.config */ "./src/components/client-channels/client-channel-comments.config.ts");
 const client_channel_engage_outcome_1 = __webpack_require__(/*! ./client-channel-engage-outcome */ "./src/components/client-channels/client-channel-engage-outcome.ts");
 const client_channel_comment_state_schema_1 = __webpack_require__(/*! ./client-channel-comment-state.schema */ "./src/components/client-channels/client-channel-comment-state.schema.ts");
 const client_channel_posts_service_1 = __webpack_require__(/*! ./client-channel-posts.service */ "./src/components/client-channels/client-channel-posts.service.ts");
@@ -27556,9 +27537,9 @@ let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsServic
         }
         const stateId = `${userTgId}:${(0, channel_live_facts_1.normalizeTelegramChannelId)(channel.channelId)}`;
         const active = () => this.model.exists({ _id: channel._id, channelId: channel.channelId, status: 'active' });
-        return (0, client_channel_engagement_1.joinAndEngageWithClientChannel)(client, channel, (0, client_channel_comments_config_1.clientChannelCommentsEnabled)() ? {
+        return (0, client_channel_engagement_1.joinAndEngageWithClientChannel)(client, channel, {
             attempt: async (postId, postText, send) => {
-                if (!(0, client_channel_comments_config_1.clientChannelCommentsEnabled)() || !/^\d+$/.test(userTgId) || !await active())
+                if (!/^\d+$/.test(userTgId) || !await active())
                     return;
                 try {
                     const claim = await this.commentState.findOneAndUpdate({
@@ -27577,7 +27558,7 @@ let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsServic
                     throw error;
                 }
                 const body = await this.postText.generateTeamReply(postText);
-                if (!body || !(0, client_channel_comments_config_1.clientChannelCommentsEnabled)() || !await active())
+                if (!body || !await active())
                     return;
                 await send(body);
                 await this.commentState.updateOne({
@@ -27585,7 +27566,7 @@ let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsServic
                     $or: [{ lastPublishedPostId: { $lt: postId } }, { lastPublishedPostId: null }],
                 }, { $set: { lastPublishedPostId: postId, lastPublishedAt: new Date() } });
             },
-        } : undefined, outcome);
+        }, outcome);
     }
     async run(clientId) {
         if (this.running)
@@ -27689,8 +27670,6 @@ let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsServic
         return { clientId, owner, channelId: doc.channelId ?? null, username: doc.username, retiredAt, reason };
     }
     async ensureDiscussion(clientId) {
-        if ((0, client_channel_comments_config_1.clientChannelCommentsEnabled)())
-            throw new common_1.ConflictException('Disable CLIENT_CHANNEL_COMMENTS_ENABLED before linking discussions');
         if (this.running)
             throw new common_1.ConflictException('a client-channel operation is in progress');
         this.running = true;
