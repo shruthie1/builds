@@ -27013,7 +27013,7 @@ let ClientChannelPostsService = ClientChannelPostsService_1 = class ClientChanne
             return;
         const kind = channel.lastPostKind !== 'availability' && await this.isOnline(client.repl)
             ? 'availability' : 'engagement';
-        const text = await this.generate(keys, client.name, kind, channel.lastPostText);
+        const text = await this.generate(keys, client.name, kind, channel.lastPostText, channel.clientId);
         const post = formatClientChannelPost(text);
         if (kind === 'availability' && !await this.isOnline(client.repl))
             return;
@@ -27049,9 +27049,9 @@ let ClientChannelPostsService = ClientChannelPostsService_1 = class ClientChanne
             return false;
         }
     }
-    async generate(keys, name, kind, previous) {
+    async generate(keys, name, kind, previous, clientId) {
         const prompt = `${POST_PROMPT}\n\n${JSON.stringify({ persona: name, kind, previous: previous ?? '' })}`;
-        return this.generateText(keys, prompt);
+        return this.generateText(keys, prompt, 60_000, { clientId, kind });
     }
     async generateTeamReply(post) {
         if (!post.trim())
@@ -27067,10 +27067,12 @@ let ClientChannelPostsService = ClientChannelPostsService_1 = class ClientChanne
             return null;
         return body;
     }
-    async generateText(keys, prompt, budgetMs = 60_000) {
+    async generateText(keys, prompt, budgetMs = 60_000, postContext) {
         let retryAfterMs = 0;
         let invalid = false;
-        const deadline = Date.now() + budgetMs;
+        const generationStartedAt = Date.now();
+        const deadline = generationStartedAt + budgetMs;
+        let attempts = 0;
         for (const { provider, model, options } of POST_MODELS) {
             const pool = keys[provider];
             if (!pool.length)
@@ -27079,10 +27081,15 @@ let ClientChannelPostsService = ClientChannelPostsService_1 = class ClientChanne
             if (remaining <= 0)
                 break;
             const key = pool[keyIndex[provider]++ % pool.length];
+            const startedAt = Date.now();
+            const timeoutMs = Math.min(10_000, remaining);
+            let status = null;
+            let result = 'network_error';
+            attempts++;
             try {
                 const response = provider === 'gemini'
                     ? await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-                        method: 'POST', signal: AbortSignal.timeout(Math.min(10_000, remaining)),
+                        method: 'POST', signal: AbortSignal.timeout(timeoutMs),
                         headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' },
                         body: JSON.stringify({
                             contents: [{ role: 'user', parts: [{ text: prompt }] }],
@@ -27093,14 +27100,16 @@ let ClientChannelPostsService = ClientChannelPostsService_1 = class ClientChanne
                         }),
                     })
                     : await fetch('https://api.groq.com/openai/v1/chat/completions', {
-                        method: 'POST', signal: AbortSignal.timeout(Math.min(10_000, remaining)),
+                        method: 'POST', signal: AbortSignal.timeout(timeoutMs),
                         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
                         body: JSON.stringify({
                             model, temperature: 1, max_tokens: REPLY_TOKENS + GROQ_REASONING_ALLOWANCE,
                             messages: [{ role: 'user', content: prompt }], ...options,
                         }),
                     });
+                status = typeof response.status === 'number' ? response.status : null;
                 if (!response.ok) {
+                    result = 'http_error';
                     const seconds = Number(response.headers?.get('retry-after'));
                     retryAfterMs = Math.max(retryAfterMs, Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0);
                     continue;
@@ -27110,16 +27119,43 @@ let ClientChannelPostsService = ClientChannelPostsService_1 = class ClientChanne
                     ? (data.candidates?.[0]?.content?.parts ?? []).filter((part) => !part.thought).map((part) => part.text ?? '').join('')
                     : String(data.choices?.[0]?.message?.content ?? '');
                 const post = parsePost(raw);
-                if (post)
+                if (post) {
+                    result = 'success';
                     return post;
+                }
+                result = 'invalid_output';
                 invalid = true;
             }
-            catch {
+            catch (error) {
+                const name = error instanceof Error ? error.name : '';
+                result = name === 'TimeoutError' || name === 'AbortError' ? 'timeout'
+                    : status === null ? 'network_error' : 'decode_error';
+            }
+            finally {
+                if (postContext) {
+                    this.logPostGeneration({ event: 'client-channel-post-ai-attempt', ...postContext,
+                        provider, model, attempt: attempts, status, result, timeoutMs,
+                        durationMs: Date.now() - startedAt, budgetRemainingMs: Math.max(0, deadline - Date.now()) }, result === 'success');
+                }
             }
         }
+        if (postContext)
+            this.logPostGeneration({ event: 'client-channel-post-ai-failed', ...postContext,
+                attempts, result: invalid ? 'invalid_output' : 'request_failed', retryAfterMs,
+                durationMs: Date.now() - generationStartedAt, budgetExhausted: Date.now() >= deadline });
         if (invalid)
             throw new Error('Invalid generated post');
         throw new PostRequestError(retryAfterMs);
+    }
+    logPostGeneration(entry, success = false) {
+        try {
+            const line = JSON.stringify(entry);
+            if (success)
+                this.logger.log(line);
+            else
+                this.logger.warn(line);
+        }
+        catch { }
     }
     async botApi(token, method, body) {
         const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
