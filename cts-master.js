@@ -27950,6 +27950,59 @@ function accountRoleEventsCollectionOf(model) {
 
 /***/ },
 
+/***/ "./src/components/clients/buffer-seasoning.ts"
+/*!****************************************************!*\
+  !*** ./src/components/clients/buffer-seasoning.ts ***!
+  \****************************************************/
+(__unused_webpack_module, exports) {
+
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.SEASONED_AFTER_MS = void 0;
+exports.rotatedAgeHours = rotatedAgeHours;
+exports.isSeasoned = isSeasoned;
+exports.orderBySeasoning = orderBySeasoning;
+exports.bufferPickLogLine = bufferPickLogLine;
+exports.SEASONED_AFTER_MS = 3 * 24 * 60 * 60 * 1000;
+function rotatedAgeHours(row, nowMs) {
+    const raw = row?.sessionRotatedAt;
+    if (!raw)
+        return null;
+    const at = new Date(raw).getTime();
+    return Number.isFinite(at) ? Math.floor((nowMs - at) / (60 * 60 * 1000)) : null;
+}
+function isSeasoned(row, nowMs) {
+    const raw = row?.sessionRotatedAt;
+    if (!raw)
+        return true;
+    const at = new Date(raw).getTime();
+    return !Number.isFinite(at) || nowMs - at >= exports.SEASONED_AFTER_MS;
+}
+function orderBySeasoning(candidates, nowMs) {
+    const seasoned = [];
+    const fresh = [];
+    for (const row of candidates ?? [])
+        (isSeasoned(row, nowMs) ? seasoned : fresh).push(row);
+    return { ordered: [...seasoned, ...fresh], seasonedCount: seasoned.length };
+}
+function bufferPickLogLine(fields) {
+    const age = rotatedAgeHours(fields.picked, fields.nowMs);
+    return [
+        'buffer-pick',
+        `client=${fields.clientId}`,
+        `tier=${fields.tier}`,
+        `picked=${String(fields.mobile ?? '').slice(-4)}`,
+        `seasoned=${isSeasoned(fields.picked, fields.nowMs)}`,
+        `rotatedAgeH=${age ?? 'na'}`,
+        `candidates=${fields.candidates}`,
+        `seasonedCandidates=${fields.seasonedCandidates}`,
+        `probes=${fields.probes}`,
+    ].join(' ');
+}
+
+
+/***/ },
+
 /***/ "./src/components/clients/client.controller.ts"
 /*!*****************************************************!*\
   !*** ./src/components/clients/client.controller.ts ***!
@@ -28271,6 +28324,7 @@ var ClientService_1;
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.ClientService = void 0;
 const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
+const buffer_seasoning_1 = __webpack_require__(/*! ./buffer-seasoning */ "./src/components/clients/buffer-seasoning.ts");
 const pool_profile_1 = __webpack_require__(/*! ../shared/onboarding/pool-profile */ "./src/components/shared/onboarding/pool-profile.ts");
 const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
 const mongoose_2 = __webpack_require__(/*! mongoose */ "mongoose");
@@ -28988,7 +29042,7 @@ let ClientService = ClientService_1 = class ClientService {
         const dueScanned = await this.bufferClientService.executeQuery(dueCandidateQuery, { availableDate: 1, createdAt: 1 }, degraded_swap_1.SETUP_SCAN_LIMIT);
         const candidateBufferClients = r3Mode === 'off' ? dueScanned : await this.recheckSpamEligible(r3Mode, dueScanned);
         this.logger.info(`[${clientId}] Setup candidate scan completed`, { existingMobile: (0, monitor_util_1.maskMobile)(existingClientMobile), candidateCount: candidateBufferClients.length, query: dueCandidateQuery });
-        let newBufferClient = await this.findSafeSetupBufferCandidate(candidateBufferClients, existingClient.session, probeBudget, tier1Accept);
+        let newBufferClient = await this.pickMainCandidate('own', candidateBufferClients, existingClient.session, probeBudget, tier1Accept);
         let usedFutureAvailableFallback = false;
         this.logger.log((0, degraded_swap_1.swapCandidateLogLine)('tier', clientId, {
             tier: 'own', result: newBufferClient ? 'found' : 'none', scanned: dueScanned.length, limit: degraded_swap_1.SETUP_SCAN_LIMIT,
@@ -29002,7 +29056,7 @@ let ClientService = ClientService_1 = class ClientService {
             const futureScanned = await this.bufferClientService.executeQuery(futureCandidateQuery, { availableDate: 1, createdAt: 1 }, degraded_swap_1.SETUP_SCAN_LIMIT);
             const futureCandidateBufferClients = r3Mode === 'off' ? futureScanned : await this.recheckSpamEligible(r3Mode, futureScanned);
             fallbackBudget = newProbeBudget();
-            newBufferClient = await this.findSafeSetupBufferCandidate(futureCandidateBufferClients, existingClient.session, fallbackBudget, tier1Accept, 'allow');
+            newBufferClient = await this.pickMainCandidate('own_future', futureCandidateBufferClients, existingClient.session, fallbackBudget, tier1Accept, 'allow');
             usedFutureAvailableFallback = !!newBufferClient;
             this.logger.log((0, degraded_swap_1.swapCandidateLogLine)('tier', clientId, {
                 tier: 'own_future', result: newBufferClient ? 'found' : 'none', scanned: futureScanned.length, limit: degraded_swap_1.SETUP_SCAN_LIMIT,
@@ -29804,7 +29858,35 @@ let ClientService = ClientService_1 = class ClientService {
             return false;
         }
     }
-    async findSafeSetupBufferCandidate(candidates, existingClientSession, probeBudget = { clientId: '-', remaining: MAX_SETUP_PROBES, spentMs: 0, skipped: [] }, accept = {}, parkedPolicy = 'exclude') {
+    async pickMainCandidate(tier, rows, existingClientSession, probeBudget, accept = {}, parkedPolicy = 'exclude') {
+        const nowMs = Date.now();
+        const { ordered, seasonedCount } = (0, buffer_seasoning_1.orderBySeasoning)(rows ?? [], nowMs);
+        const before = probeBudget.remaining;
+        const picked = await this.findSafeSetupBufferCandidate(ordered, existingClientSession, probeBudget, accept, parkedPolicy, seasonedCount);
+        if (picked) {
+            this.logger.log((0, buffer_seasoning_1.bufferPickLogLine)({
+                clientId: probeBudget.clientId, tier, mobile: picked.mobile, picked: ordered.find((row) => row.mobile === picked.mobile), nowMs,
+                candidates: ordered.length, seasonedCandidates: seasonedCount, probes: Math.max(0, before - probeBudget.remaining),
+            }));
+        }
+        return picked;
+    }
+    async findSafeSetupBufferCandidate(candidates, existingClientSession, probeBudget = { clientId: '-', remaining: MAX_SETUP_PROBES, spentMs: 0, skipped: [] }, accept = {}, parkedPolicy = 'exclude', freshStart = candidates?.length ?? 0) {
+        let held = freshStart > 0 && freshStart < (candidates?.length ?? 0) && probeBudget.remaining > 1 ? 1 : 0;
+        probeBudget.remaining -= held;
+        try {
+            return await this.findSafeSetupBufferCandidateInOrder(candidates, existingClientSession, probeBudget, accept, parkedPolicy, (index) => {
+                if (held && index >= freshStart) {
+                    probeBudget.remaining += held;
+                    held = 0;
+                }
+            });
+        }
+        finally {
+            probeBudget.remaining += held;
+        }
+    }
+    async findSafeSetupBufferCandidateInOrder(candidates, existingClientSession, probeBudget, accept, parkedPolicy, beforeRow) {
         let parkedOpen = new Set();
         let backupChecks = 0;
         if (parkedPolicy === 'exclude' && candidates?.length) {
@@ -29815,7 +29897,8 @@ let ClientService = ClientService_1 = class ClientService {
             if (candidates.some((c) => (0, parked_session_guard_1.parkedCanonicalMobile)(c?.mobile) !== null))
                 parkedOpen = await this.parkedOpenOnce(probeBudget);
         }
-        for (const candidate of candidates) {
+        for (const [index, candidate] of (candidates ?? []).entries()) {
+            beforeRow(index);
             if (!candidate?.mobile || !candidate?.session)
                 continue;
             if (parkedOpen.size > 0 && parkedOpen.has((0, parked_session_guard_1.parkedCanonicalMobile)(candidate.mobile) ?? '')) {
@@ -30106,9 +30189,16 @@ let ClientService = ClientService_1 = class ClientService {
                 candidateCount: candidates.length,
                 healthyCount: healthy.length,
             });
+            const before = budget.remaining;
             const candidate = await this.findSafeSetupBufferCandidate(healthy, existingClient.session, budget, (0, degraded_swap_1.probeAcceptanceForTier)(tier), 'allow');
-            if (candidate)
+            if (candidate) {
+                const nowMs = Date.now();
+                this.logger.log((0, buffer_seasoning_1.bufferPickLogLine)({
+                    clientId: existingClient.clientId, tier: `degraded${tier}`, mobile: candidate.mobile, picked: healthy.find((row) => row.mobile === candidate.mobile), nowMs,
+                    candidates: healthy.length, seasonedCandidates: (0, buffer_seasoning_1.orderBySeasoning)(healthy, nowMs).seasonedCount, probes: Math.max(0, before - budget.remaining),
+                }));
                 return { tier, candidate };
+            }
         }
         return null;
     }
@@ -30133,7 +30223,7 @@ let ClientService = ClientService_1 = class ClientService {
         const accept = { ...(0, degraded_swap_1.probeAcceptanceForTier)(2), ...(cleanOnly ? { requireClean: true } : {}) };
         for (const { siblingId, spares } of ranked) {
             const tryable = spares.slice(0, spares.length - degraded_swap_1.SIBLING_MIN_SPARES_AFTER);
-            const candidate = await this.findSafeSetupBufferCandidate(tryable, existingClient.session, budget, accept, 'allow');
+            const candidate = await this.pickMainCandidate('sibling', tryable, existingClient.session, budget, accept, 'allow');
             if (candidate) {
                 this.logger.log((0, degraded_swap_1.swapCandidateLogLine)('tier', existingClient.clientId, { tier: 'sibling', result: 'found', from: siblingId, lenders: ranked.length }));
                 return { candidate, fromClientId: siblingId };
