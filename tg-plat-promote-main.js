@@ -45393,9 +45393,12 @@ function canTransition(from, to) {
 function between(min, max, random) {
     return Math.round(min + (max - min) * Math.min(1, Math.max(0, random)));
 }
-/** Idle spacing: 2 h ± 20%, doubled per empty pass from the 3rd, capped at 6 h. */
-function idleNextMs(emptyStreak, random) {
-    const jittered = _constants__WEBPACK_IMPORTED_MODULE_0__.IDLE_NEXT_MS * (1 - _constants__WEBPACK_IMPORTED_MODULE_0__.IDLE_JITTER_RATIO + 2 * _constants__WEBPACK_IMPORTED_MODULE_0__.IDLE_JITTER_RATIO * Math.min(1, Math.max(0, random)));
+/**
+ * Idle spacing: `baseMs` (default IDLE_NEXT_MS, 2 h; the app's PassLimits.idleBaseMs) ± 20%, doubled per empty pass
+ * from the 3rd, capped at IDLE_NEXT_MAX_MS (6 h).
+ */
+function idleNextMs(emptyStreak, random, baseMs = _constants__WEBPACK_IMPORTED_MODULE_0__.IDLE_NEXT_MS) {
+    const jittered = baseMs * (1 - _constants__WEBPACK_IMPORTED_MODULE_0__.IDLE_JITTER_RATIO + 2 * _constants__WEBPACK_IMPORTED_MODULE_0__.IDLE_JITTER_RATIO * Math.min(1, Math.max(0, random)));
     const doublings = Math.max(0, emptyStreak - _constants__WEBPACK_IMPORTED_MODULE_0__.EMPTY_STREAK_DOUBLING_FROM + 1);
     return Math.round(Math.min(_constants__WEBPACK_IMPORTED_MODULE_0__.IDLE_NEXT_MAX_MS, jittered * 2 ** doublings));
 }
@@ -45405,8 +45408,10 @@ function stop(f, reason) {
 /**
  * `relock`: the app's shorter-relock range (PassLimits.relockMs); absent = RELOCK_MIN_MS-RELOCK_MAX_MS (30-45 min).
  * tg-aut passes 10-15 min (owner 2026-11-20: the old main's payers reach the new main fast).
+ * `idleBaseMs`: the app's idle base after an empty pass (PassLimits.idleBaseMs); absent = IDLE_NEXT_MS (2 h, promote).
+ * tg-aut passes 50 min (owner 2026-12-11). Transient retries keep the default base.
  */
-function nextAfterPass(f, nowMs, random, relock) {
+function nextAfterPass(f, nowMs, random, relock, idleBaseMs) {
     if (f.state === 'stopped')
         return { state: 'stopped', nextRunAtMs: f.nextRunAtMs, emptyStreak: f.emptyStreak, transientCount: f.transientCount };
     const activeState = 'active';
@@ -45416,7 +45421,7 @@ function nextAfterPass(f, nowMs, random, relock) {
                 return { state: activeState, nextRunAtMs: nowMs + between(relock?.minMs ?? _constants__WEBPACK_IMPORTED_MODULE_0__.RELOCK_MIN_MS, relock?.maxMs ?? _constants__WEBPACK_IMPORTED_MODULE_0__.RELOCK_MAX_MS, random), emptyStreak: 0, transientCount: 0 };
             }
             const streak = f.emptyStreak + 1;
-            return { state: activeState, nextRunAtMs: nowMs + idleNextMs(streak, random), emptyStreak: streak, transientCount: 0 };
+            return { state: activeState, nextRunAtMs: nowMs + idleNextMs(streak, random, idleBaseMs), emptyStreak: streak, transientCount: 0 };
         }
         case 'skipped_ineligible':
             if (!f.stopReason)
@@ -45718,7 +45723,7 @@ async function applyPassResult(deps, ep, r) {
         floodUntilMs: r.floodUntilMs,
         stopReason: r.stopReason,
         waitUntilMs: r.waitUntilMs,
-    }, now, deps.random(), deps.limits?.relockMs);
+    }, now, deps.random(), deps.limits?.relockMs, deps.limits?.idleBaseMs);
     if (next.state === 'stopped' && r.floodPending) {
         // Re-review 2 nit: stop() would drop the unwritten flood (only this episode carries it). Keep the episode
         // open in backoff; its next pass writes the flood first (settlePendingFlood), then stops on eligibility.
@@ -55655,8 +55660,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "26defa84a643e7aeb9c7cb45fcceefa9e1451c4e" : 0;
-    const builtAt =  true ? "2026-12-09T04:24:09.478Z" : 0;
+    const sha =  true ? "d20f87512234c2fab430afd89b2f612eab408ca8" : 0;
+    const builtAt =  true ? "2026-12-11T03:13:04.443Z" : 0;
     return { sha, builtAt };
 }
 
