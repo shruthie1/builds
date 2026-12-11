@@ -52653,9 +52653,12 @@ function canTransition(from, to) {
 function between(min, max, random) {
     return Math.round(min + (max - min) * Math.min(1, Math.max(0, random)));
 }
-/** Idle spacing: 2 h ± 20%, doubled per empty pass from the 3rd, capped at 6 h. */
-function idleNextMs(emptyStreak, random) {
-    const jittered = _constants__WEBPACK_IMPORTED_MODULE_0__.IDLE_NEXT_MS * (1 - _constants__WEBPACK_IMPORTED_MODULE_0__.IDLE_JITTER_RATIO + 2 * _constants__WEBPACK_IMPORTED_MODULE_0__.IDLE_JITTER_RATIO * Math.min(1, Math.max(0, random)));
+/**
+ * Idle spacing: `baseMs` (default IDLE_NEXT_MS, 2 h; the app's PassLimits.idleBaseMs) ± 20%, doubled per empty pass
+ * from the 3rd, capped at IDLE_NEXT_MAX_MS (6 h).
+ */
+function idleNextMs(emptyStreak, random, baseMs = _constants__WEBPACK_IMPORTED_MODULE_0__.IDLE_NEXT_MS) {
+    const jittered = baseMs * (1 - _constants__WEBPACK_IMPORTED_MODULE_0__.IDLE_JITTER_RATIO + 2 * _constants__WEBPACK_IMPORTED_MODULE_0__.IDLE_JITTER_RATIO * Math.min(1, Math.max(0, random)));
     const doublings = Math.max(0, emptyStreak - _constants__WEBPACK_IMPORTED_MODULE_0__.EMPTY_STREAK_DOUBLING_FROM + 1);
     return Math.round(Math.min(_constants__WEBPACK_IMPORTED_MODULE_0__.IDLE_NEXT_MAX_MS, jittered * 2 ** doublings));
 }
@@ -52665,8 +52668,10 @@ function stop(f, reason) {
 /**
  * `relock`: the app's shorter-relock range (PassLimits.relockMs); absent = RELOCK_MIN_MS-RELOCK_MAX_MS (30-45 min).
  * tg-aut passes 10-15 min (owner 2026-11-20: the old main's payers reach the new main fast).
+ * `idleBaseMs`: the app's idle base after an empty pass (PassLimits.idleBaseMs); absent = IDLE_NEXT_MS (2 h, promote).
+ * tg-aut passes 50 min (owner 2026-12-11). Transient retries keep the default base.
  */
-function nextAfterPass(f, nowMs, random, relock) {
+function nextAfterPass(f, nowMs, random, relock, idleBaseMs) {
     if (f.state === 'stopped')
         return { state: 'stopped', nextRunAtMs: f.nextRunAtMs, emptyStreak: f.emptyStreak, transientCount: f.transientCount };
     const activeState = 'active';
@@ -52676,7 +52681,7 @@ function nextAfterPass(f, nowMs, random, relock) {
                 return { state: activeState, nextRunAtMs: nowMs + between(relock?.minMs ?? _constants__WEBPACK_IMPORTED_MODULE_0__.RELOCK_MIN_MS, relock?.maxMs ?? _constants__WEBPACK_IMPORTED_MODULE_0__.RELOCK_MAX_MS, random), emptyStreak: 0, transientCount: 0 };
             }
             const streak = f.emptyStreak + 1;
-            return { state: activeState, nextRunAtMs: nowMs + idleNextMs(streak, random), emptyStreak: streak, transientCount: 0 };
+            return { state: activeState, nextRunAtMs: nowMs + idleNextMs(streak, random, idleBaseMs), emptyStreak: streak, transientCount: 0 };
         }
         case 'skipped_ineligible':
             if (!f.stopReason)
@@ -52983,7 +52988,7 @@ async function applyPassResult(deps, ep, r) {
         floodUntilMs: r.floodUntilMs,
         stopReason: r.stopReason,
         waitUntilMs: r.waitUntilMs,
-    }, now, deps.random(), deps.limits?.relockMs);
+    }, now, deps.random(), deps.limits?.relockMs, deps.limits?.idleBaseMs);
     if (next.state === 'stopped' && r.floodPending) {
         // Re-review 2 nit: stop() would drop the unwritten flood (only this episode carries it). Keep the episode
         // open in backoff; its next pass writes the flood first (settlePendingFlood), then stops on eligibility.
@@ -66470,8 +66475,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "26defa84a643e7aeb9c7cb45fcceefa9e1451c4e" : 0;
-    const builtAt =  true ? "2026-12-09T04:24:10.016Z" : 0;
+    const sha =  true ? "d20f87512234c2fab430afd89b2f612eab408ca8" : 0;
+    const builtAt =  true ? "2026-12-11T03:13:05.609Z" : 0;
     return { sha, builtAt };
 }
 
@@ -95089,7 +95094,8 @@ const PROMO_HEALTH_PAUSE_MS = 30 * 60 * 1000;
 const PROMO_HEALTH_MAX_FAILED_RETRIES = 3;
 /**
  * No swap while a credited payer was active on the main within this window. Not for a gate-only hold (owner
- * 2026-11-20 "6hrs is huge"): there the swap is asked at once and the parked responder sends payers to the new main.
+ * 2026-11-20 "6hrs is huge"): there the swap is asked at once and the parked responder sends payers to the new main,
+ * unless SpamBot reports a dated limit shorter than MIN_LIMIT_DAYS_FOR_SWAP (owner 2026-12-11: waited out, no swap).
  */
 const PROMO_HEALTH_PAYER_QUIET_MS = 6 * 60 * 60 * 1000;
 /**
@@ -95946,6 +95952,8 @@ class JobManager {
      *   probes run, and the swap is asked when the hold starts (owner 2026-11-20, reason=gate_start, also for a
      *   retried pause cycle that turns gate-only), with no failed-retry threshold and no payer hold; a swap the budget
      *   holds is asked again when a PROMO_HEALTH_GATE_WINDOW_MS window with nothing landed ends, never a pause;
+     *   owner 2026-12-11: while the last SpamBot verdict is a future dated limit shorter than MIN_LIMIT_DAYS_FOR_SWAP
+     *   (shortSpamLimit) the gate does not swap (kind=swap_held reason=short_limit), the hold and its probes go on;
      * - gate only: a swap request that ends without a swap (no_candidate, cooldown, failed, stale_report) or throws
      *   leaves the pause loop (review H2): promotions stay on, kind=swap_held reason=<status> paused=false, and the
      *   swap is asked again after the CMS cooldown or SETUP_CLIENT_BACKOFF_MS; any other cause pauses again as before;
@@ -96371,7 +96379,8 @@ class JobManager {
     /**
      * First unhealthy check whose only cause is the ban gate: a gate hold starts at count 0, no pause (kind=gate_hold
      * state=start), and the swap is asked at once (owner 2026-11-20: no +120 min wait, no payer hold; the parked
-     * responder sends the old main's payers to the new main). swap=now when the hold was stored; swap=next_check when
+     * responder sends the old main's payers to the new main), unless a short SpamBot limit holds it (owner 2026-12-11,
+     * handleFailedRetry reason=short_limit). swap=now when the hold was stored; swap=next_check when
      * the write failed (no cycle stored, so the next check starts the hold again).
      */
     async startGateHold(promotor, gate, ctx) {
@@ -96426,7 +96435,8 @@ class JobManager {
      * setupClient (the pre-2026-11-19 path) when no credited payer was active in the last 6 h and the ladder swap
      * budget allows; otherwise hold the swap and pause again. Gate only (`noPause`, owner 2026-11-20): every call asks
      * for the swap, with no failed-retry threshold and no payer hold (kind=swap ... cause=ban_gate); the budget still
-     * holds it (a new gate window, no pause). Before the swap the cycle is re-read (it must be the one
+     * holds it (a new gate window, no pause), and so does a future dated SpamBot limit shorter than
+     * MIN_LIMIT_DAYS_FOR_SWAP (owner 2026-12-11, kind=swap_held reason=short_limit, a new gate window). Before the swap the cycle is re-read (it must be the one
      * judged) and one swap is charged to the budget; it is refunded only when a request returns without a swap (a
      * clear answer), never on a timeout or error (CMS may have swapped and restarted this process).
      */
@@ -96467,6 +96477,18 @@ class JobManager {
             this.log('warn', (0,_promotion_promo_health_log__WEBPACK_IMPORTED_MODULE_28__.promoHealthLine)('swap_held', mobile, { reason: status, failedRetries, paused: false, retryMin: Math.ceil(retryMs / 60000), persisted: outcome === 'written' }));
         };
         if (!ctx.noPause && failedRetries < PROMO_HEALTH_MAX_FAILED_RETRIES) {
+            await repause();
+            return;
+        }
+        // Gate only (owner 2026-12-11): a dated SpamBot limit shorter than MIN_LIMIT_DAYS_FOR_SWAP is waited out, as
+        // the SpamBot handler does. No swap and no pause; the gate hold and its 10 min probes go on (a landed probe
+        // clears it) and the next window asks again, so a limit that has ended by then swaps as before.
+        const shortLimit = ctx.noPause ? (0,_telegram_spam_state__WEBPACK_IMPORTED_MODULE_32__.shortSpamLimit)(now) : null;
+        if (shortLimit) {
+            this.log('warn', (0,_promotion_promo_health_log__WEBPACK_IMPORTED_MODULE_28__.promoHealthLine)('swap_held', mobile, {
+                reason: 'short_limit', failedRetries, limitDays: shortLimit.days,
+                limitedUntil: shortLimit.limitedUntil.toISOString(), paused: false,
+            }));
             await repause();
             return;
         }
@@ -97043,6 +97065,7 @@ async function stopJobs() {
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   TGAUT_CONNECTS_PER_DAY: () => (/* binding */ TGAUT_CONNECTS_PER_DAY),
+/* harmony export */   TGAUT_IDLE_BASE_MS: () => (/* binding */ TGAUT_IDLE_BASE_MS),
 /* harmony export */   TGAUT_RELOCK_MS: () => (/* binding */ TGAUT_RELOCK_MS),
 /* harmony export */   connectsPerDay: () => (/* binding */ connectsPerDay),
 /* harmony export */   dialogPort: () => (/* binding */ dialogPort),
@@ -97105,6 +97128,11 @@ __webpack_require__.r(__webpack_exports__);
 const TGAUT_CONNECTS_PER_DAY = 12;
 /** tg-aut shorter relock (PassLimits.relockMs). */
 const TGAUT_RELOCK_MS = { minMs: 10 * 60000, maxMs: 15 * 60000 };
+/**
+ * tg-aut idle base after an empty pass (PassLimits.idleBaseMs; promote keeps 2 h). Owner 2026-12-11: users replied
+ * < 30 min after their message moved to the new main 45% vs 31% after > 2 h. Doubling and the 6 h cap stay.
+ */
+const TGAUT_IDLE_BASE_MS = 50 * 60000;
 const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_10__.Logger("tg-aut-parked");
 /** Process start (ms), for the P4 review S2 check "this process booted after the swap". */
 const PROCESS_BOOT_MS = Date.now() - Math.round(process.uptime() * 1000);
@@ -97127,6 +97155,7 @@ function tgAutParkedLimits() {
         maxAgeMs: _tg_parked__WEBPACK_IMPORTED_MODULE_11__.PARK_MAX_AGE_MS['tg-aut'],
         expiresAtFor: (ep, maxAgeMs) => tgAutExpiresAtMs(ep, maxAgeMs),
         relockMs: TGAUT_RELOCK_MS,
+        idleBaseMs: TGAUT_IDLE_BASE_MS,
         get connectsPerDay() { return connectsPerDay(); },
     };
 }
@@ -135234,6 +135263,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   daysUntil: () => (/* binding */ daysUntil),
 /* harmony export */   resetSpamState: () => (/* binding */ resetSpamState),
 /* harmony export */   setSpamState: () => (/* binding */ setSpamState),
+/* harmony export */   shortSpamLimit: () => (/* binding */ shortSpamLimit),
 /* harmony export */   swapDaysForCurrentSpamState: () => (/* binding */ swapDaysForCurrentSpamState),
 /* harmony export */   swapDaysForLimitedUntil: () => (/* binding */ swapDaysForLimitedUntil)
 /* harmony export */ });
@@ -135280,6 +135310,20 @@ function daysUntil(limitedUntil, now = Date.now()) {
 /** Rest days to request from CMS so the old account is rested until it is actually free. */
 function swapDaysForLimitedUntil(limitedUntil, now = Date.now()) {
     return clampSwapRestDays(daysUntil(limitedUntil, now) + 1);
+}
+/**
+ * The last verdict is a dated limit that is still in the future and shorter than MIN_LIMIT_DAYS_FOR_SWAP days: the
+ * SpamBot handler waits such a limit out, so the promo-health ban gate must not swap for it either (owner 2026-12-11).
+ * Returns its whole days left (daysUntil, the handler's own count), or null for a 3+ day limit, harsh, an undated or
+ * expired limit, free, or no verdict.
+ */
+function shortSpamLimit(now = Date.now()) {
+    if (current?.status !== 'limited' || !current.limitedUntil)
+        return null;
+    if (current.limitedUntil.getTime() <= now)
+        return null;
+    const days = daysUntil(current.limitedUntil, now);
+    return days < MIN_LIMIT_DAYS_FOR_SWAP ? { days, limitedUntil: current.limitedUntil } : null;
 }
 /** days= for a swap requested outside a SpamBot handler, from the last known spam state. */
 function swapDaysForCurrentSpamState(now = Date.now()) {
