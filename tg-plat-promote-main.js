@@ -3685,7 +3685,11 @@ class CallEngine extends events__WEBPACK_IMPORTED_MODULE_0__.EventEmitter {
         // Nothing else bounds a call stuck "connecting" (max duration is armed only after connect): it would
         // hold its slot until restart.
         if (!call.finished && !call.record.connectedAt && !call.connectTimer) {
-            call.connectTimer = setTimeout(() => { void this.localHangup(call, 'media_failed', false); }, call.options.connectTimeoutMs);
+            call.connectTimer = setTimeout(() => {
+                if (!call.record.error)
+                    call.record.error = 'connect_timeout';
+                void this.localHangup(call, 'media_failed', false);
+            }, call.options.connectTimeoutMs);
             call.timers.push(call.connectTimer);
         }
         this.emit('answered', { ...call.record });
@@ -3694,7 +3698,7 @@ class CallEngine extends events__WEBPACK_IMPORTED_MODULE_0__.EventEmitter {
         const { ConnectionState, StreamDevice, StreamStatus, StreamMode } = this.ntgLib;
         this.ntg.onSignalingData((chatId, data) => {
             const call = this.calls.get(chatId.toString());
-            if (!call?.inputCall)
+            if (!call?.inputCall || call.finished || call.hangingUp)
                 return;
             this.client.invoke(new telegram__WEBPACK_IMPORTED_MODULE_3__.Api.phone.SendSignalingData({ peer: call.inputCall, data: Buffer.from(data) }))
                 .catch((e) => this.logger.warn('[tg-calls] signaling send failed', e?.message ?? e));
@@ -3717,6 +3721,9 @@ class CallEngine extends events__WEBPACK_IMPORTED_MODULE_0__.EventEmitter {
                 this.emit('connected', { ...call.record });
             }
             else if (info.state === ConnectionState.FAILED || info.state === ConnectionState.TIMEOUT) {
+                if (!call.record.error) {
+                    call.record.error = info.state === ConnectionState.TIMEOUT ? 'webrtc_timeout' : 'webrtc_failed';
+                }
                 void this.localHangup(call, 'media_failed', false);
             }
         });
@@ -3753,7 +3760,7 @@ class CallEngine extends events__WEBPACK_IMPORTED_MODULE_0__.EventEmitter {
         try {
             if (update instanceof telegram__WEBPACK_IMPORTED_MODULE_3__.Api.UpdatePhoneCallSignalingData) {
                 const call = this.byPhoneCallId(update.phoneCallId);
-                if (call) {
+                if (call && !call.finished && !call.hangingUp) {
                     await this.ntg.sendSignalingData(call.userId, (0,_convert__WEBPACK_IMPORTED_MODULE_5__.toByteArray)(update.data));
                 }
                 return;
@@ -55660,8 +55667,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "d20f87512234c2fab430afd89b2f612eab408ca8" : 0;
-    const builtAt =  true ? "2026-12-11T03:13:04.443Z" : 0;
+    const sha =  true ? "609c0cc4d9c3abbac10c9baa8c8d625071f71330" : 0;
+    const builtAt =  true ? "2026-12-12T12:23:06.512Z" : 0;
     return { sha, builtAt };
 }
 
