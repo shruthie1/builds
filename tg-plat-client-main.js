@@ -59763,8 +59763,8 @@ const DEFAULT_BUDGETS_MS = {
 const DEFAULT_BUDGET_MS = 30000;
 /** V2:R07b: Gemma outer budget covers two sequential 15 s models (inner spec is 35 s). */
 const GEMMA_R07B_BUDGET_MS = 32000;
-/** OCR pre-check probe timeout (R02); counts against the chain deadline. */
-const PRECHECK_TIMEOUT_MS = 15000;
+/** OCR pre-check probe timeout (R02); counts against the chain deadline. Tightened to 5 s to fail-open to Gemini faster. */
+const PRECHECK_TIMEOUT_MS = 5000;
 /**
  * Chain-level deadline (ms), measured from the start of analyzePaymentProof (so the pre-check counts against it). tg-aut
  * races the whole call against its shadow timeout (apps/tg-aut/src/payments/vision-shadow.ts SHADOW_TIMEOUT_MS, 185 s,
@@ -66482,8 +66482,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "609c0cc4d9c3abbac10c9baa8c8d625071f71330" : 0;
-    const builtAt =  true ? "2026-12-12T12:23:02.529Z" : 0;
+    const sha =  true ? "8b9e6e924b8efc7e80a8d99ccc988a5e811a48c3" : 0;
+    const builtAt =  true ? "2026-12-12T14:25:42.978Z" : 0;
     return { sha, builtAt };
 }
 
@@ -76249,6 +76249,11 @@ async function eventPrint(event, allMsg) {
                                     (0,_inbound_decision__WEBPACK_IMPORTED_MODULE_12__.markInbound)(event, "replied", "greeting");
                                     await (0,_greetings_send_greetings__WEBPACK_IMPORTED_MODULE_3__.sendGreetings)(event, msgs, textedClientCount.lastHour.length > 1);
                                 }
+                                else if (allMsg.trim().length > 0 && userDetails?.canReply !== 0) {
+                                    logger.debug(`[DUPLICATE PREVENTION] Greeting already sent to ${chatId}, forwarding text to respondToMsgs`);
+                                    (0,_inbound_decision__WEBPACK_IMPORTED_MODULE_12__.markInbound)(event, "handled", "respond (post-greeting early chat)");
+                                    await (0,_respond_to_msgs__WEBPACK_IMPORTED_MODULE_2__.respondToMsgs)(event, allMsg);
+                                }
                                 else {
                                     logger.debug(`[DUPLICATE PREVENTION] Greeting already sent to ${chatId}, skipping`);
                                     (0,_inbound_decision__WEBPACK_IMPORTED_MODULE_12__.markInbound)(event, "ignored", "greeting-already-sent");
@@ -76346,7 +76351,8 @@ async function eventPrint(event, allMsg) {
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   handleExistingUserMessage: () => (/* binding */ handleExistingUserMessage)
+/* harmony export */   handleExistingUserMessage: () => (/* binding */ handleExistingUserMessage),
+/* harmony export */   resetLastPhotoGroupedId: () => (/* binding */ resetLastPhotoGroupedId)
 /* harmony export */ });
 /* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../../data/user-data-crud */ "./src/data/user-data-crud.ts");
 /* harmony import */ var _sender__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../sender */ "./src/conversation/sender.ts");
@@ -76451,6 +76457,23 @@ function hasOpenPaymentRequest(chatId, kind) {
     return (0,_payments_open_ask__WEBPACK_IMPORTED_MODULE_44__.hasOpenPaymentAsk)(_data_user_data_crud__WEBPACK_IMPORTED_MODULE_0__.UserDataDtoCrud.getInstance(), chatId, kind);
 }
 const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_29__.Logger("tg-aut:existing-user-handler");
+// Track the last processed photo's album groupedId per chat (bounded) so a 2-photo payment album
+// (e.g. success screen + UTR details screen) bypasses PHOTO_COOLDOWN_MS while separate non-album spam is still rate-limited.
+const LAST_PHOTO_GROUPED_ID_CAP = 2000;
+const lastPhotoGroupedId = new Map();
+function recordPhotoGroupedId(chatId, groupedId) {
+    lastPhotoGroupedId.delete(chatId);
+    if (groupedId === null)
+        return;
+    lastPhotoGroupedId.set(chatId, groupedId);
+    if (lastPhotoGroupedId.size > LAST_PHOTO_GROUPED_ID_CAP) {
+        const oldest = lastPhotoGroupedId.keys().next().value;
+        if (oldest !== undefined)
+            lastPhotoGroupedId.delete(oldest);
+    }
+}
+/** Test hook. */
+function resetLastPhotoGroupedId() { lastPhotoGroupedId.clear(); }
 /**
  * The record of an event.message.respond()/reply() send, so it survives a restart while it waits in the queue. GramJS
  * respond(params) is sendMessage(message chat, params) and reply(params) the same with replyTo = message.id, so the
@@ -76984,9 +77007,11 @@ async function handleMediaMessage(event, userDetails, broadcastName, chatId) {
     // the payment gate even inside the cooldown, or (fake warning) while blocked. Looked up only
     // when one of those would drop the photo; a failed lookup keeps the previous behaviour.
     const answering = (kind) => hasOpenPaymentRequest(chatId, kind);
-    // Check photo cooldown. Not for the boot sweep: it hands a chat's unread photos over back to back, though they
-    // were sent minutes apart, and each must reach the payment check.
-    if (Date.now() <= lastPhotoAt + CONSTANTS.PHOTO_COOLDOWN_MS && !event.bootCatchUp && !(await answering())) {
+    // Check photo cooldown. Not for the boot sweep (hands unread photos back to back) and not for sibling photos
+    // in the same Telegram media album (groupedId matches the previous processed photo for this chat, e.g. 2-photo success+UTR).
+    const groupedId = event.message.groupedId != null ? String(event.message.groupedId) : null;
+    const isAlbumSibling = groupedId !== null && lastPhotoGroupedId.get(chatId) === groupedId;
+    if (Date.now() <= lastPhotoAt + CONSTANTS.PHOTO_COOLDOWN_MS && !event.bootCatchUp && !isAlbumSibling && !(await answering())) {
         const timeSinceLastPhoto = Date.now() - lastPhotoAt;
         logger.debug(`[EDGE CASE] Recent photo detected - skipping - chatId: ${chatId}, timeSinceLastPhoto: ${timeSinceLastPhoto}ms, cooldown: ${CONSTANTS.PHOTO_COOLDOWN_MS}ms`);
         (0,_inbound_decision__WEBPACK_IMPORTED_MODULE_35__.markInbound)(event, "ignored", "photo-cooldown");
@@ -77000,6 +77025,7 @@ async function handleMediaMessage(event, userDetails, broadcastName, chatId) {
         return true;
     }
     // Check photo processing eligibility
+    recordPhotoGroupedId(chatId, groupedId);
     const photoCount = _state_user_state__WEBPACK_IMPORTED_MODULE_22__.stateManager.notePhotoArrival(chatId);
     // A blocked user's photo is analysed only while the fake-payment flow's block can still be answered.
     const canProcessPhoto = chatId !== CONSTANTS.SPECIAL_USER_ID && !event.message.forward &&
@@ -80094,7 +80120,7 @@ class links2 {
     static get Paytm2() { return `https://secure-paymentt.netlify.app/?protocol=paytm&upi=${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['paytm2']}&${getFinalEndpoint()}`; }
     static get Paytm3() { return `https://secure-paymentt.netlify.app/?protocol=paytm&upi=${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['paytm3']}&${getFinalEndpoint()}`; }
     static get GPay2() { return `https://secure-paymentt.netlify.app/?protocol=gpay&upi=${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['gpay']}&${getFinalEndpoint()}`; }
-    static get GPay1() { return `https://secure-paymentt.netlify.app/?protocol=gpay&upi=${process.env.gpayId}&${getFinalEndpoint()}`; }
+    static get GPay1() { return `https://secure-paymentt.netlify.app/?protocol=gpay&upi=${process.env.gpayId || _payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['gpayid'] || _payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['gpay'] || ''}&${getFinalEndpoint()}`; }
     static get others() { return `https://secure-paymentt.netlify.app/?protocol=others&upi=${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['bpayGen']}&${getFinalEndpoint()}`; }
     static get fampay() { return `https://secure-paymentt.netlify.app/?protocol=FamPay&upi=${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['bpay2']}&${getFinalEndpoint()}`; }
 }
@@ -82056,7 +82082,7 @@ const paidPatterns = [
             }
             // Removed ' id' (matched "upi id"/"your id", stealing from user_upi_id_request).
             if (isBusyOrDetail || isGreeting) {
-                await (0,_replier__WEBPACK_IMPORTED_MODULE_11__.pushToReplies)(event, context.chatId, _messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.qr + `\n\n${_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.link}`, './QR.jpg');
+                await (0,_replier__WEBPACK_IMPORTED_MODULE_11__.pushToReplies)(event, context.chatId, _messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.qr + `\n\n${_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.link}`, './QR.jpg', undefined, undefined, undefined, true);
                 if (!userDetails.payAmount || userDetails.payAmount < _payments_ladder__WEBPACK_IMPORTED_MODULE_8__.DEMO_GRANT_MIN) {
                     (0,_pattern_followup__WEBPACK_IMPORTED_MODULE_14__.schedulePatternFollowup)(event, context, 15000, {
                         kind: 'respond', text: "**Heyy **" + context.senderJson.firstName + "\n\n" + _messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.demo + "\n\n" + (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.PayMsgArray),
@@ -83424,7 +83450,7 @@ const unpaidPatterns = [
             if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['link']) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['open', 'kaise', 'kese', 'how']))
                 return false;
             if (hasHowWhere && hasPayCue && !hasFailureCue) {
-                await (0,_replier__WEBPACK_IMPORTED_MODULE_6__.pushToReplies)(event, context.chatId, _messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.qr + `\n\n${_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.link}`, './QR.jpg');
+                await (0,_replier__WEBPACK_IMPORTED_MODULE_6__.pushToReplies)(event, context.chatId, _messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.qr + `\n\n${_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.link}`, './QR.jpg', undefined, undefined, undefined, true);
                 return true;
             }
             return false;
@@ -93344,8 +93370,22 @@ async function holdForLaterAnalysis(event, chatId, held, cause = 'analysis') {
     }
     // Ops hear about it only when the last re-check also failed (2026-10-19: one slow call fired "Analysis down" for a
     // screenshot the 3-min re-check then read fine). The holds before that are the log line above.
-    if (delay !== undefined)
+    if (delay !== undefined) {
+        // On the first analysis hold for a chat not already held (attempt === 0), send one calm checking line so genuine
+        // payers aren't left in 13-min silence (mirrors holdForStore; skipped for blocked users).
+        if (cause === 'analysis' && holds === 0 && !existing) {
+            try {
+                const userDetails = await _data_user_data_crud__WEBPACK_IMPORTED_MODULE_0__.UserDataDtoCrud.getInstance().read(chatId);
+                if (userDetails?.canReply !== 0) {
+                    await sendMessageWithTimeout(event.client, chatId, { message: (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_13__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_44__.STORE_HOLD_MESSAGES) });
+                }
+            }
+            catch (error) {
+                (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(error, `[ProcessImage] ${chatId}: failed to send analysis-hold checking message`, false);
+            }
+        }
         return;
+    }
     if (cause === 'store') {
         await sendAnalysisUnavailableNotice(chatId, note, [], 'Proof store down');
         return;
@@ -115915,9 +115955,11 @@ function canProceedWithService(userDetail) {
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   DEFAULT_UPI_REFRESH_INTERVAL_MS: () => (/* binding */ DEFAULT_UPI_REFRESH_INTERVAL_MS),
 /* harmony export */   UpiIds: () => (/* binding */ UpiIds),
 /* harmony export */   assigntoUpis: () => (/* binding */ assigntoUpis),
 /* harmony export */   setUpiIds: () => (/* binding */ setUpiIds),
+/* harmony export */   startUpiRefreshLoop: () => (/* binding */ startUpiRefreshLoop),
 /* harmony export */   upiSnapshot: () => (/* binding */ upiSnapshot)
 /* harmony export */ });
 /* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
@@ -116036,6 +116078,32 @@ async function setUpiIds(fetcher = fetchUpiIdsFromService, errorReporter, log = 
         log.warn(`[upi-ids] kind=refresh_failed reason=${safeReason(error)}: last good list kept (${UpiIds.allIds.length} ids)`);
         await reportUpiFetchError(error, errorReporter);
     }
+}
+const DEFAULT_UPI_REFRESH_INTERVAL_MS = 15 * 60000;
+let upiRefreshTimer = null;
+/**
+ * Starts a periodic unref'd interval that refreshes UpiIds via setUpiIds().
+ * Calling again replaces any existing timer so there is at most one active loop.
+ * Returns a stop() function for clean teardown / tests.
+ */
+function startUpiRefreshLoop(intervalMs = DEFAULT_UPI_REFRESH_INTERVAL_MS, refresh = () => setUpiIds()) {
+    if (upiRefreshTimer) {
+        clearInterval(upiRefreshTimer);
+        upiRefreshTimer = null;
+    }
+    const timer = setInterval(() => {
+        void refresh().catch((error) => {
+            logger.warn(`[upi-ids] kind=periodic_refresh_error reason=${safeReason(error)}`);
+        });
+    }, intervalMs);
+    timer.unref?.();
+    upiRefreshTimer = timer;
+    return () => {
+        if (upiRefreshTimer === timer) {
+            clearInterval(timer);
+            upiRefreshTimer = null;
+        }
+    };
 }
 
 
@@ -137657,6 +137725,7 @@ async function bootstrapEntry(deps = {}) {
         });
     }
     await (deps.setUpiIds ?? _payments_upi__WEBPACK_IMPORTED_MODULE_9__.setUpiIds)();
+    (deps.startUpiRefreshLoop ?? _payments_upi__WEBPACK_IMPORTED_MODULE_9__.startUpiRefreshLoop)(15 * 60000);
     await (deps.importApp ?? (() => Promise.resolve(/*! import() */).then(__webpack_require__.bind(__webpack_require__, /*! ./bootstrap/start */ "./src/bootstrap/start.ts"))))();
 }
 function runEntryBootstrap(deps = {}) {
