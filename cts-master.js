@@ -17082,7 +17082,7 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
             return 'confirmed';
         }
         catch (error) {
-            const msg = rpcError(error);
+            const msg = `${rpcError(error)} ${errorText(error)}`;
             if (msg.includes('AUTH_KEY_UNREGISTERED') ||
                 msg.includes('SESSION_REVOKED') ||
                 msg.includes('USER_DEACTIVATED')) {
@@ -17111,6 +17111,40 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
             this.logger.warn(`Error disconnecting confirm client for ${maskPhone(entry.phone)}: ${errorText(error)}`);
         }
     }
+    async finalizeExpiredConfirmSession(confirmToken) {
+        const entry = TgSignupService_1.confirmSessions.get(confirmToken);
+        if (!entry)
+            return;
+        try {
+            const status = await this.probeAuthorizationStatus(entry.client);
+            if (status === 'confirmed') {
+                await this.usersService
+                    .updateByFilter({ session: entry.sessionString }, {
+                    sessionConfirmed: true,
+                    sessionConfirmStatus: 'confirmed',
+                    sessionConfirmedAt: new Date(),
+                })
+                    .catch((err) => this.logger.warn(`Failed to finalize confirmed status on timeout for ${maskPhone(entry.phone)}: ${errorText(err)}`));
+                this.logger.log(`Confirm timeout final probe: session alive -> marked confirmed for ${maskPhone(entry.phone)}`);
+            }
+            else if (status === 'revoked') {
+                await this.usersService
+                    .updateByFilter({ session: entry.sessionString }, {
+                    sessionConfirmed: false,
+                    sessionConfirmStatus: 'revoked',
+                    expired: true,
+                })
+                    .catch((err) => this.logger.warn(`Failed to finalize revoked status on timeout for ${maskPhone(entry.phone)}: ${errorText(err)}`));
+                this.logger.warn(`Confirm timeout final probe: session revoked -> marked expired for ${maskPhone(entry.phone)}`);
+            }
+        }
+        catch (err) {
+            this.logger.warn(`Confirm timeout final probe failed for ${maskPhone(entry.phone)}: ${errorText(err)}`);
+        }
+        finally {
+            await this.cleanupConfirmSession(confirmToken);
+        }
+    }
     async finalizeAuthenticatedSession(phone, client, user, sessionString, password, signupSource) {
         const probe = await this.probeAuthorizationStatus(client);
         const initialUnconfirmed = probe === 'pending';
@@ -17127,7 +17161,7 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
         }
         const confirmToken = (0, crypto_1.randomBytes)(24).toString('hex');
         const timeoutId = setTimeout(() => {
-            void this.cleanupConfirmSession(confirmToken);
+            void this.finalizeExpiredConfirmSession(confirmToken);
         }, TgSignupService_1.CONFIRM_TIMEOUT);
         timeoutId.unref?.();
         TgSignupService_1.confirmSessions.set(confirmToken, {
