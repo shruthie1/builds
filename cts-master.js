@@ -15868,7 +15868,7 @@ var __metadata = (this && this.__metadata) || function (k, v) {
     if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
 };
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.TgSignupResponse = exports.VerifyCodeDto = exports.SendCodeDto = void 0;
+exports.TgSignupResponse = exports.ConfirmStatusResponse = exports.ConfirmStatusDto = exports.VerifyCodeDto = exports.SendCodeDto = void 0;
 const swagger_1 = __webpack_require__(/*! @nestjs/swagger */ "@nestjs/swagger");
 const class_transformer_1 = __webpack_require__(/*! class-transformer */ "class-transformer");
 const class_validator_1 = __webpack_require__(/*! class-validator */ "class-validator");
@@ -15915,6 +15915,35 @@ __decorate([
     (0, class_transformer_1.Transform)(({ value }) => value === '' ? undefined : value),
     __metadata("design:type", String)
 ], VerifyCodeDto.prototype, "password", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({
+        description: 'Optional client/flow source tag (e.g. shruthi1:register)',
+        required: false
+    }),
+    (0, class_validator_1.IsString)(),
+    (0, class_validator_1.IsOptional)(),
+    __metadata("design:type", String)
+], VerifyCodeDto.prototype, "signupSource", void 0);
+class ConfirmStatusDto {
+}
+exports.ConfirmStatusDto = ConfirmStatusDto;
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Opaque confirmation token returned by /tgsignup/verify' }),
+    (0, class_validator_1.IsString)(),
+    (0, class_validator_1.IsNotEmpty)(),
+    __metadata("design:type", String)
+], ConfirmStatusDto.prototype, "confirmToken", void 0);
+class ConfirmStatusResponse {
+}
+exports.ConfirmStatusResponse = ConfirmStatusResponse;
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Current Telegram session confirmation status' }),
+    __metadata("design:type", String)
+], ConfirmStatusResponse.prototype, "status", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Human-readable status message', required: false }),
+    __metadata("design:type", String)
+], ConfirmStatusResponse.prototype, "message", void 0);
 class TgSignupResponse {
 }
 exports.TgSignupResponse = TgSignupResponse;
@@ -15978,6 +16007,22 @@ __decorate([
     (0, swagger_1.ApiProperty)({ description: '2FA password hint set by the account owner', required: false }),
     __metadata("design:type", String)
 ], TgSignupResponse.prototype, "passwordHint", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'True when Telegram still requires "Yes, it\'s me" confirmation', required: false }),
+    __metadata("design:type", Boolean)
+], TgSignupResponse.prototype, "confirmationRequired", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Opaque token for polling /tgsignup/confirm-status', required: false }),
+    __metadata("design:type", String)
+], TgSignupResponse.prototype, "confirmToken", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Authenticated user first name (for UI display)', required: false }),
+    __metadata("design:type", String)
+], TgSignupResponse.prototype, "firstName", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Authenticated user Telegram username (for UI display)', required: false }),
+    __metadata("design:type", String)
+], TgSignupResponse.prototype, "username", void 0);
 
 
 /***/ },
@@ -16074,19 +16119,28 @@ let TgSignupController = TgSignupController_1 = class TgSignupController {
     async verifyCode(verifyCodeDto) {
         try {
             this.logger.debug(`[VERIFY_CODE] Request received for phone: ${(0, tg_signup_service_1.maskPhone)(verifyCodeDto.phone)}`);
-            const result = await this.tgSignupService.verifyCode(verifyCodeDto.phone, verifyCodeDto.code, verifyCodeDto.password);
+            const result = verifyCodeDto.signupSource !== undefined
+                ? await this.tgSignupService.verifyCode(verifyCodeDto.phone, verifyCodeDto.code, verifyCodeDto.password, verifyCodeDto.signupSource)
+                : await this.tgSignupService.verifyCode(verifyCodeDto.phone, verifyCodeDto.code, verifyCodeDto.password);
             return {
                 status: result.requires2FA ? common_1.HttpStatus.BAD_REQUEST : common_1.HttpStatus.OK,
                 message: result.message || 'Successfully logged in',
                 session: result.session,
                 requires2FA: result.requires2FA,
                 passwordHint: result.passwordHint,
+                confirmationRequired: result.confirmationRequired,
+                confirmToken: result.confirmToken,
+                firstName: result.firstName,
+                username: result.username,
             };
         }
         catch (error) {
             this.logger.error(`[VERIFY_CODE] Error for phone: ${(0, tg_signup_service_1.maskPhone)(verifyCodeDto.phone)}`, loggableError(error));
             throw error;
         }
+    }
+    async confirmStatus(dto) {
+        return this.tgSignupService.checkConfirmStatus(dto.confirmToken);
     }
 };
 exports.TgSignupController = TgSignupController;
@@ -16154,6 +16208,22 @@ __decorate([
     __metadata("design:paramtypes", [tg_signup_dto_1.VerifyCodeDto]),
     __metadata("design:returntype", Promise)
 ], TgSignupController.prototype, "verifyCode", null);
+__decorate([
+    (0, common_1.Post)('confirm-status'),
+    (0, swagger_1.ApiOperation)({
+        summary: 'Check Telegram login confirmation status',
+        description: 'Checks whether the user has tapped "Yes, it\'s me" in Telegram for a pending login session'
+    }),
+    (0, swagger_1.ApiResponse)({
+        status: common_1.HttpStatus.OK,
+        type: tg_signup_dto_1.ConfirmStatusResponse,
+        description: 'Current confirmation status (confirmed | pending | revoked | expired)'
+    }),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [tg_signup_dto_1.ConfirmStatusDto]),
+    __metadata("design:returntype", Promise)
+], TgSignupController.prototype, "confirmStatus", null);
 exports.TgSignupController = TgSignupController = TgSignupController_1 = __decorate([
     (0, common_1.Controller)('tgsignup'),
     (0, swagger_1.ApiTags)('tgsignup'),
@@ -16223,6 +16293,7 @@ Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.TgSignupService = void 0;
 exports.maskPhone = maskPhone;
 const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
+const crypto_1 = __webpack_require__(/*! crypto */ "crypto");
 const tl_1 = __webpack_require__(/*! telegram/tl */ "telegram/tl");
 const telegram_1 = __webpack_require__(/*! telegram */ "telegram");
 const sessions_1 = __webpack_require__(/*! telegram/sessions */ "telegram/sessions");
@@ -16321,7 +16392,11 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
     async onModuleDestroy() {
         clearInterval(this.cleanupInterval);
         const phones = Array.from(TgSignupService_1.activeClients.keys());
-        await Promise.all(phones.map(phone => this.disconnectClient(phone)));
+        const tokens = Array.from(TgSignupService_1.confirmSessions.keys());
+        await Promise.all([
+            ...phones.map(phone => this.disconnectClient(phone)),
+            ...tokens.map(token => this.cleanupConfirmSession(token)),
+        ]);
     }
     async cleanupStaleSessions() {
         for (const [phone, session] of TgSignupService_1.activeClients) {
@@ -16756,11 +16831,11 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
             return mapped;
         }
     }
-    async verifyCode(phone, code, password) {
+    async verifyCode(phone, code, password, signupSource) {
         phone = this.validatePhoneNumber(phone);
-        return this.withPhoneLock(phone, () => this.verifyCodeLocked(phone, code, password));
+        return this.withPhoneLock(phone, () => this.verifyCodeLocked(phone, code, password, signupSource));
     }
-    async verifyCodeLocked(phone, code, password) {
+    async verifyCodeLocked(phone, code, password, signupSource) {
         const startedAt = Date.now();
         let outcome = 'error';
         try {
@@ -16780,7 +16855,7 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
                     outcome = 'needs_2fa';
                     return this.twoFactorRequired(session);
                 }
-                const result = await this.handle2FALogin(phone, client, password);
+                const result = await this.handle2FALogin(phone, client, password, undefined, signupSource);
                 outcome = '2fa_ok';
                 return result;
             }
@@ -16798,8 +16873,7 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
                 }
                 if (signInResult instanceof tl_1.Api.auth.AuthorizationSignUpRequired) {
                     this.logger.log(`New user registration required for ${maskPhone(phone)}`);
-                    const result = await this.handleNewUserRegistration(phone, client, phoneCodeHash, signInResult.termsOfService);
-                    await this.disconnectClient(phone);
+                    const result = await this.handleNewUserRegistration(phone, client, phoneCodeHash, signInResult.termsOfService, signupSource);
                     outcome = 'signup_ok';
                     return result;
                 }
@@ -16808,8 +16882,7 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
                     throw new Error('Failed to generate session string');
                 }
                 session.sessionSnapshot = sessionString;
-                const userData = await this.processLoginResult(signInResult.user, sessionString, password);
-                await this.disconnectClient(phone);
+                const userData = await this.finalizeAuthenticatedSession(phone, client, signInResult.user, sessionString, password, signupSource);
                 outcome = 'login_ok';
                 return userData;
             }
@@ -16824,13 +16897,12 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
                         outcome = 'needs_2fa';
                         return this.twoFactorRequired(session);
                     }
-                    const result = await this.handle2FALogin(phone, client, password, srp);
+                    const result = await this.handle2FALogin(phone, client, password, srp, signupSource);
                     outcome = '2fa_ok';
                     return result;
                 }
                 if (msg.includes('PHONE_NUMBER_UNOCCUPIED')) {
-                    const result = await this.handleNewUserRegistration(phone, client, phoneCodeHash);
-                    await this.disconnectClient(phone);
+                    const result = await this.handleNewUserRegistration(phone, client, phoneCodeHash, undefined, signupSource);
                     outcome = 'signup_ok';
                     return result;
                 }
@@ -16886,7 +16958,7 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
             return undefined;
         }
     }
-    async handle2FALogin(phone, client, password, prefetchedSrp) {
+    async handle2FALogin(phone, client, password, prefetchedSrp, signupSource) {
         let signInResult;
         try {
             let srp = prefetchedSrp;
@@ -16939,11 +17011,10 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
         if (!sessionString) {
             throw new Error('Failed to generate session string');
         }
-        const userData = await this.processLoginResult(signInResult.user, sessionString, password);
-        await this.disconnectClient(phone);
+        const userData = await this.finalizeAuthenticatedSession(phone, client, signInResult.user, sessionString, password, signupSource);
         return userData;
     }
-    async handleNewUserRegistration(phone, client, phoneCodeHash, termsOfService) {
+    async handleNewUserRegistration(phone, client, phoneCodeHash, termsOfService, signupSource) {
         try {
             let signUpResult;
             try {
@@ -16962,7 +17033,7 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
             if (!sessionString) {
                 throw new Error('Failed to generate session string');
             }
-            return await this.processLoginResult(signUpResult.user, sessionString);
+            return await this.finalizeAuthenticatedSession(phone, client, signUpResult.user, sessionString, undefined, signupSource);
         }
         catch (error) {
             const errorDetails = (0, parseError_1.parseError)(error, "TGSIGNUP", false);
@@ -16989,7 +17060,146 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
             this.logger.warn(`AcceptTermsOfService failed for ${maskPhone(phone)}: ${errorText(error)}`);
         }
     }
-    async processLoginResult(user, sessionString, password) {
+    async probeAuthorizationStatus(client) {
+        const GetAuthorizations = tl_1.Api.account?.GetAuthorizations;
+        if (!GetAuthorizations) {
+            return 'confirmed';
+        }
+        try {
+            const res = await client.invoke(new GetAuthorizations());
+            const auths = Array.isArray(res?.authorizations) ? res.authorizations : [];
+            const current = auths.find((a) => Boolean(a?.current));
+            if (current?.unconfirmed) {
+                return 'pending';
+            }
+            return 'confirmed';
+        }
+        catch (error) {
+            const msg = rpcError(error);
+            if (msg.includes('AUTH_KEY_UNREGISTERED') ||
+                msg.includes('SESSION_REVOKED') ||
+                msg.includes('USER_DEACTIVATED')) {
+                return 'revoked';
+            }
+            this.logger.warn(`GetAuthorizations probe failed: ${errorText(error)}`);
+            return 'confirmed';
+        }
+    }
+    async cleanupConfirmSession(confirmToken) {
+        const entry = TgSignupService_1.confirmSessions.get(confirmToken);
+        if (!entry)
+            return;
+        TgSignupService_1.confirmSessions.delete(confirmToken);
+        clearTimeout(entry.timeoutId);
+        try {
+            if (entry.client?.connected) {
+                await entry.client.disconnect();
+            }
+        }
+        catch (error) {
+            this.logger.warn(`Error disconnecting confirm client for ${maskPhone(entry.phone)}: ${errorText(error)}`);
+        }
+    }
+    async finalizeAuthenticatedSession(phone, client, user, sessionString, password, signupSource) {
+        const probe = await this.probeAuthorizationStatus(client);
+        const confirmationRequired = probe === 'pending';
+        const response = await this.processLoginResult(user, sessionString, password, {
+            sessionConfirmed: !confirmationRequired,
+            sessionConfirmStatus: confirmationRequired ? 'pending' : 'not_required',
+            sessionConfirmedAt: confirmationRequired ? null : new Date(),
+            signupSource: signupSource?.trim() || null,
+        });
+        if (!confirmationRequired) {
+            await this.disconnectClient(phone);
+            return {
+                ...response,
+                confirmationRequired: false,
+            };
+        }
+        const active = TgSignupService_1.activeClients.get(phone);
+        if (active) {
+            clearTimeout(active.timeoutId);
+            TgSignupService_1.activeClients.delete(phone);
+        }
+        const confirmToken = (0, crypto_1.randomBytes)(24).toString('hex');
+        const timeoutId = setTimeout(() => {
+            void this.cleanupConfirmSession(confirmToken);
+        }, TgSignupService_1.CONFIRM_TIMEOUT);
+        timeoutId.unref?.();
+        TgSignupService_1.confirmSessions.set(confirmToken, {
+            phone,
+            client,
+            sessionString,
+            timeoutId,
+            createdAt: Date.now(),
+            lastCheckedAt: Date.now(),
+            lastStatus: 'pending',
+        });
+        return {
+            ...response,
+            message: 'Please confirm login in Telegram',
+            confirmationRequired: true,
+            confirmToken,
+        };
+    }
+    async checkConfirmStatus(confirmToken) {
+        const token = String(confirmToken || '').trim();
+        const entry = TgSignupService_1.confirmSessions.get(token);
+        if (!entry) {
+            return {
+                status: 'expired',
+                message: 'Confirmation window expired. Please try again.',
+            };
+        }
+        const now = Date.now();
+        if (now - entry.lastCheckedAt < TgSignupService_1.CONFIRM_CHECK_MIN_INTERVAL_MS) {
+            return {
+                status: 'pending',
+                message: 'Waiting for confirmation in Telegram',
+            };
+        }
+        entry.lastCheckedAt = now;
+        const status = await this.probeAuthorizationStatus(entry.client);
+        if (status === 'pending') {
+            return {
+                status: 'pending',
+                message: 'Not confirmed yet — open Telegram and tap "Yes, it\'s me"',
+            };
+        }
+        if (status === 'confirmed') {
+            try {
+                await this.usersService.updateByFilter({ session: entry.sessionString }, {
+                    sessionConfirmed: true,
+                    sessionConfirmStatus: 'confirmed',
+                    sessionConfirmedAt: new Date(),
+                });
+            }
+            catch (error) {
+                this.logger.warn(`Failed to mark session confirmed for ${maskPhone(entry.phone)}: ${errorText(error)}`);
+            }
+            await this.cleanupConfirmSession(token);
+            return {
+                status: 'confirmed',
+                message: 'Login confirmed',
+            };
+        }
+        try {
+            await this.usersService.updateByFilter({ session: entry.sessionString }, {
+                sessionConfirmed: false,
+                sessionConfirmStatus: 'revoked',
+                expired: true,
+            });
+        }
+        catch (error) {
+            this.logger.warn(`Failed to mark session revoked for ${maskPhone(entry.phone)}: ${errorText(error)}`);
+        }
+        await this.cleanupConfirmSession(token);
+        return {
+            status: 'revoked',
+            message: 'Login was declined in Telegram. Please try again.',
+        };
+    }
+    async processLoginResult(user, sessionString, password, confirmMeta) {
         try {
             if (!user || !sessionString) {
                 throw new Error('Invalid user data or session string');
@@ -17006,6 +17216,10 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
                 twoFA: !!password,
                 password: password || null,
                 expired: false,
+                sessionConfirmed: confirmMeta?.sessionConfirmed ?? true,
+                sessionConfirmStatus: confirmMeta?.sessionConfirmStatus ?? 'not_required',
+                sessionConfirmedAt: confirmMeta?.sessionConfirmedAt ?? now,
+                signupSource: confirmMeta?.signupSource ?? null,
                 channels: 0,
                 personalChats: 0,
                 totalChats: 0,
@@ -17036,6 +17250,8 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
                 status: 200,
                 message: 'Registration successful',
                 session: sessionString,
+                firstName: userData.firstName,
+                username: userData.username || undefined,
             };
         }
         catch (error) {
@@ -17049,6 +17265,8 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
 };
 exports.TgSignupService = TgSignupService;
 TgSignupService.LOGIN_TIMEOUT = 300000;
+TgSignupService.CONFIRM_TIMEOUT = 180000;
+TgSignupService.CONFIRM_CHECK_MIN_INTERVAL_MS = 2000;
 TgSignupService.SESSION_CLEANUP_INTERVAL = 300000;
 TgSignupService.PHONE_PREFIX = "+";
 TgSignupService.FLOOD_SLEEP_THRESHOLD = 3;
@@ -17056,6 +17274,7 @@ TgSignupService.REJECT_CACHE_MAX = 5000;
 TgSignupService.BANNED_CACHE_MS = 6 * 60 * 60 * 1000;
 TgSignupService.INVALID_CACHE_MS = 60 * 60 * 1000;
 TgSignupService.activeClients = new Map();
+TgSignupService.confirmSessions = new Map();
 TgSignupService.phoneLocks = new Map();
 TgSignupService.inflightSends = new Map();
 TgSignupService.rejectCache = new Map();
@@ -65065,6 +65284,29 @@ __decorate([
     __metadata("design:type", String)
 ], CreateUserDto.prototype, "password", void 0);
 __decorate([
+    (0, swagger_1.ApiPropertyOptional)({ description: 'Whether Telegram login session confirmation succeeded' }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsBoolean)(),
+    __metadata("design:type", Boolean)
+], CreateUserDto.prototype, "sessionConfirmed", void 0);
+__decorate([
+    (0, swagger_1.ApiPropertyOptional)({ description: 'Session confirmation outcome (confirmed | pending | revoked | not_required)' }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], CreateUserDto.prototype, "sessionConfirmStatus", void 0);
+__decorate([
+    (0, swagger_1.ApiPropertyOptional)({ description: 'Timestamp when session confirmation succeeded' }),
+    (0, class_validator_1.IsOptional)(),
+    __metadata("design:type", Date)
+], CreateUserDto.prototype, "sessionConfirmedAt", void 0);
+__decorate([
+    (0, swagger_1.ApiPropertyOptional)({ description: 'Originating client/flow for registration' }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], CreateUserDto.prototype, "signupSource", void 0);
+__decorate([
     (0, swagger_1.ApiPropertyOptional)({ description: 'Channel count', default: 0 }),
     (0, class_validator_1.IsOptional)(),
     (0, class_validator_1.IsNumber)(),
@@ -65496,6 +65738,26 @@ __decorate([
     (0, mongoose_1.Prop)({ required: false }),
     __metadata("design:type", String)
 ], User.prototype, "password", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Whether Telegram login session confirmation ("Yes, it\'s me") succeeded', required: false }),
+    (0, mongoose_1.Prop)({ required: false, type: Boolean }),
+    __metadata("design:type", Boolean)
+], User.prototype, "sessionConfirmed", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Session confirmation outcome', required: false }),
+    (0, mongoose_1.Prop)({ required: false, type: String }),
+    __metadata("design:type", String)
+], User.prototype, "sessionConfirmStatus", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Timestamp when Telegram session confirmation succeeded', required: false }),
+    (0, mongoose_1.Prop)({ required: false, type: Date }),
+    __metadata("design:type", Date)
+], User.prototype, "sessionConfirmedAt", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Originating client/flow for registration (e.g. shruthi1:register)', required: false }),
+    (0, mongoose_1.Prop)({ required: false, type: String }),
+    __metadata("design:type", String)
+], User.prototype, "signupSource", void 0);
 __decorate([
     (0, swagger_1.ApiProperty)({ description: 'Starred for manual review' }),
     (0, mongoose_1.Prop)({ required: false, type: Boolean, default: false }),
