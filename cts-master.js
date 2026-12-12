@@ -1964,19 +1964,13 @@ let AppService = AppService_1 = class AppService {
         };
         const threeDaysAgo = Date.now() - 3 * 24 * 60 * 60 * 1000;
         try {
-            const query1 = {
-                chatId,
-                profile: { $exists: true, $ne: profile },
-                payAmount: { $gte: 10 },
-            };
-            const query2 = { chatId, profile: { $exists: true, $ne: profile } };
-            const document = await this.userDataService.executeQuery(query1);
-            const document2 = await this.userDataService.executeQuery(query2);
-            if (document.length > 0) {
-                resp.paid = document.length;
-            }
-            if (document2.length > 0) {
-                for (const doc of document2) {
+            const query = { chatId, profile: { $exists: true, $ne: profile } };
+            const docs = await this.userDataService.executeQuery(query);
+            if (docs.length > 0) {
+                for (const doc of docs) {
+                    if ((doc.payAmount ?? 0) >= 10) {
+                        resp.paid++;
+                    }
                     if (doc.canReply == 0) {
                         resp.canCall = false;
                     }
@@ -25354,6 +25348,7 @@ exports.BufferClientSchema.index({ clientId: 1 }, {
         inUse: true
     }
 });
+exports.BufferClientSchema.index({ clientId: 1, status: 1, inUse: 1, availableDate: 1 });
 exports.HARSH_RECHECK_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
 function buildSpamEligibleFilter(now = new Date()) {
     const harshCutoff = new Date(now.getTime() - exports.HARSH_RECHECK_AFTER_MS);
@@ -29189,8 +29184,13 @@ let ClientService = ClientService_1 = class ClientService {
     async recordDeadMainReport(clientId, mobile, reason) {
         if (!reason || !(0, degraded_swap_1.isDeadSwapReason)(reason) || reason.startsWith(degraded_swap_1.DEAD_MAIN_RESCUE_REASON))
             return;
+        const trimmedReason = reason.substring(0, 200);
         try {
-            await this.clientModel.updateOne({ clientId, mobile }, { $set: { deadMain: { mobile, reason: reason.substring(0, 200), at: new Date() } } }).exec();
+            const preserved = await this.clientModel.updateOne({ clientId, mobile, 'deadMain.mobile': mobile, 'deadMain.at': { $exists: true, $ne: null } }, { $set: { 'deadMain.reason': trimmedReason } }).exec();
+            if (preserved && typeof preserved.matchedCount === 'number' && preserved.matchedCount > 0) {
+                return;
+            }
+            await this.clientModel.updateOne({ clientId, mobile }, { $set: { deadMain: { mobile, reason: trimmedReason, at: new Date() } } }).exec();
         }
         catch (error) {
             this.logger.warn(`[${clientId}] Could not record the dead-main report: ${(0, parseError_1.parseError)(error, '', false).message}`);
@@ -29373,7 +29373,9 @@ let ClientService = ClientService_1 = class ClientService {
                 availableDate: { $gt: today },
             };
             const futureScanned = await this.bufferClientService.executeQuery(futureCandidateQuery, { availableDate: 1, createdAt: 1 }, degraded_swap_1.SETUP_SCAN_LIMIT);
-            const futureCandidateBufferClients = r3Mode === 'off' ? futureScanned : await this.recheckSpamEligible(r3Mode, futureScanned);
+            const triedDueMobiles = new Set(candidateBufferClients.map((c) => c.mobile));
+            const futureCandidateBufferClients = (r3Mode === 'off' ? futureScanned : await this.recheckSpamEligible(r3Mode, futureScanned))
+                .filter((c) => !triedDueMobiles.has(c.mobile));
             fallbackBudget = newProbeBudget();
             newBufferClient = await this.pickMainCandidate('own_future', futureCandidateBufferClients, existingClient.session, fallbackBudget, tier1Accept, 'allow');
             usedFutureAvailableFallback = !!newBufferClient;
@@ -29522,7 +29524,7 @@ let ClientService = ClientService_1 = class ClientService {
             });
             if (degradedPlan)
                 this.degradedPlans.set(planKey, degradedPlan);
-            await this.notify({
+            void this.notify({
                 title: 'Swap started',
                 fields: [
                     { label: 'Client ID', value: clientId },
@@ -29532,7 +29534,7 @@ let ClientService = ClientService_1 = class ClientService {
                     ...(degradedPlan ? [{ label: 'Degraded tier', value: String(degradedPlan.markerTier ?? `${degradedPlan.pickTier} (meets tier-1 rules)`), code: false }] : []),
                 ],
                 tables: this.probeSkipTables(probeBudget, fallbackBudget, degradedBudget === probeBudget ? undefined : degradedBudget),
-            });
+            }).catch((err) => this.logger.warn('Failed to send notification', err instanceof Error ? err.message : String(err)));
             this.logger.debug(`[${clientId}] Active client setup registered`, {
                 existingMobile: (0, monitor_util_1.maskMobile)(existingClientMobile),
                 newMobile: (0, monitor_util_1.maskMobile)(newBufferClient.mobile),
@@ -29624,7 +29626,6 @@ let ClientService = ClientService_1 = class ClientService {
             days,
             setupMobile: (0, monitor_util_1.maskMobile)(setupMobile || newMobile),
         });
-        await (0, Helpers_1.sleep)(2000);
         const existingClient = await this.findOne(clientId);
         if (!existingClient)
             throw new common_1.NotFoundException(`Client ${clientId} not found`);
@@ -29695,7 +29696,8 @@ let ClientService = ClientService_1 = class ClientService {
             });
             const updatedUsername = bufferDoc?.username || me.username;
             this.logger.info(`[${clientId}] Using pre-set buffer username: @${updatedUsername} (current TG: @${me.username})`);
-            await this.notify({ title: 'Cutover username', fields: [{ label: 'Client ID', value: clientId }, { label: 'New mobile', value: newMobile }, { label: 'Username', value: updatedUsername ? `@${updatedUsername}` : undefined }] });
+            void this.notify({ title: 'Cutover username', fields: [{ label: 'Client ID', value: clientId }, { label: 'New mobile', value: newMobile }, { label: 'Username', value: updatedUsername ? `@${updatedUsername}` : undefined }] })
+                .catch((err) => this.logger.warn('Failed to send notification', err instanceof Error ? err.message : String(err)));
             if (!newSession?.trim()) {
                 throw new common_1.BadRequestException(`Invalid replacement session for ${newMobile}`);
             }
@@ -29782,7 +29784,8 @@ let ClientService = ClientService_1 = class ClientService {
         }
         const cleanUpdateDto = this.cleanUpdateObject(updateClientDto);
         cleanUpdateDto.mobile = this.canonicalMobile(cleanUpdateDto.mobile);
-        await this.notifyClientUpdate(clientId);
+        void this.notifyClientUpdate(clientId)
+            .catch((err) => this.logger.warn('Failed to send notification', err instanceof Error ? err.message : String(err)));
         const degradedState = degradedPlan?.markerTier
             ? {
                 since: degradedPlan.since,
@@ -30388,11 +30391,17 @@ let ClientService = ClientService_1 = class ClientService {
         if (result.status === 'unknown' && result.sendFailed) {
             this.logger.warn(`[${budget.clientId}] Skipping setup candidate ${(0, monitor_util_1.maskMobile)(candidate.mobile)}: SpamBot probe send failed (${result.error || 'unknown error'})`);
             budget.skipped.push(`${candidate.mobile} probe failed: ${(result.error || 'unknown error').slice(0, 60)}`);
+            if (!accept.limited && !accept.harsh) {
+                await this.deferBrokenProbeCandidate(budget.clientId, candidate);
+            }
             return false;
         }
         if (result.status === 'unknown' && result.connectFailed) {
             this.logger.warn(`[${budget.clientId}] Skipping setup candidate ${(0, monitor_util_1.maskMobile)(candidate.mobile)}: SpamBot probe could not connect (${result.error || 'unknown error'})`);
             budget.skipped.push(`${candidate.mobile} connect failed`);
+            if (!accept.limited && !accept.harsh) {
+                await this.deferBrokenProbeCandidate(budget.clientId, candidate);
+            }
             return false;
         }
         if (result.status === 'unknown') {
@@ -30440,6 +30449,18 @@ let ClientService = ClientService_1 = class ClientService {
         this.logger.log((0, degraded_swap_1.swapCandidateLogLine)('skip', budget.clientId, { reason: result.status, mobile: (0, degraded_swap_1.last4)(candidate.mobile) }));
         budget.skipped.push(`${candidate.mobile} ${detail}`);
         return false;
+    }
+    async deferBrokenProbeCandidate(clientId, candidate) {
+        try {
+            const nextDate = client_helper_utils_1.ClientHelperUtils.toDateString(Date.now() + 24 * 60 * 60 * 1000);
+            const availableDate = candidate.availableDate && candidate.availableDate > nextDate
+                ? candidate.availableDate
+                : nextDate;
+            await this.bufferClientService?.update?.(candidate.mobile, { availableDate });
+        }
+        catch (error) {
+            this.logger.warn(`[${clientId}] Failed to defer broken probe candidate ${(0, monitor_util_1.maskMobile)(candidate.mobile)}: ${(0, parseError_1.parseError)(error, '', false).message}`);
+        }
     }
     buildEligibleBufferQuery(clientId, mobileFilter) {
         return {
@@ -68173,6 +68194,7 @@ exports.PushSubscriptionRecord = PushSubscriptionRecord = __decorate([
 exports.PushSubscriptionSchema = mongoose_1.SchemaFactory.createForClass(PushSubscriptionRecord);
 exports.PushSubscriptionSchema.index({ endpoint: 1, clientId: 1 }, { unique: true });
 exports.PushSubscriptionSchema.index({ lastSentAt: 1, lastActiveAt: 1 });
+exports.PushSubscriptionSchema.index({ consecutiveFailures: 1, lastSentAt: 1, lastActiveAt: 1 });
 
 
 /***/ },
@@ -68592,8 +68614,10 @@ let WebPushService = WebPushService_1 = class WebPushService {
     async dispatchDueReminders(nowMs = Date.now(), sendLimit = 250, pageSize = 250) {
         const vapid = await this.getVapidConfig();
         if (!vapid) {
+            this.logger.warn('Skipping web-push reminder dispatch: VAPID config is unavailable');
             return { scanned: 0, sent: 0, removed: 0, skipped: 0 };
         }
+        const SEND_CONCURRENCY = 10;
         const cutoff = nowMs - 6 * 60 * 60 * 1000;
         let scanned = 0;
         let sent = 0;
@@ -68618,39 +68642,50 @@ let WebPushService = WebPushService_1 = class WebPushService {
                 break;
             lastId = candidates[candidates.length - 1]._id;
             scanned += candidates.length;
-            for (const sub of candidates) {
-                if (sent >= sendLimit)
-                    break;
-                const { due, local } = (0, push_messages_1.isSubscriptionDue)(sub, nowMs);
-                if (!due) {
-                    skipped += 1;
-                    continue;
+            let cursor = 0;
+            let inFlight = 0;
+            const runWorker = async () => {
+                while (cursor < candidates.length && sent + inFlight < sendLimit) {
+                    const sub = candidates[cursor++];
+                    const { due, local } = (0, push_messages_1.isSubscriptionDue)(sub, nowMs);
+                    if (!due) {
+                        skipped += 1;
+                        continue;
+                    }
+                    inFlight += 1;
+                    try {
+                        const body = (0, push_messages_1.pickIndianReminderMessage)(local.hour);
+                        const result = await this.sendOne(sub, {
+                            title: sub.clientName || sub.clientId,
+                            body,
+                            url: sub.chatUrl || '/chat',
+                            tag: `chat-${sub.clientId}`,
+                        }, vapid);
+                        if (result.ok) {
+                            sent += 1;
+                            await this.pushModel.updateOne({ _id: sub._id }, {
+                                $set: {
+                                    lastSentAt: nowMs,
+                                    lastSentLocalDate: local.localDate,
+                                    consecutiveFailures: 0,
+                                },
+                            });
+                        }
+                        else if (result.gone) {
+                            removed += 1;
+                            await this.pushModel.deleteOne({ _id: sub._id });
+                        }
+                        else {
+                            await this.pushModel.updateOne({ _id: sub._id }, { $inc: { consecutiveFailures: 1 } });
+                        }
+                    }
+                    finally {
+                        inFlight -= 1;
+                    }
                 }
-                const body = (0, push_messages_1.pickIndianReminderMessage)(local.hour);
-                const result = await this.sendOne(sub, {
-                    title: sub.clientName || sub.clientId,
-                    body,
-                    url: sub.chatUrl || '/chat',
-                    tag: `chat-${sub.clientId}`,
-                }, vapid);
-                if (result.ok) {
-                    sent += 1;
-                    await this.pushModel.updateOne({ _id: sub._id }, {
-                        $set: {
-                            lastSentAt: nowMs,
-                            lastSentLocalDate: local.localDate,
-                            consecutiveFailures: 0,
-                        },
-                    });
-                }
-                else if (result.gone) {
-                    removed += 1;
-                    await this.pushModel.deleteOne({ _id: sub._id });
-                }
-                else {
-                    await this.pushModel.updateOne({ _id: sub._id }, { $inc: { consecutiveFailures: 1 } });
-                }
-            }
+            };
+            const workerCount = Math.min(SEND_CONCURRENCY, Math.max(1, sendLimit - sent));
+            await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
             if (candidates.length < pageSize)
                 break;
         }
