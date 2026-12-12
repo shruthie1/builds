@@ -1496,6 +1496,7 @@ const payment_uncredit_module_1 = __webpack_require__(/*! ./components/payment-u
 const payment_health_module_1 = __webpack_require__(/*! ./components/payment-health/payment-health.module */ "./src/components/payment-health/payment-health.module.ts");
 const file_module_1 = __webpack_require__(/*! ./components/files/file.module */ "./src/components/files/file.module.ts");
 const client_channels_module_1 = __webpack_require__(/*! ./components/client-channels/client-channels.module */ "./src/components/client-channels/client-channels.module.ts");
+const web_push_module_1 = __webpack_require__(/*! ./components/web-push/web-push.module */ "./src/components/web-push/web-push.module.ts");
 const app_service_1 = __webpack_require__(/*! ./app.service */ "./src/app.service.ts");
 const runtime_config_service_1 = __webpack_require__(/*! ./control-plane/config/runtime-config.service */ "./src/control-plane/config/runtime-config.service.ts");
 const scheduled_jobs_service_1 = __webpack_require__(/*! ./control-plane/jobs/scheduled-jobs.service */ "./src/control-plane/jobs/scheduled-jobs.service.ts");
@@ -1542,6 +1543,7 @@ exports.AppModule = AppModule = __decorate([
             dynamic_data_module_1.DynamicDataModule,
             collection_insights_module_1.CollectionInsightsModule,
             client_channels_module_1.ClientChannelsModule,
+            web_push_module_1.WebPushModule,
             file_module_1.FileModule.register(),
         ],
         providers: [
@@ -67670,6 +67672,602 @@ exports.UsersService = UsersService = UsersService_1 = __decorate([
 
 /***/ },
 
+/***/ "./src/components/web-push/push-messages.ts"
+/*!**************************************************!*\
+  !*** ./src/components/web-push/push-messages.ts ***!
+  \**************************************************/
+(__unused_webpack_module, exports) {
+
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.MIN_GAP_AFTER_ACTIVITY_MS = exports.WAKING_HOUR_END = exports.WAKING_HOUR_START = void 0;
+exports.getLocalTimeParts = getLocalTimeParts;
+exports.isSubscriptionDue = isSubscriptionDue;
+exports.pickIndianReminderMessage = pickIndianReminderMessage;
+const DAYTIME_MESSAGES = [
+    'Heyy, free ho abhi? 😊',
+    'Oye, had lunch? Come online na',
+    'Hii ji, kya chal raha hai aaj? 🙈',
+    'Heyy yaar, thodi baatein karte hain?',
+    'Arre hello! Online aao na 💬',
+];
+const EVENING_MESSAGES = [
+    'Heyy, busy ho kya? 🥺',
+    'Oye… u there? Bored hu',
+    'Aaj baat nahi karni kya? 🙈',
+    'Free ho abhi? Msg karo na 💬',
+    'Oye hoye, bhool gaye kya? 😜',
+];
+const NIGHT_MESSAGES = [
+    'Still awake? Msg karo na 💬',
+    'Oye… neend nahi aa rahi, online ho?',
+    'Heyy, free ho abhi? Come chat na 🙈',
+    'Waiting for your msg… u there? 😊',
+];
+function getLocalTimeParts(timezone, nowMs = Date.now()) {
+    const safeTz = timezone || 'Asia/Kolkata';
+    const date = new Date(nowMs);
+    const format = (tz) => {
+        const parts = new Intl.DateTimeFormat('en-CA', {
+            timeZone: tz,
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            hourCycle: 'h23',
+        }).formatToParts(date);
+        const get = (type) => parts.find((p) => p.type === type)?.value || '00';
+        return {
+            hour: Number(get('hour')),
+            localDate: `${get('year')}-${get('month')}-${get('day')}`,
+        };
+    };
+    try {
+        return format(safeTz);
+    }
+    catch {
+        return format('Asia/Kolkata');
+    }
+}
+exports.WAKING_HOUR_START = 10;
+exports.WAKING_HOUR_END = 23;
+exports.MIN_GAP_AFTER_ACTIVITY_MS = 6 * 60 * 60 * 1000;
+function isSubscriptionDue(sub, nowMs = Date.now()) {
+    const local = getLocalTimeParts(sub.timezone || 'Asia/Kolkata', nowMs);
+    if (local.hour < exports.WAKING_HOUR_START || local.hour >= exports.WAKING_HOUR_END) {
+        return { due: false, local };
+    }
+    if (sub.lastSentLocalDate && sub.lastSentLocalDate === local.localDate) {
+        return { due: false, local };
+    }
+    if ((sub.lastActiveAt || 0) > nowMs - exports.MIN_GAP_AFTER_ACTIVITY_MS) {
+        return { due: false, local };
+    }
+    if ((sub.lastSentAt || 0) > nowMs - exports.MIN_GAP_AFTER_ACTIVITY_MS) {
+        return { due: false, local };
+    }
+    return { due: true, local };
+}
+function pickIndianReminderMessage(localHour, rng = Math.random) {
+    const pool = localHour < 16
+        ? DAYTIME_MESSAGES
+        : localHour < 20
+            ? EVENING_MESSAGES
+            : NIGHT_MESSAGES;
+    return pool[Math.floor(rng() * pool.length)];
+}
+
+
+/***/ },
+
+/***/ "./src/components/web-push/schemas/push-subscription.schema.ts"
+/*!*********************************************************************!*\
+  !*** ./src/components/web-push/schemas/push-subscription.schema.ts ***!
+  \*********************************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.PushSubscriptionSchema = exports.PushSubscriptionRecord = void 0;
+const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
+let PushSubscriptionRecord = class PushSubscriptionRecord {
+};
+exports.PushSubscriptionRecord = PushSubscriptionRecord;
+__decorate([
+    (0, mongoose_1.Prop)({ required: true, trim: true }),
+    __metadata("design:type", String)
+], PushSubscriptionRecord.prototype, "endpoint", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ required: true, trim: true, lowercase: true }),
+    __metadata("design:type", String)
+], PushSubscriptionRecord.prototype, "clientId", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ required: true, trim: true }),
+    __metadata("design:type", String)
+], PushSubscriptionRecord.prototype, "clientName", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ required: true, type: Object }),
+    __metadata("design:type", Object)
+], PushSubscriptionRecord.prototype, "keys", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ default: 'Asia/Kolkata', trim: true }),
+    __metadata("design:type", String)
+], PushSubscriptionRecord.prototype, "timezone", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ default: '/chat', trim: true }),
+    __metadata("design:type", String)
+], PushSubscriptionRecord.prototype, "chatUrl", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ default: () => Date.now() }),
+    __metadata("design:type", Number)
+], PushSubscriptionRecord.prototype, "lastActiveAt", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ default: 0 }),
+    __metadata("design:type", Number)
+], PushSubscriptionRecord.prototype, "lastSentAt", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ default: '' }),
+    __metadata("design:type", String)
+], PushSubscriptionRecord.prototype, "lastSentLocalDate", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ default: 0 }),
+    __metadata("design:type", Number)
+], PushSubscriptionRecord.prototype, "consecutiveFailures", void 0);
+exports.PushSubscriptionRecord = PushSubscriptionRecord = __decorate([
+    (0, mongoose_1.Schema)({
+        collection: 'pushSubscriptions',
+        timestamps: true,
+        versionKey: false,
+    })
+], PushSubscriptionRecord);
+exports.PushSubscriptionSchema = mongoose_1.SchemaFactory.createForClass(PushSubscriptionRecord);
+exports.PushSubscriptionSchema.index({ endpoint: 1, clientId: 1 }, { unique: true });
+exports.PushSubscriptionSchema.index({ lastSentAt: 1, lastActiveAt: 1 });
+
+
+/***/ },
+
+/***/ "./src/components/web-push/web-push-crypto.ts"
+/*!****************************************************!*\
+  !*** ./src/components/web-push/web-push-crypto.ts ***!
+  \****************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.isAllowedPushEndpoint = isAllowedPushEndpoint;
+exports.isValidPushKeys = isValidPushKeys;
+exports.buildVapidAuthHeader = buildVapidAuthHeader;
+exports.encryptWebPushPayload = encryptWebPushPayload;
+const crypto_1 = __webpack_require__(/*! crypto */ "crypto");
+function toBase64Url(buf) {
+    return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+function fromBase64Url(str) {
+    const padded = str + '='.repeat((4 - (str.length % 4)) % 4);
+    return Buffer.from(padded.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+}
+const ALLOWED_PUSH_HOST_PATTERNS = [
+    /^fcm\.googleapis\.com$/i,
+    /^android\.googleapis\.com$/i,
+    /^updates\.push\.services\.mozilla\.com$/i,
+    /^(?:[a-z0-9-]+\.)?push\.apple\.com$/i,
+    /^(?:[a-z0-9-]+\.)?notify\.windows\.com$/i,
+    /^(?:[a-z0-9-]+\.)?push\.samsungosp\.com$/i,
+    /^(?:[a-z0-9-]+\.)?push\.opera\.com$/i,
+];
+function isAllowedPushEndpoint(endpoint) {
+    try {
+        const parsed = new URL(endpoint);
+        if (parsed.protocol !== 'https:')
+            return false;
+        if (parsed.username || parsed.password)
+            return false;
+        if (parsed.port && parsed.port !== '443')
+            return false;
+        return ALLOWED_PUSH_HOST_PATTERNS.some((pattern) => pattern.test(parsed.hostname));
+    }
+    catch {
+        return false;
+    }
+}
+function isValidPushKeys(keys) {
+    if (!keys?.p256dh || !keys?.auth)
+        return false;
+    try {
+        const pub = fromBase64Url(keys.p256dh);
+        const auth = fromBase64Url(keys.auth);
+        return pub.length === 65 && pub[0] === 0x04 && auth.length === 16;
+    }
+    catch {
+        return false;
+    }
+}
+function buildVapidAuthHeader(endpoint, vapid, nowSec = Math.floor(Date.now() / 1000)) {
+    const origin = new URL(endpoint).origin;
+    const header = toBase64Url(Buffer.from(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
+    const claims = toBase64Url(Buffer.from(JSON.stringify({
+        aud: origin,
+        exp: nowSec + 12 * 60 * 60,
+        sub: vapid.subject,
+    })));
+    const signingInput = `${header}.${claims}`;
+    const rawPub = fromBase64Url(vapid.publicKey);
+    if (rawPub.length !== 65 || rawPub[0] !== 0x04) {
+        throw new Error('Invalid VAPID public key (expected 65-byte uncompressed P-256 point)');
+    }
+    const x = toBase64Url(rawPub.subarray(1, 33));
+    const y = toBase64Url(rawPub.subarray(33, 65));
+    const d = vapid.privateKey;
+    const privateKey = (0, crypto_1.createPrivateKey)({
+        key: { kty: 'EC', crv: 'P-256', x, y, d },
+        format: 'jwk',
+    });
+    const signer = (0, crypto_1.createSign)('SHA256');
+    signer.update(signingInput);
+    signer.end();
+    const signature = signer.sign({ key: privateKey, dsaEncoding: 'ieee-p1363' });
+    return `vapid t=${signingInput}.${toBase64Url(signature)}, k=${vapid.publicKey}`;
+}
+function encryptWebPushPayload(plaintext, keys) {
+    const userPublicKey = fromBase64Url(keys.p256dh);
+    const authSecret = fromBase64Url(keys.auth);
+    if (userPublicKey.length !== 65 || userPublicKey[0] !== 0x04) {
+        throw new Error('Invalid subscription p256dh key');
+    }
+    if (authSecret.length !== 16) {
+        throw new Error('Invalid subscription auth secret');
+    }
+    const localEcdh = (0, crypto_1.createECDH)('prime256v1');
+    localEcdh.generateKeys();
+    const localPublicKey = localEcdh.getPublicKey();
+    const sharedSecret = localEcdh.computeSecret(userPublicKey);
+    const salt = (0, crypto_1.randomBytes)(16);
+    const keyInfo = Buffer.concat([
+        Buffer.from('WebPush: info\0', 'utf8'),
+        userPublicKey,
+        localPublicKey,
+    ]);
+    const ikm = Buffer.from((0, crypto_1.hkdfSync)('sha256', sharedSecret, authSecret, keyInfo, 32));
+    const cek = Buffer.from((0, crypto_1.hkdfSync)('sha256', ikm, salt, Buffer.from('Content-Encoding: aes128gcm\0', 'utf8'), 16));
+    const nonce = Buffer.from((0, crypto_1.hkdfSync)('sha256', ikm, salt, Buffer.from('Content-Encoding: nonce\0', 'utf8'), 12));
+    const recordPayload = Buffer.concat([
+        Buffer.isBuffer(plaintext) ? plaintext : Buffer.from(plaintext, 'utf8'),
+        Buffer.from([0x02]),
+    ]);
+    const cipher = (0, crypto_1.createCipheriv)('aes-128-gcm', cek, nonce);
+    const ciphertext = Buffer.concat([cipher.update(recordPayload), cipher.final(), cipher.getAuthTag()]);
+    const recordSize = Buffer.alloc(4);
+    recordSize.writeUInt32BE(4096, 0);
+    const header = Buffer.concat([salt, recordSize, Buffer.from([localPublicKey.length]), localPublicKey]);
+    return Buffer.concat([header, ciphertext]);
+}
+
+
+/***/ },
+
+/***/ "./src/components/web-push/web-push.controller.ts"
+/*!********************************************************!*\
+  !*** ./src/components/web-push/web-push.controller.ts ***!
+  \********************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+var __param = (this && this.__param) || function (paramIndex, decorator) {
+    return function (target, key) { decorator(target, key, paramIndex); }
+};
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.WebPushController = void 0;
+const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
+const swagger_1 = __webpack_require__(/*! @nestjs/swagger */ "@nestjs/swagger");
+const web_push_service_1 = __webpack_require__(/*! ./web-push.service */ "./src/components/web-push/web-push.service.ts");
+let WebPushController = class WebPushController {
+    constructor(webPushService) {
+        this.webPushService = webPushService;
+    }
+    getVapidPublicKey() {
+        return { publicKey: this.webPushService.getVapidPublicKey() };
+    }
+    subscribe(body) {
+        return this.webPushService.upsertSubscription(body);
+    }
+    unsubscribe(body) {
+        return this.webPushService.removeSubscription(body?.endpoint, body?.clientId);
+    }
+};
+exports.WebPushController = WebPushController;
+__decorate([
+    (0, common_1.Get)('vapid-public-key'),
+    (0, swagger_1.ApiOperation)({ summary: 'Get VAPID public key for browser Web Push subscription' }),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", []),
+    __metadata("design:returntype", void 0)
+], WebPushController.prototype, "getVapidPublicKey", null);
+__decorate([
+    (0, common_1.Post)('subscribe'),
+    (0, swagger_1.ApiOperation)({ summary: 'Register or refresh a browser Web Push subscription per client' }),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", void 0)
+], WebPushController.prototype, "subscribe", null);
+__decorate([
+    (0, common_1.Delete)('unsubscribe'),
+    (0, swagger_1.ApiOperation)({ summary: 'Remove a browser Web Push subscription' }),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", void 0)
+], WebPushController.prototype, "unsubscribe", null);
+exports.WebPushController = WebPushController = __decorate([
+    (0, swagger_1.ApiTags)('WebPush'),
+    (0, common_1.Controller)('push'),
+    __metadata("design:paramtypes", [web_push_service_1.WebPushService])
+], WebPushController);
+
+
+/***/ },
+
+/***/ "./src/components/web-push/web-push.module.ts"
+/*!****************************************************!*\
+  !*** ./src/components/web-push/web-push.module.ts ***!
+  \****************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.WebPushModule = void 0;
+const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
+const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
+const push_subscription_schema_1 = __webpack_require__(/*! ./schemas/push-subscription.schema */ "./src/components/web-push/schemas/push-subscription.schema.ts");
+const web_push_controller_1 = __webpack_require__(/*! ./web-push.controller */ "./src/components/web-push/web-push.controller.ts");
+const web_push_service_1 = __webpack_require__(/*! ./web-push.service */ "./src/components/web-push/web-push.service.ts");
+let WebPushModule = class WebPushModule {
+};
+exports.WebPushModule = WebPushModule;
+exports.WebPushModule = WebPushModule = __decorate([
+    (0, common_1.Module)({
+        imports: [
+            mongoose_1.MongooseModule.forFeature([
+                {
+                    name: push_subscription_schema_1.PushSubscriptionRecord.name,
+                    schema: push_subscription_schema_1.PushSubscriptionSchema,
+                },
+            ]),
+        ],
+        controllers: [web_push_controller_1.WebPushController],
+        providers: [web_push_service_1.WebPushService],
+        exports: [web_push_service_1.WebPushService],
+    })
+], WebPushModule);
+
+
+/***/ },
+
+/***/ "./src/components/web-push/web-push.service.ts"
+/*!*****************************************************!*\
+  !*** ./src/components/web-push/web-push.service.ts ***!
+  \*****************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+var __param = (this && this.__param) || function (paramIndex, decorator) {
+    return function (target, key) { decorator(target, key, paramIndex); }
+};
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+var WebPushService_1;
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.WebPushService = void 0;
+const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
+const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
+const mongoose_2 = __webpack_require__(/*! mongoose */ "mongoose");
+const axios_1 = __importDefault(__webpack_require__(/*! axios */ "axios"));
+const push_subscription_schema_1 = __webpack_require__(/*! ./schemas/push-subscription.schema */ "./src/components/web-push/schemas/push-subscription.schema.ts");
+const web_push_crypto_1 = __webpack_require__(/*! ./web-push-crypto */ "./src/components/web-push/web-push-crypto.ts");
+const push_messages_1 = __webpack_require__(/*! ./push-messages */ "./src/components/web-push/push-messages.ts");
+let WebPushService = WebPushService_1 = class WebPushService {
+    constructor(pushModel) {
+        this.pushModel = pushModel;
+        this.logger = new common_1.Logger(WebPushService_1.name);
+    }
+    getVapidConfig() {
+        const publicKey = (process.env.VAPID_PUBLIC_KEY || '').trim();
+        const privateKey = (process.env.VAPID_PRIVATE_KEY || '').trim();
+        const subject = (process.env.VAPID_SUBJECT || 'mailto:support@paidgirls.site').trim();
+        if (!publicKey || !privateKey)
+            return null;
+        return { publicKey, privateKey, subject };
+    }
+    getVapidPublicKey() {
+        return this.getVapidConfig()?.publicKey ?? null;
+    }
+    async upsertSubscription(body) {
+        const endpoint = (body?.subscription?.endpoint || '').trim();
+        const p256dh = (body?.subscription?.keys?.p256dh || '').trim();
+        const auth = (body?.subscription?.keys?.auth || '').trim();
+        const clientId = (body?.clientId || '').trim().toLowerCase();
+        if (!endpoint || !p256dh || !auth || !clientId) {
+            return { ok: false };
+        }
+        if (!(0, web_push_crypto_1.isAllowedPushEndpoint)(endpoint) || !(0, web_push_crypto_1.isValidPushKeys)({ p256dh, auth })) {
+            return { ok: false };
+        }
+        const clientName = (body.clientName || clientId).trim();
+        const timezone = (body.timezone || 'Asia/Kolkata').trim();
+        const chatUrl = (body.chatUrl || '/chat').trim();
+        await this.pushModel.updateOne({ endpoint, clientId }, {
+            $set: {
+                clientName,
+                keys: { p256dh, auth },
+                timezone,
+                chatUrl,
+                lastActiveAt: Date.now(),
+                consecutiveFailures: 0,
+            },
+            $setOnInsert: {
+                lastSentAt: 0,
+                lastSentLocalDate: '',
+            },
+        }, { upsert: true });
+        return { ok: true };
+    }
+    async removeSubscription(endpoint, clientId) {
+        const cleanEndpoint = (endpoint || '').trim();
+        if (!cleanEndpoint)
+            return { ok: false };
+        const filter = { endpoint: cleanEndpoint };
+        if (clientId)
+            filter.clientId = clientId.trim().toLowerCase();
+        await this.pushModel.deleteMany(filter);
+        return { ok: true };
+    }
+    async sendOne(sub, payload, vapid) {
+        if (!(0, web_push_crypto_1.isAllowedPushEndpoint)(sub.endpoint) || !(0, web_push_crypto_1.isValidPushKeys)(sub.keys)) {
+            this.logger.warn(`Removing invalid push subscription for ${sub.clientId}`);
+            return { ok: false, gone: true };
+        }
+        try {
+            const encrypted = (0, web_push_crypto_1.encryptWebPushPayload)(JSON.stringify(payload), sub.keys);
+            const authHeader = (0, web_push_crypto_1.buildVapidAuthHeader)(sub.endpoint, vapid);
+            const resp = await axios_1.default.post(sub.endpoint, encrypted, {
+                headers: {
+                    Authorization: authHeader,
+                    'Content-Encoding': 'aes128gcm',
+                    'Content-Type': 'application/octet-stream',
+                    TTL: '21600',
+                    Urgency: 'normal',
+                },
+                timeout: 15_000,
+                maxRedirects: 0,
+                validateStatus: () => true,
+            });
+            if (resp.status >= 200 && resp.status < 300) {
+                return { ok: true, status: resp.status };
+            }
+            const gone = resp.status === 404 || resp.status === 410;
+            return { ok: false, status: resp.status, gone };
+        }
+        catch (error) {
+            this.logger.warn(`Push send failed for ${sub.clientId}: ${error?.message}`);
+            return { ok: false };
+        }
+    }
+    async dispatchDueReminders(nowMs = Date.now(), sendLimit = 250, pageSize = 250) {
+        const vapid = this.getVapidConfig();
+        if (!vapid) {
+            return { scanned: 0, sent: 0, removed: 0, skipped: 0 };
+        }
+        const cutoff = nowMs - 6 * 60 * 60 * 1000;
+        let scanned = 0;
+        let sent = 0;
+        let removed = 0;
+        let skipped = 0;
+        let lastId = null;
+        while (sent < sendLimit) {
+            const query = {
+                lastActiveAt: { $lte: cutoff },
+                lastSentAt: { $lte: cutoff },
+                consecutiveFailures: { $lt: 4 },
+            };
+            if (lastId !== null) {
+                query._id = { $gt: lastId };
+            }
+            const candidates = await this.pushModel
+                .find(query)
+                .sort({ _id: 1 })
+                .limit(pageSize)
+                .lean();
+            if (candidates.length === 0)
+                break;
+            lastId = candidates[candidates.length - 1]._id;
+            scanned += candidates.length;
+            for (const sub of candidates) {
+                if (sent >= sendLimit)
+                    break;
+                const { due, local } = (0, push_messages_1.isSubscriptionDue)(sub, nowMs);
+                if (!due) {
+                    skipped += 1;
+                    continue;
+                }
+                const body = (0, push_messages_1.pickIndianReminderMessage)(local.hour);
+                const result = await this.sendOne(sub, {
+                    title: sub.clientName || sub.clientId,
+                    body,
+                    url: sub.chatUrl || '/chat',
+                    tag: `chat-${sub.clientId}`,
+                }, vapid);
+                if (result.ok) {
+                    sent += 1;
+                    await this.pushModel.updateOne({ _id: sub._id }, {
+                        $set: {
+                            lastSentAt: nowMs,
+                            lastSentLocalDate: local.localDate,
+                            consecutiveFailures: 0,
+                        },
+                    });
+                }
+                else if (result.gone) {
+                    removed += 1;
+                    await this.pushModel.deleteOne({ _id: sub._id });
+                }
+                else {
+                    await this.pushModel.updateOne({ _id: sub._id }, { $inc: { consecutiveFailures: 1 } });
+                }
+            }
+            if (candidates.length < pageSize)
+                break;
+        }
+        if (sent > 0 || removed > 0) {
+            this.logger.log(`web-push reminders: scanned=${scanned} sent=${sent} removed=${removed} skipped=${skipped}`);
+        }
+        return { scanned, sent, removed, skipped };
+    }
+};
+exports.WebPushService = WebPushService;
+exports.WebPushService = WebPushService = WebPushService_1 = __decorate([
+    (0, common_1.Injectable)(),
+    __param(0, (0, mongoose_1.InjectModel)(push_subscription_schema_1.PushSubscriptionRecord.name)),
+    __metadata("design:paramtypes", [mongoose_2.Model])
+], WebPushService);
+
+
+/***/ },
+
 /***/ "./src/components/webshare-proxy/dto/replace-proxy.dto.ts"
 /*!****************************************************************!*\
   !*** ./src/components/webshare-proxy/dto/replace-proxy.dto.ts ***!
@@ -68474,13 +69072,14 @@ const analytics_health_check_1 = __webpack_require__(/*! ../../components/daily-
 const pool_snapshot_writer_1 = __webpack_require__(/*! ../../components/monitor/pool-snapshot.writer */ "./src/components/monitor/pool-snapshot.writer.ts");
 const payment_health_service_1 = __webpack_require__(/*! ../../components/payment-health/payment-health.service */ "./src/components/payment-health/payment-health.service.ts");
 const client_channel_posts_service_1 = __webpack_require__(/*! ../../components/client-channels/client-channel-posts.service */ "./src/components/client-channels/client-channel-posts.service.ts");
+const web_push_service_1 = __webpack_require__(/*! ../../components/web-push/web-push.service */ "./src/components/web-push/web-push.service.ts");
 const IST = 'Asia/Kolkata';
 exports.SWAP_MAINTENANCE_CLAIM_TTL_MS = 60 * 60 * 1000;
 exports.JOB_RUN_RESERVED_KEYS = ['_id', 'startedAt', 'completedAt', 'leaseOwner', 'leaseExpiresAt', 'claimToken', 'failedAt', 'error'];
 exports.DAILY_RESET_WINDOW_ABOVE = 30;
 exports.DAILY_RESET_WINDOW_VALUE = 10;
 let ScheduledJobsService = ScheduledJobsService_1 = class ScheduledJobsService {
-    constructor(config, appService, maintenance, clientService, activeChannelsService, stat1Service, connection, analyticsHealth, poolSnapshot, paymentHealth, channelPosts) {
+    constructor(config, appService, maintenance, clientService, activeChannelsService, stat1Service, connection, analyticsHealth, poolSnapshot, paymentHealth, channelPosts, webPushService) {
         this.config = config;
         this.appService = appService;
         this.maintenance = maintenance;
@@ -68492,6 +69091,7 @@ let ScheduledJobsService = ScheduledJobsService_1 = class ScheduledJobsService {
         this.poolSnapshot = poolSnapshot;
         this.paymentHealth = paymentHealth;
         this.channelPosts = channelPosts;
+        this.webPushService = webPushService;
         this.logger = new common_1.Logger(ScheduledJobsService_1.name);
         this.jobs = [];
         this.startupTimers = [];
@@ -68534,6 +69134,9 @@ let ScheduledJobsService = ScheduledJobsService_1 = class ScheduledJobsService {
             return;
         this.register('cms-client-channel-posts', '*/10 * * * *', async () => {
             await this.channelPosts?.runDuePosts();
+        });
+        this.register('cms-web-push-reminders', '15 * * * *', async () => {
+            await this.webPushService?.dispatchDueReminders();
         });
         this.register('cms-buffer-check', '17 1,7,13,19 * * *', () => this.appService.checkBufferClients());
         this.register('cms-buffer-ready-rotation', '45 * * * *', async () => {
@@ -68936,6 +69539,7 @@ exports.ScheduledJobsService = ScheduledJobsService = ScheduledJobsService_1 = _
     __param(6, (0, mongoose_1.InjectConnection)()),
     __param(9, (0, common_1.Optional)()),
     __param(10, (0, common_1.Optional)()),
+    __param(11, (0, common_1.Optional)()),
     __metadata("design:paramtypes", [runtime_config_service_1.RuntimeConfigService,
         app_service_1.AppService,
         account_maintenance_service_1.AccountMaintenanceService,
@@ -68944,7 +69548,8 @@ exports.ScheduledJobsService = ScheduledJobsService = ScheduledJobsService_1 = _
         components_1.Stat1Service, Function, analytics_health_check_1.AnalyticsHealthCheck,
         pool_snapshot_writer_1.PoolSnapshotWriter,
         payment_health_service_1.PaymentHealthService,
-        client_channel_posts_service_1.ClientChannelPostsService])
+        client_channel_posts_service_1.ClientChannelPostsService,
+        web_push_service_1.WebPushService])
 ], ScheduledJobsService);
 
 
@@ -69533,6 +70138,7 @@ const ORIGIN_ONLY_PATHS = [
     /^\/timestamps(?:$|[/?])/i,
     /^\/folders(?:$|[/?])/i,
     /^\/tgsignup(?:$|[/?])/i,
+    /^\/push(?:$|[/?])/i,
 ];
 const ORIGIN_READ_ONLY_PATHS = [
     /^\/upi-ids(?:$|[/?])/i,
