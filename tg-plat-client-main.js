@@ -8434,7 +8434,11 @@ class CallEngine extends events__WEBPACK_IMPORTED_MODULE_0__.EventEmitter {
         // Nothing else bounds a call stuck "connecting" (max duration is armed only after connect): it would
         // hold its slot until restart.
         if (!call.finished && !call.record.connectedAt && !call.connectTimer) {
-            call.connectTimer = setTimeout(() => { void this.localHangup(call, 'media_failed', false); }, call.options.connectTimeoutMs);
+            call.connectTimer = setTimeout(() => {
+                if (!call.record.error)
+                    call.record.error = 'connect_timeout';
+                void this.localHangup(call, 'media_failed', false);
+            }, call.options.connectTimeoutMs);
             call.timers.push(call.connectTimer);
         }
         this.emit('answered', { ...call.record });
@@ -8443,7 +8447,7 @@ class CallEngine extends events__WEBPACK_IMPORTED_MODULE_0__.EventEmitter {
         const { ConnectionState, StreamDevice, StreamStatus, StreamMode } = this.ntgLib;
         this.ntg.onSignalingData((chatId, data) => {
             const call = this.calls.get(chatId.toString());
-            if (!call?.inputCall)
+            if (!call?.inputCall || call.finished || call.hangingUp)
                 return;
             this.client.invoke(new telegram__WEBPACK_IMPORTED_MODULE_3__.Api.phone.SendSignalingData({ peer: call.inputCall, data: Buffer.from(data) }))
                 .catch((e) => this.logger.warn('[tg-calls] signaling send failed', e?.message ?? e));
@@ -8466,6 +8470,9 @@ class CallEngine extends events__WEBPACK_IMPORTED_MODULE_0__.EventEmitter {
                 this.emit('connected', { ...call.record });
             }
             else if (info.state === ConnectionState.FAILED || info.state === ConnectionState.TIMEOUT) {
+                if (!call.record.error) {
+                    call.record.error = info.state === ConnectionState.TIMEOUT ? 'webrtc_timeout' : 'webrtc_failed';
+                }
                 void this.localHangup(call, 'media_failed', false);
             }
         });
@@ -8502,7 +8509,7 @@ class CallEngine extends events__WEBPACK_IMPORTED_MODULE_0__.EventEmitter {
         try {
             if (update instanceof telegram__WEBPACK_IMPORTED_MODULE_3__.Api.UpdatePhoneCallSignalingData) {
                 const call = this.byPhoneCallId(update.phoneCallId);
-                if (call) {
+                if (call && !call.finished && !call.hangingUp) {
                     await this.ntg.sendSignalingData(call.userId, (0,_convert__WEBPACK_IMPORTED_MODULE_5__.toByteArray)(update.data));
                 }
                 return;
@@ -66475,8 +66482,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "e2a7e0f542c96cf7c611633480e25db817f6eaff" : 0;
-    const builtAt =  true ? "2026-12-12T05:14:51.896Z" : 0;
+    const sha =  true ? "609c0cc4d9c3abbac10c9baa8c8d625071f71330" : 0;
+    const builtAt =  true ? "2026-12-12T12:23:02.529Z" : 0;
     return { sha, builtAt };
 }
 
@@ -67184,11 +67191,11 @@ async function initiateCall(amount, userDetails, reason = "Default") {
         return false; // Call was not initiated, just handled limited case
     }
 }
-/** The "you already paid, call in 1-2 minutes" replies (same copy as the paid "already paid" pattern). */
+/** The "you already paid, call in 1-2 minutes" replies (retains prefix matched by journey tests + clear call ETA). */
 const ALREADY_PAID_CALL_SOON_MESSAGES = [
-    `Wait Baby!!\n\nlet me check!`,
-    `Yes baby!\n\nwait a minute!`,
-    `wait dear...!!\n\nI am checking!`,
+    `Wait Baby!!\n\nlet me check!\n\nCalling you in 1–2 mins`,
+    `Yes baby!\n\nwait a minute!\n\nCalling you in 1–2 mins!`,
+    `wait dear...!!\n\nI am checking!\n\nwill call you in 1–2 mins!`,
 ];
 /**
  * A paid service is still owed (the user re-sent a credited screenshot, or asks for the call): answer from their state
@@ -70068,12 +70075,15 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   POST_SHOW_QUIET_MS: () => (/* binding */ POST_SHOW_QUIET_MS),
 /* harmony export */   PRIVACY_MESSAGE: () => (/* binding */ PRIVACY_MESSAGE),
 /* harmony export */   PRIVACY_NOTICE_COOLDOWN_MS: () => (/* binding */ PRIVACY_NOTICE_COOLDOWN_MS),
+/* harmony export */   PRIVACY_RESET_MAX_PER_WINDOW: () => (/* binding */ PRIVACY_RESET_MAX_PER_WINDOW),
+/* harmony export */   PRIVACY_RESET_WINDOW_MS: () => (/* binding */ PRIVACY_RESET_WINDOW_MS),
 /* harmony export */   PRIVACY_RETRY_MIN_MS: () => (/* binding */ PRIVACY_RETRY_MIN_MS),
 /* harmony export */   PROBE_FAILURE_CACHE_MS: () => (/* binding */ PROBE_FAILURE_CACHE_MS),
 /* harmony export */   PROGRESS_CHECKPOINT_MS: () => (/* binding */ PROGRESS_CHECKPOINT_MS),
 /* harmony export */   SAFETY_FOLLOW_UP_SLACK_MS: () => (/* binding */ SAFETY_FOLLOW_UP_SLACK_MS),
 /* harmony export */   STOP_SETTLE_WAIT_MS: () => (/* binding */ STOP_SETTLE_WAIT_MS),
 /* harmony export */   UNANSWERED_RETRY_MS: () => (/* binding */ UNANSWERED_RETRY_MS),
+/* harmony export */   UNREACHABLE_COOLDOWN_MS: () => (/* binding */ UNREACHABLE_COOLDOWN_MS),
 /* harmony export */   USER_ENDED_RECALL_MS: () => (/* binding */ USER_ENDED_RECALL_MS),
 /* harmony export */   VOICE_PROOF_RING_MS: () => (/* binding */ VOICE_PROOF_RING_MS),
 /* harmony export */   WAIT_NOTICE_COOLDOWN_MS: () => (/* binding */ WAIT_NOTICE_COOLDOWN_MS),
@@ -70171,6 +70181,11 @@ const FLOOD_LINK_RETRY_MS = 20 * 1000;
  * scheduler tick waiting on it froze every ladder on the account. Past this, give up and fall back.
  */
 const PLAN_TIMEOUT_MS = 60 * 1000;
+/** Cap how many times a user's inbound messages can reset a call-privacy block in one rolling window. */
+const PRIVACY_RESET_WINDOW_MS = 30 * 60 * 1000;
+const PRIVACY_RESET_MAX_PER_WINDOW = 3;
+/** Per-chat cooldown after USER_IS_BLOCKED / entity-not-found so re-queued ladders stop re-ringing. */
+const UNREACHABLE_COOLDOWN_MS = 30 * 60 * 1000;
 class StepTimeout extends Error {
 }
 function withStepTimeout(work, ms, step) {
@@ -70253,11 +70268,14 @@ class InHouseCallService {
         this.warnNotices = new _call_notes__WEBPACK_IMPORTED_MODULE_7__.NoteMap('warnNotices', () => this.deps?.notes);
         this.privacyNotices = new _call_notes__WEBPACK_IMPORTED_MODULE_7__.NoteMap('privacyNotices', () => this.deps?.notes);
         this.privacyEpisodes = new Map();
+        this.privacyResets = new Map();
         this.waitNotices = new _call_notes__WEBPACK_IMPORTED_MODULE_7__.NoteMap('waitNotices', () => this.deps?.notes);
         this.mediaFailures = new Map();
         this.legacyLadders = new Map();
         /** Owed payers reported unreachable (entity not found), once per chat per process. */
         this.unreachableNotices = new Map();
+        /** Per-chat cooldown after unreachable failure (USER_IS_BLOCKED / entity not found), cleared on user action. */
+        this.unreachableChats = new Map();
         /** Last time each chat was sent the Zoom link because calls are paused (once per cooldown episode). */
         this.floodLinks = new _call_notes__WEBPACK_IMPORTED_MODULE_7__.NoteMap('floodLinks', () => this.deps?.notes);
         /** Running progress checkpoints per chat: stop() resolves with the position reached (after any write in flight). */
@@ -71081,16 +71099,28 @@ class InHouseCallService {
     /**
      * The user wrote again after our privacy notice: they may have fixed their settings, so let one
      * ring through (a second failure sends the notice again). Ignored for PRIVACY_RETRY_MIN_MS after
-     * the notice, so a message typed right away does not re-ring a still-blocked user.
+     * the notice, and capped to PRIVACY_RESET_MAX_PER_WINDOW resets per PRIVACY_RESET_WINDOW_MS so a
+     * user who keeps messaging without changing TG call privacy does not trigger endless RequestCall storms.
      */
     clearPrivacyBlock(chatId) {
         this.resetRetryEpisodes(chatId, { keepPrivacy: true });
+        const now = this.now();
         const at = this.privacyNotices.get(chatId);
-        // Asking for a call re-arms the probe episode, even when the notice never went out (flooded account).
-        if (at === undefined || this.now() - at >= PRIVACY_RETRY_MIN_MS)
-            this.privacyEpisodes.delete(chatId);
-        if (at === undefined || this.now() - at < PRIVACY_RETRY_MIN_MS)
+        if (at !== undefined && now - at < PRIVACY_RETRY_MIN_MS)
             return false;
+        const recent = (this.privacyResets.get(chatId) ?? []).filter((ts) => now - ts < PRIVACY_RESET_WINDOW_MS);
+        if (at !== undefined && recent.length >= PRIVACY_RESET_MAX_PER_WINDOW) {
+            this.privacyResets.set(chatId, recent);
+            return false;
+        }
+        // Asking for a call re-arms the probe episode, even when the notice never went out (flooded account).
+        this.privacyEpisodes.delete(chatId);
+        if (at === undefined)
+            return false;
+        recent.push(now);
+        if (this.privacyResets.size > 5000)
+            this.privacyResets.delete(this.privacyResets.keys().next().value);
+        this.privacyResets.set(chatId, recent);
         this.privacyNotices.delete(chatId);
         return true;
     }
@@ -71102,6 +71132,7 @@ class InHouseCallService {
     resetRetryEpisodes(chatId, opts = {}) {
         this.legacyLadders.delete(chatId);
         this.autoRetries.delete(chatId);
+        this.unreachableChats.delete(chatId);
         if (!opts.keepPrivacy)
             this.privacyEpisodes.delete(chatId);
     }
@@ -71112,6 +71143,8 @@ class InHouseCallService {
     async playReserved(chatId) {
         if (!(await this.isAvailable()))
             return { status: 'fallback', reason: 'unsupported' };
+        if (this.withinWindow(this.unreachableChats, chatId, UNREACHABLE_COOLDOWN_MS))
+            return { status: 'unreachable' };
         if (this.withinWindow(this.mediaFailures, chatId, MEDIA_FAILED_WINDOW_MS))
             return { status: 'fallback', reason: 'media_failed_recently' };
         await this.recoverFromCrash();
@@ -71564,6 +71597,9 @@ class InHouseCallService {
         const unreachable = (0,_telegram_unreachable_report__WEBPACK_IMPORTED_MODULE_3__.classifyUnreachable)(error);
         if (!unreachable)
             return null;
+        if (this.unreachableChats.size > 5000)
+            this.unreachableChats.delete(this.unreachableChats.keys().next().value);
+        this.unreachableChats.set(plan.chatId, this.now());
         this.logger.warn(`[in-house-calls] ${plan.chatId} unreachable from this account (${unreachable}): clearing its call ladder`);
         // Not a silent clear for an owed payer this account cannot even look up (no access hash after a swap, and no
         // usable @username: resolvePeer already tried it). Ops can reach them another way. One notice per chat.
@@ -76695,7 +76731,12 @@ async function handleCheatResponse(event, userDetails, chatId) {
  */
 async function sendCheatResponseMessage(event, userDetails) {
     await (0,telegram_Helpers__WEBPACK_IMPORTED_MODULE_15__.sleep)(2000);
-    const msgElement = (0,_tg_core_utils_random__WEBPACK_IMPORTED_MODULE_6__.selectRandomElements)(["No Dear", "Not at All", "No Baby, Please Wait!!", "Network issue baby", "I Love you Babyyy😚", "I Want to kiss you😚", "Its me only baby😚😚", "No Dear, Please understand"], 1)[0];
+    const msgElement = (0,_tg_core_utils_random__WEBPACK_IMPORTED_MODULE_6__.selectRandomElements)([
+        "No dear, please don't worry — I'm right here!",
+        "Not at all baby, I'm genuine — please wait a minute!",
+        "No baby, please wait — network issue on my side",
+        "Please understand dear, trying to connect your call now",
+    ], 1)[0];
     await (0,_calls_call_me__WEBPACK_IMPORTED_MODULE_38__.offerCallOrLink)(userDetails.chatId.toString(), () => {
         const params = { message: `**${msgElement}\n\nSee here**👇👇\nhttps://zomCall.netlify.app/${process.env.clientId}/${userDetails.chatId.toString()}\n\nCall me now!!` };
         return (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_21__.floodSafe)(() => event.message.respond(params), { chatId: userDetails.chatId.toString(), label: 'existingUser.callLink', kind: 'link', intent: 'call', record: eventRecord(event, userDetails, params) });
@@ -76714,17 +76755,22 @@ async function updateCheatCount(chatId, userDetails) {
     const current = Math.max(Number(userDetails.cheatCount) || 0, 0);
     return await db.updateSingleKey(chatId, _data_user_data_crud__WEBPACK_IMPORTED_MODULE_0__.user.cheatCount, current + 1);
 }
-const PAYMENT_CLAIM_WORDS = ["paid", "already", "payment done", "done", "kar diya", "bhej diya", "sent"];
+const PAYMENT_CLAIM_WORDS = ["paid", "payed", "already", "payment done", "done", "kar diya", "bhej diya", "sent"];
 /**
  * A payment claim while a payment request (details-page ask) is open: one short reply, never swallowed. Held
- * (PAYMENT_CLAIM_HOLD_MS) and dropped when the asked-for screenshot (or a credit) comes first; the photo below is
- * handled at once, the held reply never waits in front of it.
+ * (PAYMENT_CLAIM_HOLD_MS) and dropped when the asked-for screenshot (or a credit) comes first; capped to
+ * avoid an infinite History-page loop when a user disputes their service.
  */
 async function handlePaymentClaimWhileAsked(event, text, chatId) {
     if (!(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_14__.contains)(text, PAYMENT_CLAIM_WORDS))
         return false;
-    if (!(await hasOpenPaymentRequest(chatId)))
+    if (!(await hasOpenPaymentRequest(chatId))) {
+        (0,_payments_payment_chat_guard__WEBPACK_IMPORTED_MODULE_9__.clearPaymentAskRepeat)(chatId);
         return false;
+    }
+    if (!(0,_payments_payment_chat_guard__WEBPACK_IMPORTED_MODULE_9__.claimPaymentAskRepeat)(chatId)) {
+        return false;
+    }
     (0,_patterns_pattern_followup__WEBPACK_IMPORTED_MODULE_13__.holdPaymentClaimReply)(event, { chatId }, (0,_messages_call_messages__WEBPACK_IMPORTED_MODULE_12__.pickVariation)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_11__.PAYMENT_ASK_REPEAT_MESSAGES, chatId, "paymentAskRepeat"), "inbound.paymentClaimWhileAsked");
     return true;
 }
@@ -76793,8 +76839,8 @@ async function handlePaymentMessages(event, userDetails, text, broadcastName, ch
         await (0,_failed_message_followup__WEBPACK_IMPORTED_MODULE_32__.respToFailedMSg)(event, text, broadcastName);
         return true;
     }
-    // Handle QR code requests
-    if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_14__.contains)(text, ["scan", "scanner", "qr", "bar"])) {
+    // Handle QR code requests (never bare "bar", which matches Hindi "ek bar")
+    if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_14__.contains)(text, ["scan", "scanner", "qr", "barcode", "bar code"])) {
         if (!broadcastName.endsWith("bot")) {
             if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_14__.contains)(text, ["new", "gpay", "other"])) {
                 logger.debug(`[PAYMENT] New QR code request - chatId: ${chatId}`);
@@ -80551,7 +80597,7 @@ const nmns = [
     "**Show me the Money!** 💵\n\n**Poor Boys** not allowed!\n\nI don't work for **FREE!!** Pay first or **BYE!!** 👋",
 ];
 const bye = `**Byee!!**`;
-const cantPay = `If You cant Pay Just **20₹** to a **Beautiful Girl** Like Me!!\n\n**Never message me again** and **Waste your own Time!!**`;
+const cantPay = `If You cant Pay Just **25₹** to a **Beautiful Girl** Like Me!!\n\n**Never message me again** and **Waste your own Time!!**`;
 const time = `**Demo : 1 minute**\nFull service **1 hour**\n\nFor any service you take!`;
 const wait = "**I'm Checking Payments**,\nWhat is Your Name on Payment???\n\n**Wait... 5 Mins!!**\n\n**Send your Payment Screenshot Once Now!!**";
 const screenshot = `**Send ur Payment Screenshot!!**`;
@@ -80562,7 +80608,7 @@ const pynw = getPynw();
 // so we must NOT add our own \n before/after it — that produced extra blank lines.
 // Full-show offer after a demo (post-show, operator hs/dmvr, pics, unread replies).
 const fullShowOffer = `**Take Full Show Baby...!!**\nPussy also!!${(0,_demo_menu__WEBPACK_IMPORTED_MODULE_2__.buildDemoMenu)(_demo_menu__WEBPACK_IMPORTED_MODULE_2__.faceMenuRows)}`;
-const demo = `\n**DEMO Services:**${(0,_demo_menu__WEBPACK_IMPORTED_MODULE_2__.buildDemoMenu)()}\n\n**Pay on My Website 👉🏻 ${process.env.link}**`;
+const demo = `**DEMO Services:**${(0,_demo_menu__WEBPACK_IMPORTED_MODULE_2__.buildDemoMenu)()}\n\n**Pay on My Website 👉🏻 ${process.env.link}**`;
 const noFreeDemo = `**No FREE** Demos!!`;
 const installments = 'You Can Take **Video Call** in Installments!!\n\n**Like... Daily 15Mins!!**\nSo 4 days u can enjoy in **Full video Call.** 🤗';
 const daily100 = `So Many **People** Msg me for **Free Demo 😔**\nI cant waste my time on **TimePassers!!**\n\nDemo **Video Call** is just **𝟱𝟬₹!!**\nTake **Full Service** Only If U like **Demo VC!!**\n\n**PAY nd Enjoy** me Like a **REAL MAN!! 🔥**\nDont be a **TimePasser!! 😏**`;
@@ -81511,7 +81557,7 @@ function getPaymentStateType(text) {
         'rupees', 'rupee', 'rs', 'funds', 'cash',
     ];
     const DONE_CUE = [
-        'paid', 'done', 'sent', 'successful', 'success', 'completed', 'complete',
+        'paid', 'payed', 'done', 'sent', 'successful', 'success', 'completed', 'complete',
         'bhej diya', 'bhej dia', 'amount sent', 'money sent', 'paisa bhej',
         'paise bhej', 'transfer successful', 'transferred', 'transfered',
         'payment ho gaya', 'payment ho gya', 'payment hogaya', 'payment hogya',
@@ -81519,7 +81565,7 @@ function getPaymentStateType(text) {
         'made payment', 'made the payment',
     ];
     const CLEAN_CONFIRMATION = [
-        'paid', 'done', 'sent', 'check', 'already paid', 'paid already', 'i paid',
+        'paid', 'payed', 'done', 'sent', 'check', 'already paid', 'paid already', 'i paid', 'i payed',
         'have paid', 'payment done', 'payment sent', 'transaction completed',
         'transaction successful', 'successful payment', 'paisa bhej diya',
         'paise bhej diya', 'transferred the money', 'i did the payment', 'i made the payment',
@@ -81547,9 +81593,9 @@ function getPaymentStateType(text) {
     ];
     const INCOMPLETE = ['pending', 'processing', 'stuck'];
     const FAILURE = ['failed', 'fail', 'declined', 'rejected', 'error', 'nahi gaya', 'not sent', 'not transferred'];
-    const FUTURE = [
-        'will pay', 'i will pay', "i'll pay", 'going to pay', 'gonna pay',
+    const FUTURE_DEFER = [
         'pay later', 'later', 'tomorrow', 'kal', 'baad me', 'baad mein',
+        'evening', 'tonight', 'night', 'shaam', 'raat', 'subah', 'morning',
         'pay karunga', 'pay karungi', 'pay krunga', 'send dunga',
     ];
     const CONFIRMATION_NEGATION = [
@@ -81557,7 +81603,7 @@ function getPaymentStateType(text) {
         "didn't pay", 'did not pay', "won't pay", 'will not pay', 'unable', 'cannot', "can't",
     ];
     const QUESTION_CUE = ['?', 'is ', 'are ', 'did ', 'do ', 'does ', 'kya', 'kaise', 'how', 'when', 'will'];
-    const future = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, FUTURE) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, PAYMENT_TARGET);
+    const future = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, FUTURE_DEFER) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, PAYMENT_TARGET);
     const inability = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, INABILITY);
     const technicalIssue = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, TECH_TARGET) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, TECH_CUE);
     const incomplete = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['pending hai', 'pending he', 'processing hai', 'processing he']) ||
@@ -81568,8 +81614,9 @@ function getPaymentStateType(text) {
     const negatedOrQuestion = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, CONFIRMATION_NEGATION) ||
         (text.includes('?') && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, QUESTION_CUE)) ||
         ['did', 'is', 'kya'].some((prefix) => trimmed.startsWith(prefix));
+    const hasCleanConfirmationWord = CLEAN_CONFIRMATION.some((phrase) => new RegExp(`\\b${phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(text));
     const confirmation = (isEqualText(text, CLEAN_CONFIRMATION) ||
-        (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, CLEAN_CONFIRMATION) ||
+        hasCleanConfirmationWord ||
         ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, PAYMENT_TARGET) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, DONE_CUE))) && !negatedOrQuestion && !future && !inability && !failure && !incomplete && !technicalIssue;
     if (confirmation)
         return 'confirmation';
@@ -81795,20 +81842,16 @@ const paidPatterns = [
                 const lastCheatTime = userChatState.demoPicsSentTimestamp || 0; // Reuse timestamp field for cheat cooldown
                 // Owner, 2026-10-18: the original one-liner, "<CLIENT>: <linked name> (paid ₹N): <what they said>".
                 await notifyPaidPatternWarning(`\n<a href="${(0,_tg_core_utils_notification_format__WEBPACK_IMPORTED_MODULE_19__.escapeTelegramHtml)((0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_15__.chatUrl)(event.chatId.toString()))}">${(0,_tg_core_utils_notification_format__WEBPACK_IMPORTED_MODULE_19__.escapeTelegramHtml)(context.broadcastName || event.chatId.toString())}</a> (paid ₹${userDetails.payAmount ?? 0}): ${(0,_tg_core_utils_notification_format__WEBPACK_IMPORTED_MODULE_19__.escapeTelegramHtml)(event.message.text ?? "")}`, "PaidPatterns.cheatWarningNotification");
-                // Cooldown: Only process if 40+ seconds since last cheat message
-                if (lastCheatTime < Date.now() - 40000) {
+                // Cooldown: Only process if 5+ minutes since last cheat message (avoid spamming disputing users)
+                if (lastCheatTime < Date.now() - 300000) {
                     userChatState.demoPicsSentTimestamp = Date.now(); // Update cooldown
                     try {
                         await sleep(10000);
                         const msgElement = selectRandomElements([
-                            "No Dear",
-                            "Not at All",
-                            "No Baby, Please Wait!!",
-                            "Network issue baby",
-                            "I Love you Babyyy😚",
-                            "I Want to kiss you😚",
-                            "Its me only baby😚😚",
-                            "No Dear, Please understand"
+                            "No dear, please don't worry — I'm right here!",
+                            "Not at all baby, I'm genuine — please wait a minute!",
+                            "No baby, please wait — network issue on my side",
+                            "Please understand dear, trying to connect your call now",
                         ], 1)[0];
                         await (0,_calls_call_me__WEBPACK_IMPORTED_MODULE_21__.offerCallOrLink)(userDetails.chatId.toString(), () => (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, `**${msgElement}\n\nSee here**👇👇\nhttps://zomCall.netlify.app/${process.env.clientId}/${userDetails.chatId.toString()}\n\nCall me now!!`), (text) => (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, `**${msgElement}**\n\n${text}`));
                         await sleep(2000);
@@ -81876,7 +81919,7 @@ const paidPatterns = [
                     await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)([..._state_upsell_quiet__WEBPACK_IMPORTED_MODULE_25__.UPSELL_QUIET_REPLIES]));
                 }
                 else {
-                    await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, `${_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.pricelist}\n\n${(0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.PayMsgArray)}`);
+                    await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, `${(0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)((0,_messages_upsell_messages__WEBPACK_IMPORTED_MODULE_6__.getUpsellMenu)(userDetails.payAmount))}\n\n${(0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.PayMsgArray)}`);
                     (0,_pattern_followup__WEBPACK_IMPORTED_MODULE_14__.schedulePatternFollowup)(event, context, 15000, { kind: 'reply', text: '', file: './takefull.mp3' }, { label: 'paid.demo.takefull' });
                 }
                 return true;
@@ -81894,6 +81937,9 @@ const paidPatterns = [
             // sit down/download), 'bott'(bottle). Kept distinct explicit tokens; replaced the
             // loose ones with specific phrases ('go down','bottom').
             if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['pic', 'pics', 'photo', 'photos', 'image', 'snap', 'media']))
+                return false;
+            // Don't scold satisfied post-call praise ("I saw no face service super baby full satisfaction").
+            if (/\b(no\s+face|saw|super|awesome|satisfied|satisfaction|nice\s+service|good\s+service)\b/i.test(text))
                 return false;
             if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['pus', 'nich', 'face', 'tul', 'dildo', 'fing', 'vegi', 'vagi', 'chut', 'puk', 'go down', 'come down', 'bottom'])) {
                 if (userDetails.payAmount < 90) {
@@ -82082,11 +82128,15 @@ const paidPatterns = [
                 }
                 else {
                     // Old payment or no recent payment - need to pay again
-                    const currentUpsell = _messages_upsell_messages__WEBPACK_IMPORTED_MODULE_6__.getUpsellMessage(userDetails.payAmount);
-                    (0,_pattern_followup__WEBPACK_IMPORTED_MODULE_14__.holdPaymentClaimReply)(event, context, (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)([
-                        `That was **old payment** baby! 😔\n\nYour call time is **over**!\n\n**Pay again** for new call! 💋\n\n${(0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)((0,_messages_upsell_messages__WEBPACK_IMPORTED_MODULE_6__.getUpsellMenu)(userDetails.payAmount))}`,
-                        `**Call Finished** already reyy! ⏰\n\nThat payment was for **previous call**!\n\n**Pay again** if you want more! 💸\n\n${(0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)((0,_messages_upsell_messages__WEBPACK_IMPORTED_MODULE_6__.getUpsellMenu)(userDetails.payAmount))}`,
-                        `**Your Show Finished** Baby! 📱\n\nNeed to **pay again** for Full Show! 💦\n\n${(0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)((0,_messages_upsell_messages__WEBPACK_IMPORTED_MODULE_6__.getUpsellMenu)(userDetails.payAmount))}`
+                    const hadCall = Boolean(userDetails.demoGiven) || (Number(userDetails.callTime) || 0) > 0;
+                    const menu = (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)((0,_messages_upsell_messages__WEBPACK_IMPORTED_MODULE_6__.getUpsellMenu)(userDetails.payAmount));
+                    (0,_pattern_followup__WEBPACK_IMPORTED_MODULE_14__.holdPaymentClaimReply)(event, context, (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(hadCall ? [
+                        `That was **old payment** baby! 😔\n\nYour call time is **over**!\n\n**Pay again** for new call! 💋\n\n${menu}`,
+                        `**Call Finished** already reyy! ⏰\n\nThat payment was for **previous call**!\n\n**Pay again** if you want more! 💸\n\n${menu}`,
+                        `**Your Show Finished** Baby! 📱\n\nNeed to **pay again** for Full Show! 💦\n\n${menu}`
+                    ] : [
+                        `That payment was for your earlier **pics / demo** baby! 💕\n\nPay again if you want more pics or a **Video Call**! 💋\n\n${menu}`,
+                        `That one was already used baby 🙈\n\nPay again for a fresh **Video Call** or more pics! 😘\n\n${menu}`
                     ]), 'paid.oldPayment');
                     return true;
                 }
@@ -82134,7 +82184,8 @@ const paidPatterns = [
                 await (0,_replier__WEBPACK_IMPORTED_MODULE_11__.pushToReplies)(event, userDetails.chatId, (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(currentUpsell), './takefull.mp3');
                 return true;
             }
-            const callType = getCallRequestType(text);
+            const negatedVideoCall = /\b(don'?t\s+(need|want)|not\s+interested\s+in|no\s+video\s*call|no\s+vc|without\s+video\s*call)\b/i.test(text);
+            const callType = negatedVideoCall ? null : getCallRequestType(text);
             if (['video_call', 'explicit_video'].includes(callType ?? '')) {
                 // Paid service still owed (call failed / not delivered yet): "calling you" / "call in 1-2 minutes" and
                 // the call, never "call over, pay again" (live 2026-10-21 arpitha1 7002212255).
@@ -82159,7 +82210,10 @@ const paidPatterns = [
                     await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, quiet === 'price' ? (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.pricelistArray) : (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)([..._state_upsell_quiet__WEBPACK_IMPORTED_MODULE_25__.UPSELL_QUIET_REPLIES]));
                     return true;
                 }
-                const replyMsg = `${(0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(_messages_upsell_messages__WEBPACK_IMPORTED_MODULE_6__.callOverMessages)}\n\n\n${(0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.pricelistArray)}`;
+                const hadCall = Boolean(userDetails.demoGiven) || (Number(userDetails.callTime) || 0) > 0;
+                const replyMsg = hadCall
+                    ? `${(0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(_messages_upsell_messages__WEBPACK_IMPORTED_MODULE_6__.callOverMessages)}\n\n\n${(0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.pricelistArray)}`
+                    : (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.pricelistArray);
                 await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, replyMsg);
                 // The reply above already carries the price list: the follow-up stays the tier upsell (no second list).
                 (0,_pattern_followup__WEBPACK_IMPORTED_MODULE_14__.schedulePatternFollowup)(event, context, 17000, {
@@ -85776,7 +85830,7 @@ async function runTpMsg(chatId, args) {
             await (0,_outbound_send_executor__WEBPACK_IMPORTED_MODULE_10__.sendWithPolicy)({
                 kind: "timepass", chatId, label: "tp-initial", scheduledAt: args.at, queued: true,
                 send: async () => {
-                    await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respondInChat)(chatId, `${(0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_1__.pickOneMsg)(['**Are you Timepasser??**', '**I Think you are TimePasser!!**'])}\n\nPay Minimum **20₹** to Believe that you are **Not Timpasser**!!\n\nI will Give service Immediately if you Prove yourself as Not Timpasser!!\n\n**If Not, Just STOP Msging!! U will NOT Get Anything Free Here!!**😏😏`, undefined, args.messageId, "timepass");
+                    await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respondInChat)(chatId, `${(0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_1__.pickOneMsg)(['**Are you Timepasser??**', '**I Think you are TimePasser!!**'])}\n\nPay Minimum **25₹** to Believe that you are **Not Timpasser**!!\n\nI will Give service Immediately if you Prove yourself as Not Timpasser!!\n\n**If Not, Just STOP Msging!! U will NOT Get Anything Free Here!!**😏😏`, undefined, args.messageId, "timepass");
                     (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_9__.scheduleDelayed)(chatId, "tpmsg", { ...args, step: "followup", at: Date.now() }, TP_MSG_FOLLOWUP_DELAY_MS);
                 },
             });
@@ -88157,8 +88211,21 @@ function initMsg(options = {}) {
         return `${greeting}\n\n${coreMessage}`;
     }
 }
-function getCoreInitMsg() {
-    return (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_1__.pickOneMsg)(coreInitMsgs);
+const RECENT_CORE_INIT_LIMIT = 6;
+const RECENT_CORE_INIT_MAX_CHATS = 2000;
+const recentCoreInitByChat = new Map();
+function getCoreInitMsg(chatId) {
+    if (!chatId)
+        return (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_1__.pickOneMsg)(coreInitMsgs);
+    const recent = recentCoreInitByChat.get(chatId) ?? [];
+    const pool = coreInitMsgs.filter((m) => !recent.includes(m));
+    const chosen = (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_1__.pickOneMsg)(pool.length > 0 ? pool : coreInitMsgs);
+    const next = [...recent, chosen].slice(-RECENT_CORE_INIT_LIMIT);
+    if (!recentCoreInitByChat.has(chatId) && recentCoreInitByChat.size >= RECENT_CORE_INIT_MAX_CHATS) {
+        recentCoreInitByChat.delete(recentCoreInitByChat.keys().next().value);
+    }
+    recentCoreInitByChat.set(chatId, next);
+    return chosen;
 }
 
 
@@ -93953,7 +94020,6 @@ async function handleLowAmountPayment(event, chatId, db, imageDetails, userDetai
         // This path only runs when the screenshot amount differs from the paid amount.
         const check = picsUpgradeCheck(chatId, imageDetails, userDetails, amount, payAmount, isWithinPastTenMinutesImage, true);
         if (check.due) {
-            await sendMessageWithTimeout(event.client, chatId, { message: (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_13__.pickOneMsg)(["Wait baby....!! ", "Just a moment Babyy...!!", "Give me a sec Dear...!!"]) });
             userDetails = await db.update(chatId, (0,_payments_ladder__WEBPACK_IMPORTED_MODULE_5__.picsToDemoUpdate)());
             await initiateCallKeepingClaim(_payments_ladder__WEBPACK_IMPORTED_MODULE_5__.DEMO_BALANCE, userDetails, `ReAssigned for Demo (weighted score: ${check.weightedScore})`);
             userChatState.pleaseRequestCount = 0;
@@ -102526,6 +102592,28 @@ const openingAndFallbackPatterns = [
         }
     },
     {
+        id: 'user_telegram_call_invite_link',
+        priority: 196,
+        scope: 'all',
+        description: 'Telegram group-call invite link (t.me/call/...) sent by user',
+        handler: async (event, text, allMsg, userDetails, context) => {
+            if (!/(?:https?:\/\/)?t\.me\/call\/[A-Za-z0-9_-]+/i.test(text)) {
+                return false;
+            }
+            if (context.isPaidUser) {
+                const { answerPendingService } = await Promise.resolve(/*! import() */).then(__webpack_require__.bind(__webpack_require__, /*! ../../calls/call-initiation */ "./src/calls/call-initiation.ts"));
+                if (await answerPendingService(userDetails, context.chatId, 'Telegram call invite link (service owed)', (m) => (0,_conversation_respond__WEBPACK_IMPORTED_MODULE_1__.respond)(event, m))) {
+                    return true;
+                }
+            }
+            await (0,_conversation_respond__WEBPACK_IMPORTED_MODULE_1__.respond)(event, (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_3__.pickOneMsg)([
+                `Just **pay** & I'll video call you directly right here! 📞`,
+                `Finish payment & I'll call you directly on Telegram! 💋`,
+            ]), true);
+            return true;
+        }
+    },
+    {
         // Catch-all (lowest priority): when nothing specific matched, the girl TAKES THE
         // LEAD and asks an engaging question (offDomainRedirectMsgs is now a question pool)
         // to keep the chat alive — instead of redirecting-to-pay or going silent.
@@ -102540,7 +102628,7 @@ const openingAndFallbackPatterns = [
             if (trimmed.length < 2 || (0,_pattern_helpers__WEBPACK_IMPORTED_MODULE_9__.isOnlyDigits)(trimmed)) {
                 return false;
             }
-            await (0,_conversation_respond__WEBPACK_IMPORTED_MODULE_1__.respond)(event, (0,_greetings_generate_init_msg__WEBPACK_IMPORTED_MODULE_8__.getCoreInitMsg)(), true, undefined, undefined, true);
+            await (0,_conversation_respond__WEBPACK_IMPORTED_MODULE_1__.respond)(event, (0,_greetings_generate_init_msg__WEBPACK_IMPORTED_MODULE_8__.getCoreInitMsg)(context.chatId), true, undefined, undefined, true);
             return true;
         }
     },
@@ -102553,6 +102641,23 @@ const openingAndFallbackPatterns = [
         scope: 'all',
         description: 'Generic question fallback — No to negative-framed, encouraging Yes to the rest',
         handler: async (event, text, allMsg, userDetails, context) => {
+            // Unsupported payment methods (Telegram Stars, crypto, PayPal, cards) must never get a blind "Yes!"
+            const isUnsupportedPayMethod = /\b(telegram\s+stars?|stars?|crypto|bitcoin|btc|usdt|paypal|gift\s*card|credit\s*card|debit\s*card)\b/i.test(text) &&
+                /\b(pay|payment|send|give|accept|take|have|only|agree|with|via|use)\b/i.test(text);
+            if (isUnsupportedPayMethod) {
+                await (0,_conversation_respond__WEBPACK_IMPORTED_MODULE_1__.respond)(event, (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_3__.pickOneMsg)([
+                    `Only **PhonePe / Paytm / GPay / UPI** baby! 🙈\n\nNo stars or cards — pay via UPI & send screenshot here! 💸`,
+                    `Sorry baby, only **UPI (PhonePe / GPay / Paytm)** works here! 💕\n\nPay on UPI & share the screenshot!`,
+                ]), true);
+                return true;
+            }
+            // Word-bounded bot/fake accusations catch declarative callouts ("U r using chat BOT")
+            // without matching substrings like "both", "bottom", "about", or "bottle".
+            const isBotOrFakeAccusation = /\b(chat\s*bot|chatbot|bot|robot|automated|auto\s*reply|fake|scam|scammer|fraud|not\s+real)\b/i.test(text);
+            if (isBotOrFakeAccusation) {
+                await (0,_conversation_respond__WEBPACK_IMPORTED_MODULE_1__.respond)(event, (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_3__.pickOneMsg)(_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.botArray), true);
+                return true;
+            }
             // Word starts only: "show mee" is not a question ("s-how"), "for us" is not "r u" (meghana1 2026-10-21).
             const isQuestion = text.includes('?') ||
                 (0,_pattern_helpers__WEBPACK_IMPORTED_MODULE_9__.containsAtWordStart)(text, ['kya', 'kaisa', 'kyu', 'kyun', 'why', 'what', 'whats', 'where', 'when', 'who', 'how', 'are you', 'r u', 'do you', 'can you', 'will you', 'are u', 'do u', 'can u', 'will u']);
@@ -102560,7 +102665,7 @@ const openingAndFallbackPatterns = [
                 return false;
             }
             const isNegativeFramed = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, [
-                'bot', 'robot', 'fake', 'fak', 'frau', 'scam', 'real girl', 'not real', 'auto', 'automat', 'spam', 'cheat',
+                'real girl', 'cheat', 'spam',
             ]);
             if (isNegativeFramed) {
                 await (0,_conversation_respond__WEBPACK_IMPORTED_MODULE_1__.respond)(event, (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_3__.pickOneMsg)(_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.botArray), true);
@@ -102862,7 +102967,7 @@ function processReplyPool(text) {
         return _conversation_messages_objection_handling__WEBPACK_IMPORTED_MODULE_1__.processNextStepMsgs;
     return _conversation_messages_objection_handling__WEBPACK_IMPORTED_MODULE_1__.processMsgs;
 }
-function paymentPendingReplyPool(text) {
+function paymentPendingReplyPool(text, hasMedia = false) {
     // Check for deducted money cases
     const deductedKeywords = [
         'money deducted', 'amount deducted', 'paisa kat', 'paise kat',
@@ -102880,12 +102985,13 @@ function paymentPendingReplyPool(text) {
     if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, referenceKeywords)) {
         return _conversation_messages_objection_handling__WEBPACK_IMPORTED_MODULE_1__.paymentReferenceReceivedMsgs;
     }
-    // Check for screenshot / proof sent
+    // Only acknowledge screenshot receipt when a photo/media was actually attached.
+    // Text-only claims like "I sent my payment screenshot" (e.g. website prefill) get paymentPendingMsgs.
     const proofKeywords = [
         'screenshot', 'ss', 'proof', 'upload', 'attach', 'attached',
         'bhej', 'bheja', 'sent', 'diya', 'dia', 'screen shot'
     ];
-    if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, proofKeywords)) {
+    if (hasMedia && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, proofKeywords)) {
         return _conversation_messages_objection_handling__WEBPACK_IMPORTED_MODULE_1__.paymentProofReceivedMsgs;
     }
     // Check for waiting / no service cases
@@ -103383,7 +103489,8 @@ const paymentStatusPatterns = [
             const hasDeducted = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, DEDUCTED);
             const hasWaiting = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, SERVICE_WAIT) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, PAYMENT_CONTEXT);
             if (hasScreenshot || hasDeducted || hasWaiting) {
-                const reply = (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_3__.pickOneMsg)((0,_pattern_helpers__WEBPACK_IMPORTED_MODULE_13__.paymentPendingReplyPool)(text));
+                const hasMedia = Boolean(event?.message?.media);
+                const reply = (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_3__.pickOneMsg)((0,_pattern_helpers__WEBPACK_IMPORTED_MODULE_13__.paymentPendingReplyPool)(text, hasMedia));
                 // "ss sent" / "screenshot bhej diya": the screenshot itself usually follows within seconds.
                 if (hasScreenshot)
                     (0,_conversation_patterns_pattern_followup__WEBPACK_IMPORTED_MODULE_8__.holdPaymentClaimReply)(event, context, reply, 'common.paymentProofPending');
@@ -103474,11 +103581,14 @@ const paymentStatusPatterns = [
             if ((0,_pattern_helpers__WEBPACK_IMPORTED_MODULE_13__.isServiceDescriptionQuestion)(text)) {
                 return false;
             }
-            // EXCLUSION: Questions about services, counts, etc.
+            // EXCLUSION: Questions about services, counts, or either/or plan comparisons ("50 m full ya demo??")
             const serviceQuestionKeywords = [
                 'how many', 'how much', 'what all', 'kya sab', 'kya kya', 'em em', 'on how many'
             ];
             if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, serviceQuestionKeywords)) {
+                return false;
+            }
+            if (/\b(ya\s+demo|or\s+demo|ya\s+full|or\s+full|demo\s+or\s+full|full\s+or\s+demo)\b/i.test(text)) {
                 return false;
             }
             const amountValue = (0,_conversation_patterns_number_intent__WEBPACK_IMPORTED_MODULE_11__.serviceOfferAmountFromText)(text);
@@ -103568,11 +103678,11 @@ const paymentStatusPatterns = [
             const COMPLETED = ['kar diya', 'kar diye', 'ho gaya', 'ho gya', 'bhej diya', 'bheja', 'diya', 'diye', 'sent', 'send kiya', 'transfer', 'transferred', 'chesa', 'chesanu', 'did it', 'done it', 'done'];
             const EXPLICIT_PAYMENT_DONE = [
                 'payment done', 'payment ho gaya', 'payment ho gya', 'pay kar diya',
-                'paid already', 'already paid', 'already pay', 'have paid', 'i paid', 'paid now'
+                'paid already', 'already paid', 'already pay', 'have paid', 'i paid', 'i payed', 'paid now'
             ];
             const NEG = ['cant', "can't", 'unable', 'fail', 'failed', 'error', 'problem', 'issue', 'kaise', 'how to', 'how do i'];
             const URGENCY = ['start service', 'start call'];
-            const simpleClaim = (0,_conversation_text_match__WEBPACK_IMPORTED_MODULE_0__.isEqual)((0,_pattern_helpers__WEBPACK_IMPORTED_MODULE_13__.trimPunctuation)(text), ['paid']);
+            const simpleClaim = (0,_conversation_text_match__WEBPACK_IMPORTED_MODULE_0__.isEqual)((0,_pattern_helpers__WEBPACK_IMPORTED_MODULE_13__.trimPunctuation)(text), ['paid', 'payed']);
             const hasQuestion = text.includes('?');
             const hasPaymentNegation = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, [
                 'not paid', 'nahi paid', 'nhi paid', 'payment nahi', 'nahi bheja', 'nahi diya',
@@ -103592,7 +103702,7 @@ const paymentStatusPatterns = [
             const isPaymentConfirmed = simpleClaim ||
                 ((explicitPaymentDone || (hasPaymentSubject && hasCompletedAction)) &&
                     !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, NEG) && !hasQuestion && !hasPaymentNegation && !hasFuturePayment && !sendsProof && !unresolvedServiceWait) ||
-                ((0,_pattern_helpers__WEBPACK_IMPORTED_MODULE_13__.containsPadded)(text, ['paid']) && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, URGENCY) && !hasFuturePayment && !hasPaymentNegation && !hasQuestion && !sendsProof && !unresolvedServiceWait);
+                ((0,_pattern_helpers__WEBPACK_IMPORTED_MODULE_13__.containsPadded)(text, ['paid', 'payed']) && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, URGENCY) && !hasFuturePayment && !hasPaymentNegation && !hasQuestion && !sendsProof && !unresolvedServiceWait);
             if (isPaymentConfirmed) {
                 // Await-proof hold (payments/pay-ask-guard): this claim's own reply is the one ask; no unprompted pay
                 // ask until a screenshot or a credit comes, for at most AWAIT_PROOF_MS.
@@ -103679,7 +103789,13 @@ const paymentStatusPatterns = [
         scope: 'all',
         description: 'Clarify bare sent/done/check messages without assuming payment succeeded',
         handler: async (event, text, allMsg, userDetails, context) => {
-            if (!(0,_conversation_text_match__WEBPACK_IMPORTED_MODULE_0__.isEqual)((0,_pattern_helpers__WEBPACK_IMPORTED_MODULE_13__.trimPunctuation)(text), ['sent', 'done', 'check']))
+            const trimmed = (0,_pattern_helpers__WEBPACK_IMPORTED_MODULE_13__.trimPunctuation)(text);
+            const words = trimmed.split(/\s+/).filter(Boolean);
+            const isShortDone = (0,_conversation_text_match__WEBPACK_IMPORTED_MODULE_0__.isEqual)(trimmed, ['sent', 'done', 'check']) ||
+                (words.length <= 4 &&
+                    /^(?:yes|yeah|haan|haa)?\s*(?:done|sent)\b/i.test(trimmed) &&
+                    !/\b(not|nahi|nhi|no|never)\b/i.test(trimmed));
+            if (!isShortDone)
                 return false;
             // Usually the screenshot follows within seconds: held, and dropped when it (or a credit) comes.
             (0,_conversation_patterns_pattern_followup__WEBPACK_IMPORTED_MODULE_8__.holdPaymentClaimReply)(event, context, (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_3__.pickOneMsg)([
@@ -103762,13 +103878,23 @@ const personalQuestionPatterns = [
             }
             const padded = ` ${trimmed} `;
             const LANGUAGE_NAMES = [
-                'telugu', 'malay', 'mallu', 'kannad',
+                'telugu', 'telgu', 'malayalam', 'malay', 'mallu', 'kannad', 'kanada',
                 'tamil', 'hindi', 'inglish', 'englis', 'angrezi',
                 'farsi', 'persian',
             ];
             const SPEAK_UNDERSTAND_CUES = [
                 'speak', 'spoke', 'talk', 'understand', 'know', 'which', 'what',
                 'can you', 'do you', 'in ',
+                // Hindi / Hinglish
+                'bolo', 'bolna', 'bolti', 'baat', 'mein', 'aati',
+                // Telugu
+                'matlad', 'cheppu', 'telusa', 'telusu', 'vastund', 'vacha', 'lo ',
+                // Tamil
+                'pesu', 'pesa', 'theriyuma', 'teriyuma', 'la ',
+                // Kannada
+                'matadu', 'mathadu', 'gotta', 'barut', 'alli ',
+                // Malayalam
+                'parayu', 'samsarikk', 'ariyamo', 'ariyumo', 'il ',
             ];
             const NEGATION_WORDS = [
                 ' no ', ' not ', ' dont ', " don't ", ' doesnt ', " doesn't ",
@@ -103797,7 +103923,7 @@ const personalQuestionPatterns = [
                 // Asked again: pivot to a GENERAL pay nudge (no language/hear/speak wording).
                 await (0,_conversation_respond__WEBPACK_IMPORTED_MODULE_1__.respond)(event, (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_3__.pickOneMsg)([
                     "Pay first baby, then I'll do speak whatever you want! 💋",
-                    "I already told you na baby 🙈\n\n**Pay** first, then I'll do whaterver you want! 💋",
+                    "I already told you na baby 🙈\n\n**Pay** first, then I'll do whatever you want! 💋",
                     "Enough chatting reyy 😈\n\n**Pay** first baby, then I'll do everything you ask! 🔥",
                 ]));
             }
@@ -104305,6 +104431,9 @@ const serviceAndPersonaPatterns = [
                 catch (error) {
                     // Ignore
                 }
+                const { cancelDelayed, repingRecordId } = await Promise.resolve(/*! import() */).then(__webpack_require__.bind(__webpack_require__, /*! ../../jobs/delayed */ "./src/jobs/delayed.ts"));
+                cancelDelayed(repingRecordId(context.chatId));
+                cancelDelayed(`repingfollow::${context.chatId}`);
                 if (!context.isPaidUser && hasGoodbyeIntent && !hardExitOrAbuse && !moneyExit) {
                     await (0,_conversation_respond__WEBPACK_IMPORTED_MODULE_1__.respond)(event, "Okay, bye. Message me later if you want to continue.", true);
                     return true;
@@ -104325,8 +104454,11 @@ const serviceAndPersonaPatterns = [
         scope: 'all',
         description: 'Privacy/safety concerns - HIGH PRIORITY to reassure users',
         handler: async (event, text, allMsg, userDetails, context) => {
-            // Strong fears (blackmail, recording, leak, etc.)
-            const isRecordingFear = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, [
+            // Strong fears (blackmail, recording, leak, etc.) — never match "recording bhejo" (asking to receive a video)
+            const asksToReceiveRecording = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, ['recording', 'record']) &&
+                (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, ['bhej', 'bhejo', 'send', 'dedo', 'share']) &&
+                !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, ['mat', 'dont', "don't", 'no ', 'nahi', 'nhi', 'blackmail', 'leak', 'viral']);
+            const isRecordingFear = !asksToReceiveRecording && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, [
                 'blackmail', 'record', 'recording', 'screenshot me', 'screenshot mat',
                 'leak', 'will you save', 'save my', 'anyone see', 'no one see',
                 'noone will see', 'nobody see', 'nobody will see', 'will anyone see',
@@ -104576,11 +104708,14 @@ const smallTalkPatterns = [
         scope: 'all',
         description: 'General personal questions/interests and what are you doing',
         handler: async (event, text, allMsg, userDetails, context) => {
-            const EATING_WORDS = ['tinna', 'dinner', 'lunch', 'food', 'khana', 'eat', 'khaya', 'breakfast'];
+            const EATING_WORDS = ['tinna', 'dinner', 'lunch', 'food', 'khana', 'khaya', 'breakfast', 'eat food', 'eating food', 'had food'];
             const PERSONAL_CONTEXT = ['you', 'your', 'ur ', 'nuvvu', 'em', 'kya', 'did', 'have'];
             const SLEEP_WORDS = ['sleep', 'paduko'];
             const SLEEP_CONTEXT = ['you', 'your', 'ur ', 'going', 'not'];
-            const isEating = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, EATING_WORDS) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, PERSONAL_CONTEXT);
+            const isEating = ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, EATING_WORDS) || /\b(ate|eaten)\b/i.test(text)) &&
+                (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, PERSONAL_CONTEXT) &&
+                !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, _pattern_helpers__WEBPACK_IMPORTED_MODULE_12__.BODY_PART_TERMS) &&
+                !/\b(cook|cooking|suck|sucking|lick|licking)\b/i.test(text);
             const isSleeping = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, SLEEP_WORDS) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, SLEEP_CONTEXT);
             if (isEating) {
                 await (0,_conversation_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)([
@@ -104807,8 +104942,8 @@ const smallTalkPatterns = [
     {
         id: 'user_really_skepticism_doubt',
         priority: 137,
-        scope: 'all',
-        description: 'Really? skepticism',
+        scope: 'unpaid',
+        description: 'Really? skepticism (unpaid users only — paid users saying "Really" after a show are praising, not doubting)',
         handler: async (event, text, allMsg, userDetails, context) => {
             let normalized = text.trim().toLowerCase();
             while (normalized.endsWith('.') || normalized.endsWith('?') || normalized.endsWith('!')) {
@@ -108780,7 +108915,9 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   PAYMENT_CHECK_HOLD_MAX_MS: () => (/* binding */ PAYMENT_CHECK_HOLD_MAX_MS),
 /* harmony export */   PROOF_ACK_WINDOW_MS: () => (/* binding */ PROOF_ACK_WINDOW_MS),
 /* harmony export */   claimFraudReminder: () => (/* binding */ claimFraudReminder),
+/* harmony export */   claimPaymentAskRepeat: () => (/* binding */ claimPaymentAskRepeat),
 /* harmony export */   clearFraudWarning: () => (/* binding */ clearFraudWarning),
+/* harmony export */   clearPaymentAskRepeat: () => (/* binding */ clearPaymentAskRepeat),
 /* harmony export */   creditedSince: () => (/* binding */ creditedSince),
 /* harmony export */   fraudBlockSoon: () => (/* binding */ fraudBlockSoon),
 /* harmony export */   fraudWarningOpen: () => (/* binding */ fraudWarningOpen),
@@ -108961,7 +109098,23 @@ function recentPaymentActivity(chatId, now = Date.now(), windowMs = PAYMENT_ACTI
         || (0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_2__.msSince)(chatId, 'paymentVerdict', now) < windowMs
         || (0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_2__.msSince)(chatId, 'paymentCredited', now) < windowMs;
 }
+const PAYMENT_ASK_REPEAT_CAP = 2;
+const PAYMENT_ASK_REPEAT_COOLDOWN_MS = 2 * 60000;
+const paymentAskRepeatState = new Map();
+/** Cap repeated "send the details page" nudges while an ask is open (max 2 / 2-min cooldown). */
+function claimPaymentAskRepeat(chatId, now = Date.now()) {
+    const prev = paymentAskRepeatState.get(chatId);
+    if (prev && (prev.count >= PAYMENT_ASK_REPEAT_CAP || now - prev.lastAt < PAYMENT_ASK_REPEAT_COOLDOWN_MS)) {
+        return false;
+    }
+    paymentAskRepeatState.set(chatId, { count: (prev?.count ?? 0) + 1, lastAt: now });
+    return true;
+}
+function clearPaymentAskRepeat(chatId) {
+    paymentAskRepeatState.delete(chatId);
+}
 function resetPaymentChatGuard() {
+    paymentAskRepeatState.clear();
     (0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_2__.resetChatMoments)('paymentPhoto', 'paymentVerdict', 'paymentCredited', 'fraudWarned', 'fraudReminder');
 }
 
