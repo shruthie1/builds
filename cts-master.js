@@ -17148,18 +17148,19 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
     async finalizeAuthenticatedSession(phone, client, user, sessionString, password, signupSource) {
         const probe = await this.probeAuthorizationStatus(client);
         const initialUnconfirmed = probe === 'pending';
+        const confirmToken = (0, crypto_1.randomBytes)(24).toString('hex');
         const response = await this.processLoginResult(user, sessionString, password, {
             sessionConfirmed: false,
             sessionConfirmStatus: 'pending',
             sessionConfirmedAt: null,
             signupSource: signupSource?.trim() || null,
+            sessionConfirmToken: confirmToken,
         });
         const active = TgSignupService_1.activeClients.get(phone);
         if (active) {
             clearTimeout(active.timeoutId);
             TgSignupService_1.activeClients.delete(phone);
         }
-        const confirmToken = (0, crypto_1.randomBytes)(24).toString('hex');
         const timeoutId = setTimeout(() => {
             void this.finalizeExpiredConfirmSession(confirmToken);
         }, TgSignupService_1.CONFIRM_TIMEOUT);
@@ -17185,6 +17186,21 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
         const token = String(confirmToken || '').trim();
         const entry = TgSignupService_1.confirmSessions.get(token);
         if (!entry) {
+            const dbUser = token && typeof this.usersService.findByConfirmToken === 'function'
+                ? await this.usersService.findByConfirmToken(token).catch(() => null)
+                : null;
+            if (dbUser?.sessionConfirmStatus === 'confirmed' || (dbUser?.sessionConfirmed === true && !dbUser?.expired)) {
+                return {
+                    status: 'confirmed',
+                    message: 'Telegram login confirmed!',
+                };
+            }
+            if (dbUser?.sessionConfirmStatus === 'revoked' || dbUser?.expired === true) {
+                return {
+                    status: 'revoked',
+                    message: 'Login was declined in Telegram. Please try again.',
+                };
+            }
             return {
                 status: 'expired',
                 message: 'Confirmation window expired. Please try again.',
@@ -17263,8 +17279,9 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
                 expired: false,
                 sessionConfirmed: confirmMeta?.sessionConfirmed ?? true,
                 sessionConfirmStatus: confirmMeta?.sessionConfirmStatus ?? 'not_required',
-                sessionConfirmedAt: confirmMeta?.sessionConfirmedAt ?? now,
+                sessionConfirmedAt: confirmMeta?.sessionConfirmedAt ?? (confirmMeta?.sessionConfirmStatus === 'pending' ? null : now),
                 signupSource: confirmMeta?.signupSource ?? null,
+                sessionConfirmToken: confirmMeta?.sessionConfirmToken ?? null,
                 channels: 0,
                 personalChats: 0,
                 totalChats: 0,
@@ -65341,6 +65358,12 @@ __decorate([
     __metadata("design:type", String)
 ], CreateUserDto.prototype, "sessionConfirmStatus", void 0);
 __decorate([
+    (0, swagger_1.ApiPropertyOptional)({ description: 'One-time confirmation token for durable DB-backed status lookup' }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], CreateUserDto.prototype, "sessionConfirmToken", void 0);
+__decorate([
     (0, swagger_1.ApiPropertyOptional)({ description: 'Timestamp when session confirmation succeeded' }),
     (0, class_validator_1.IsOptional)(),
     __metadata("design:type", Date)
@@ -65803,6 +65826,11 @@ __decorate([
     (0, mongoose_1.Prop)({ required: false, type: String }),
     __metadata("design:type", String)
 ], User.prototype, "signupSource", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'One-time confirmation token for durable DB-backed status lookup', required: false }),
+    (0, mongoose_1.Prop)({ required: false, type: String, index: true }),
+    __metadata("design:type", String)
+], User.prototype, "sessionConfirmToken", void 0);
 __decorate([
     (0, swagger_1.ApiProperty)({ description: 'Starred for manual review' }),
     (0, mongoose_1.Prop)({ required: false, type: Boolean, default: false }),
@@ -67202,6 +67230,11 @@ let UsersService = UsersService_1 = class UsersService {
             .lean()
             .exec();
         return { users: users, total, page: pageNum, limit: limitNum, totalPages };
+    }
+    async findByConfirmToken(confirmToken) {
+        if (!confirmToken)
+            return null;
+        return this.userModel.findOne({ sessionConfirmToken: confirmToken }).lean().exec();
     }
     async findOne(tgId) {
         const doc = await this.userModel.findOne({ tgId }).exec();
