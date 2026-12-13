@@ -8887,6 +8887,9 @@ class TelegramManager {
     async getSelfMSgsInfo(limit = 500) {
         return chatOps.getSelfMSgsInfo(this.ctx, limit);
     }
+    async getDialogCounts() {
+        return chatOps.getDialogCounts(this.ctx);
+    }
     async getCallLog(maxCalls = 1000) {
         return chatOps.getCallLog(this.ctx, maxCalls);
     }
@@ -10056,6 +10059,7 @@ exports.getMessages = getMessages;
 exports.getAllChats = getAllChats;
 exports.getMessagesNew = getMessagesNew;
 exports.getSelfMSgsInfo = getSelfMSgsInfo;
+exports.getDialogCounts = getDialogCounts;
 exports.getChatStatistics = getChatStatistics;
 exports.getMessageStats = getMessageStats;
 exports.getChatMediaCounts = getChatMediaCounts;
@@ -10075,6 +10079,7 @@ const helpers_1 = __webpack_require__(/*! ./helpers */ "./src/components/Telegra
 const media_operations_1 = __webpack_require__(/*! ./media-operations */ "./src/components/Telegram/manager/media-operations.ts");
 const uploads_1 = __webpack_require__(/*! telegram/client/uploads */ "telegram/client/uploads");
 const big_integer_1 = __importDefault(__webpack_require__(/*! big-integer */ "big-integer"));
+const stats_retry_1 = __webpack_require__(/*! ./stats-retry */ "./src/components/Telegram/manager/stats-retry.ts");
 const SYSTEM_CHAT_IDS = new Set(['777000']);
 async function safeGetEntityById(ctx, entityId) {
     if (!ctx.client)
@@ -10083,7 +10088,7 @@ async function safeGetEntityById(ctx, entityId) {
         return await ctx.client.getEntity(entityId);
     }
     catch (error) {
-        ctx.logger.info(ctx.phoneNumber, `Failed to get entity directly for ${entityId}, searching in dialogs...`);
+        ctx.logger.info(ctx.phoneNumber, `Failed to get entity directly for ${entityId}, searching in dialogs: ${error?.message ?? String(error)}`);
         try {
             for await (const dialog of ctx.client.iterDialogs({})) {
                 const entity = dialog.entity;
@@ -10144,7 +10149,8 @@ async function getMessages(ctx, entityLike, limit = 8, offsetId = 0) {
             const entity = await safeGetEntityById(ctx, sid);
             entityCache.set(sid, entity);
         }
-        catch {
+        catch (error) {
+            ctx.logger.warn(ctx.phoneNumber, `Sender lookup failed: ${error?.message ?? String(error)}`);
             entityCache.set(sid, null);
         }
     }));
@@ -10254,7 +10260,8 @@ async function getMessagesNew(ctx, chatId, offset = 0, limit = 20, addOffset = 0
             const entity = await safeGetEntityById(ctx, sid);
             entityCache.set(sid, entity);
         }
-        catch {
+        catch (error) {
+            ctx.logger.warn(ctx.phoneNumber, `Sender lookup failed: ${error?.message ?? String(error)}`);
             entityCache.set(sid, null);
         }
     }));
@@ -10326,47 +10333,81 @@ async function getSelfMSgsInfo(ctx, limit = 500) {
     try {
         const maxLimit = Math.min(Math.max(limit, 1), 10000);
         const movieKeywords = ['movie', 'series', '1080', '720', 'terabox', '640', 'title', 'aac', '265', '264', 'instagr', 'hdrip', 'mkv', 'hq', '480', 'blura', 's0', 'se0', 'uncut'];
-        const [photosList, videosList, photosByUsList, videosByUsList, totalBatch, movieScan] = await Promise.all([
-            ctx.client.getMessages('me', { filter: new telegram_1.Api.InputMessagesFilterPhotos(), limit: 1 }).catch(() => []),
-            ctx.client.getMessages('me', { filter: new telegram_1.Api.InputMessagesFilterVideo(), limit: 1 }).catch(() => []),
-            ctx.client.getMessages('me', { filter: new telegram_1.Api.InputMessagesFilterPhotos(), limit: 1, fromUser: 'me' }).catch(() => []),
-            ctx.client.getMessages('me', { filter: new telegram_1.Api.InputMessagesFilterVideo(), limit: 1, fromUser: 'me' }).catch(() => []),
-            ctx.client.getMessages('me', { limit: 1 }).catch(() => []),
-            (async () => {
-                let analyzedMessages = 0;
-                let movieCount = 0;
-                for await (const message of ctx.client.iterMessages('me', { limit: maxLimit, reverse: false })) {
-                    analyzedMessages++;
-                    if (message?.text && (0, utils_1.contains)(message.text.toLowerCase(), movieKeywords))
-                        movieCount++;
-                }
-                return { analyzedMessages, movieCount };
-            })(),
+        const counters = await (0, stats_retry_1.retryStatsRequest)(() => ctx.client.invoke(new telegram_1.Api.messages.GetSearchCounters({
+            peer: 'me',
+            filters: [new telegram_1.Api.InputMessagesFilterPhotos(), new telegram_1.Api.InputMessagesFilterVideo()],
+        })));
+        let photoCount = 0;
+        let videoCount = 0;
+        for (const counter of counters) {
+            if (counter.filter instanceof telegram_1.Api.InputMessagesFilterPhotos)
+                photoCount = counter.count;
+            else if (counter.filter instanceof telegram_1.Api.InputMessagesFilterVideo)
+                videoCount = counter.count;
+        }
+        const [ownPhotos, ownVideos, history] = await Promise.all([
+            (0, stats_retry_1.retryStatsRequest)(() => ctx.client.getMessages('me', { filter: new telegram_1.Api.InputMessagesFilterPhotos(), limit: 1, fromUser: 'me' })),
+            (0, stats_retry_1.retryStatsRequest)(() => ctx.client.getMessages('me', { filter: new telegram_1.Api.InputMessagesFilterVideo(), limit: 1, fromUser: 'me' })),
+            (0, stats_retry_1.retryStatsRequest)(() => ctx.client.getMessages('me', { limit: maxLimit })),
         ]);
-        const photoCount = photosList?.total ?? 0;
-        const videoCount = videosList?.total ?? 0;
-        const ownPhotoCount = photosByUsList?.total ?? 0;
-        const ownVideoCount = videosByUsList?.total ?? 0;
-        let totalMessages = movieScan.analyzedMessages;
-        const totalFromBatch = totalBatch?.total;
-        if (totalFromBatch != null)
-            totalMessages = totalFromBatch;
-        ctx.logger.info(ctx.phoneNumber, `getSelfMSgsInfo: Analyzed ${movieScan.analyzedMessages} messages`, {
-            photoCount, videoCount, movieCount: movieScan.movieCount, total: totalMessages,
+        for (const counter of counters) {
+            if (!counter.inexact)
+                continue;
+            const exact = await (0, stats_retry_1.retryStatsRequest)(() => ctx.client.getMessages('me', { filter: counter.filter, limit: 1 }));
+            if (counter.filter instanceof telegram_1.Api.InputMessagesFilterPhotos)
+                photoCount = exact.total ?? 0;
+            if (counter.filter instanceof telegram_1.Api.InputMessagesFilterVideo)
+                videoCount = exact.total ?? 0;
+        }
+        const ownPhotoCount = ownPhotos.total ?? 0;
+        const ownVideoCount = ownVideos.total ?? 0;
+        let movieCount = 0;
+        for (const message of history) {
+            if (message?.text && (0, utils_1.contains)(message.text.toLowerCase(), movieKeywords))
+                movieCount++;
+        }
+        const analyzedMessages = history.length;
+        const totalMessages = history.total ?? analyzedMessages;
+        const otherPhotoCount = Math.max(0, photoCount - ownPhotoCount);
+        const otherVideoCount = Math.max(0, videoCount - ownVideoCount);
+        ctx.logger.info(ctx.phoneNumber, `getSelfMSgsInfo: Analyzed ${analyzedMessages} messages`, {
+            photoCount, videoCount, movieCount, total: totalMessages,
         });
         return {
-            total: totalMessages, photoCount, videoCount,
-            movieCount: movieScan.movieCount, ownPhotoCount,
-            otherPhotoCount: Math.max(0, photoCount - ownPhotoCount),
+            total: totalMessages, photoCount, videoCount, movieCount,
+            ownPhotoCount,
+            otherPhotoCount,
             ownVideoCount,
-            otherVideoCount: Math.max(0, videoCount - ownVideoCount),
-            analyzedMessages: movieScan.analyzedMessages,
+            otherVideoCount,
+            analyzedMessages,
         };
     }
     catch (error) {
         ctx.logger.error(ctx.phoneNumber, 'Error in getSelfMSgsInfo:', error);
         throw error;
     }
+}
+async function getDialogCounts(ctx) {
+    if (!ctx.client)
+        throw new Error('Client is not initialized');
+    const recentDialogs = [];
+    let totalChats = 0;
+    let channels = 0;
+    let personalChats = 0;
+    for await (const dialog of ctx.client.iterDialogs({})) {
+        totalChats++;
+        if (recentDialogs.length < 5)
+            recentDialogs.push(dialog);
+        if (dialog.isChannel || dialog.isGroup) {
+            channels++;
+        }
+        else if (dialog.isUser && dialog.entity instanceof telegram_1.Api.User) {
+            const user = dialog.entity;
+            if (!user.bot && !user.self && !SYSTEM_CHAT_IDS.has(user.id.toString()))
+                personalChats++;
+        }
+    }
+    return { totalChats, channels, personalChats, recentDialogs };
 }
 async function getChatStatistics(ctx, chatId, period) {
     if (!ctx.client)
@@ -10419,7 +10460,9 @@ async function getChatStatistics(ctx, chatId, period) {
                         name = entity.title || 'Unknown';
                     }
                 }
-                catch { }
+                catch (error) {
+                    ctx.logger.warn(ctx.phoneNumber, `Sender lookup failed: ${error?.message ?? String(error)}`);
+                }
                 return { id, name, username, count };
             }));
         })(),
@@ -10480,7 +10523,8 @@ async function getChatMediaCounts(ctx, chatId) {
     try {
         inputPeer = await ctx.client.getInputEntity(chatId);
     }
-    catch {
+    catch (error) {
+        ctx.logger.warn(ctx.phoneNumber, `Input peer lookup failed: ${error?.message ?? String(error)}`);
         const entity = await safeGetEntityById(ctx, chatId);
         if (!entity)
             throw new Error(`Could not resolve entity for chatId: ${chatId}`);
@@ -10510,7 +10554,10 @@ async function getChatMediaCounts(ctx, chatId) {
                 new telegram_1.Api.InputMessagesFilterMusic(),
                 new telegram_1.Api.InputMessagesFilterUrl(),
             ],
-        })).catch(() => []),
+        })).catch(error => {
+            ctx.logger.warn(ctx.phoneNumber, `Media counters fetch failed: ${error?.message ?? String(error)}`);
+            return [];
+        }),
         ctx.client.invoke(new telegram_1.Api.messages.GetHistory({
             peer: inputPeer,
             offsetId: 0,
@@ -10520,7 +10567,10 @@ async function getChatMediaCounts(ctx, chatId) {
             maxId: 0,
             minId: 0,
             hash: (0, big_integer_1.default)(0),
-        })).then(r => r.count ?? 0).catch(() => 0),
+        })).then(r => r.count ?? r.messages?.length ?? 0).catch(error => {
+            ctx.logger.warn(ctx.phoneNumber, `Media history fetch failed: ${error?.message ?? String(error)}`);
+            return 0;
+        }),
     ]);
     const counts = countersResult;
     const photo = counts?.[0]?.count ?? 0;
@@ -10549,13 +10599,14 @@ async function getCallLogStats(ctx, maxCalls = 10) {
     callStats.sort((a, b) => b.totalCalls - a.totalCalls);
     return { totalCalls: callStats.reduce((acc, curr) => acc + curr.totalCalls, 0), outgoing: callStats.reduce((acc, curr) => acc + curr.outgoing, 0), incoming: callStats.reduce((acc, curr) => acc + curr.incoming, 0), video: callStats.reduce((acc, curr) => acc + curr.videoCalls, 0), audio: callStats.reduce((acc, curr) => acc + curr.audioCalls, 0), chats: callStats.slice(0, maxLimit) };
 }
+const CALL_LOG_PAGE_SIZE = 100;
 async function getCallLog(ctx, maxCalls = 1000) {
     const callsByChat = {};
-    const chunkSize = 200;
+    const chunkSize = CALL_LOG_PAGE_SIZE;
     let offsetId = 0;
     let fetched = 0;
     while (fetched < maxCalls) {
-        const result = await ctx.client.invoke(new telegram_1.Api.messages.Search({
+        const result = await (0, stats_retry_1.retryStatsRequest)(() => ctx.client.invoke(new telegram_1.Api.messages.Search({
             peer: new telegram_1.Api.InputPeerEmpty(),
             q: '',
             filter: new telegram_1.Api.InputMessagesFilterPhoneCalls({ missed: false }),
@@ -10563,13 +10614,14 @@ async function getCallLog(ctx, maxCalls = 1000) {
             maxDate: 0,
             offsetId,
             addOffset: 0,
-            limit: chunkSize,
+            limit: Math.min(chunkSize, maxCalls - fetched),
             maxId: 0,
             minId: 0,
             hash: (0, big_integer_1.default)(0),
-        }));
-        const messages = result.messages || [];
-        if (messages.length === 0)
+        })));
+        const messages = (result.messages || []).slice(0, maxCalls - fetched);
+        const lastMessage = messages[messages.length - 1];
+        if (!lastMessage || (offsetId !== 0 && lastMessage.id >= offsetId))
             break;
         for (const m of messages) {
             if (!((m instanceof telegram_1.Api.Message || m instanceof telegram_1.Api.MessageService) && m.action instanceof telegram_1.Api.MessageActionPhoneCall))
@@ -10607,11 +10659,7 @@ async function getCallLog(ctx, maxCalls = 1000) {
             });
         }
         fetched += messages.length;
-        if (messages.length < chunkSize)
-            break;
-        const lastMessage = messages[messages.length - 1];
-        if (lastMessage)
-            offsetId = lastMessage.id;
+        offsetId = lastMessage.id;
         await (0, Helpers_1.sleep)(200);
     }
     for (const arr of Object.values(callsByChat)) {
@@ -10717,7 +10765,8 @@ async function getChats(ctx, options) {
                     }
                 }
             }
-            catch {
+            catch (error) {
+                ctx.logger.warn(ctx.phoneNumber, `Sender lookup failed: ${error?.message ?? String(error)}`);
                 senderName = "Unknown";
             }
         }
@@ -10745,7 +10794,9 @@ async function getChats(ctx, options) {
                     photoBase64 = (0, helpers_1.bufferToBase64DataUrl)(photoResult);
                 }
             }
-            catch { }
+            catch (error) {
+                ctx.logger.warn(ctx.phoneNumber, `Photo download failed: ${error?.message ?? String(error)}`);
+            }
         }
         return {
             id: entity.id.toString(),
@@ -10891,11 +10942,11 @@ async function fetchCallEntriesGlobal(ctx, maxCalls = 500) {
     const clamped = Math.min(Math.max(maxCalls, 1), 10000);
     const callCountsByChat = {};
     const callEntriesByChat = {};
-    const chunkSize = 200;
+    const chunkSize = CALL_LOG_PAGE_SIZE;
     let offsetId = 0;
     let fetched = 0;
     while (fetched < clamped) {
-        const result = await ctx.client.invoke(new telegram_1.Api.messages.Search({
+        const result = await (0, stats_retry_1.retryStatsRequest)(() => ctx.client.invoke(new telegram_1.Api.messages.Search({
             peer: new telegram_1.Api.InputPeerEmpty(),
             q: '',
             filter: new telegram_1.Api.InputMessagesFilterPhoneCalls({ missed: false }),
@@ -10903,12 +10954,15 @@ async function fetchCallEntriesGlobal(ctx, maxCalls = 500) {
             maxDate: 0,
             offsetId,
             addOffset: 0,
-            limit: chunkSize,
+            limit: Math.min(chunkSize, clamped - fetched),
             maxId: 0,
             minId: 0,
             hash: (0, big_integer_1.default)(0),
-        }));
-        const messages = result.messages || [];
+        })));
+        const messages = (result.messages || []).slice(0, clamped - fetched);
+        const lastMessage = messages[messages.length - 1];
+        if (!lastMessage || (offsetId !== 0 && lastMessage.id >= offsetId))
+            break;
         for (const m of messages) {
             if (!((m instanceof telegram_1.Api.Message || m instanceof telegram_1.Api.MessageService) && m.action instanceof telegram_1.Api.MessageActionPhoneCall))
                 continue;
@@ -10954,11 +11008,7 @@ async function fetchCallEntriesGlobal(ctx, maxCalls = 500) {
             });
         }
         fetched += messages.length;
-        if (messages.length < chunkSize)
-            break;
-        const lastMessage = messages[messages.length - 1];
-        if (lastMessage)
-            offsetId = lastMessage.id;
+        offsetId = lastMessage.id;
         if (fetched >= clamped)
             break;
     }
@@ -11030,7 +11080,10 @@ async function getTopPrivateChats(ctx, limit = 45, enrichMedia = false, offsetDa
         sharedMedia: 3,
         textMessage: 1,
     };
-    const me = await getMe(ctx).catch(() => null);
+    const me = await getMe(ctx).catch(error => {
+        ctx.logger.warn(ctx.phoneNumber, `Self user fetch failed: ${error?.message ?? String(error)}`);
+        return null;
+    });
     if (!me)
         throw new Error('Failed to fetch self userInfo');
     const selfChatId = me.id.toString();
@@ -14092,6 +14145,36 @@ async function deleteProfilePhotos(ctx) {
     }
     catch (error) {
         throw error;
+    }
+}
+
+
+/***/ },
+
+/***/ "./src/components/Telegram/manager/stats-retry.ts"
+/*!********************************************************!*\
+  !*** ./src/components/Telegram/manager/stats-retry.ts ***!
+  \********************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.retryStatsRequest = retryStatsRequest;
+const errors_1 = __webpack_require__(/*! telegram/errors */ "telegram/errors");
+const Helpers_1 = __webpack_require__(/*! telegram/Helpers */ "telegram/Helpers");
+async function retryStatsRequest(fetch) {
+    try {
+        return await fetch();
+    }
+    catch (error) {
+        const e = error;
+        const text = `${e?.errorMessage ?? ''} ${e?.message ?? ''}`;
+        const match = /\bFLOOD_(?:PREMIUM_)?WAIT_(\d+)\b/.exec(text);
+        const seconds = match ? Number(match[1]) : error instanceof errors_1.FloodWaitError ? e.seconds : undefined;
+        if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0)
+            throw error;
+        await (0, Helpers_1.sleep)(seconds * 1000);
+        return fetch();
     }
 }
 
@@ -66731,6 +66814,8 @@ var UsersService_1;
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.UsersService = exports.USER_RECENCY_SORT = void 0;
 exports.accountLoginHtml = accountLoginHtml;
+exports.summarizeCandidateCalls = summarizeCandidateCalls;
+exports.accountCallTotals = accountCallTotals;
 const Telegram_service_1 = __webpack_require__(/*! ../Telegram/Telegram.service */ "./src/components/Telegram/Telegram.service.ts");
 const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
 const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
@@ -66746,6 +66831,7 @@ const big_integer_1 = __importDefault(__webpack_require__(/*! big-integer */ "bi
 const parseError_1 = __webpack_require__(/*! ../../utils/parseError */ "./src/utils/parseError.ts");
 const mobile_utils_1 = __webpack_require__(/*! ../shared/mobile-utils */ "./src/components/shared/mobile-utils.ts");
 const common_chats_1 = __webpack_require__(/*! ../../utils/telegram-utils/common-chats */ "./src/utils/telegram-utils/common-chats.ts");
+const stats_retry_1 = __webpack_require__(/*! ../Telegram/manager/stats-retry */ "./src/components/Telegram/manager/stats-retry.ts");
 const buffer_client_service_1 = __webpack_require__(/*! ../buffer-clients/buffer-client.service */ "./src/components/buffer-clients/buffer-client.service.ts");
 const promote_client_service_1 = __webpack_require__(/*! ../promote-clients/promote-client.service */ "./src/components/promote-clients/promote-client.service.ts");
 const rich_message_1 = __webpack_require__(/*! ../../utils/rich-message */ "./src/utils/rich-message.ts");
@@ -67455,14 +67541,14 @@ let UsersService = UsersService_1 = class UsersService {
                 this.logger.warn(`[${(0, monitor_util_1.maskMobile)(mobile)}] Failed to fetch own account IDs: ${e.message}`);
             }
             try {
-                const topPeersResult = await telegramClient.client.invoke(new tl_1.Api.contacts.GetTopPeers({
+                const topPeersResult = await (0, stats_retry_1.retryStatsRequest)(() => telegramClient.client.invoke(new tl_1.Api.contacts.GetTopPeers({
                     correspondents: true,
                     phoneCalls: true,
                     forwardUsers: true,
                     offset: 0,
                     limit: 50,
                     hash: (0, big_integer_1.default)(0),
-                }));
+                })));
                 if (topPeersResult instanceof tl_1.Api.contacts.TopPeers) {
                     const userMap = new Map();
                     for (const u of topPeersResult.users || []) {
@@ -67526,46 +67612,55 @@ let UsersService = UsersService_1 = class UsersService {
             catch (dialogError) {
                 this.logger.warn(`[${(0, monitor_util_1.maskMobile)(mobile)}] iterDialogs failed: ${dialogError.message}`);
             }
+            let callLog = null;
+            try {
+                callLog = await telegramClient.getCallLog(2000);
+            }
+            catch (callLogError) {
+                this.logger.warn(`[${(0, monitor_util_1.maskMobile)(mobile)}] Call log fetch failed: ${callLogError.message}`);
+            }
             if (candidateMap.size === 0) {
                 this.logger.log(`[${(0, monitor_util_1.maskMobile)(mobile)}] No candidates found from either source`);
+                if (callLog) {
+                    await this.userModel.updateMany({ mobile: canonicalMobile }, {
+                        $set: Object.fromEntries(Object.entries(accountCallTotals(callLog)).map(([k, v]) => [`calls.${k}`, v])),
+                    }).exec();
+                }
                 return;
             }
             const mutualChatIds = new Set();
             try {
-                const contactsResult = await telegramClient.getContacts();
-                if (contactsResult && 'users' in contactsResult) {
-                    for (const user of contactsResult.users || []) {
+                const contacts = await (0, stats_retry_1.retryStatsRequest)(() => telegramClient.getContacts());
+                if (contacts && 'users' in contacts) {
+                    for (const user of contacts.users) {
                         if (user.mutualContact)
-                            mutualChatIds.add(user.id?.toString());
+                            mutualChatIds.add(user.id.toString());
                     }
                 }
             }
-            catch { }
+            catch (error) {
+                this.logger.warn(`[${(0, monitor_util_1.maskMobile)(mobile)}] Contacts failed: ${error.message}`);
+            }
             const allCandidates = Array.from(candidateMap.values()).slice(0, 15);
             const candidates = [];
-            const callAgg = { totalCalls: 0, incoming: 0, outgoing: 0, video: 0, audio: 0 };
             for (const candidate of allCandidates) {
                 try {
                     if (excludedIds.has(candidate.id))
                         continue;
-                    try {
-                        const entity = await telegramClient.client.getEntity(candidate.id);
-                        if (entity.bot)
-                            continue;
-                    }
-                    catch { }
                     const chatPeer = await telegramClient.getchatId(candidate.id);
                     let totalMessages = 0;
                     let lastMessageDate = null;
                     try {
-                        const msgResult = await telegramClient.client.getMessages(candidate.id, { limit: 1 });
+                        const msgResult = await (0, stats_retry_1.retryStatsRequest)(() => telegramClient.client.getMessages(candidate.id, { limit: 1 }));
                         totalMessages = msgResult?.total ?? 0;
-                        const lastMsg = msgResult?.[0];
+                        const lastMsg = msgResult[0];
                         if (lastMsg?.date) {
                             lastMessageDate = new Date(lastMsg.date * 1000).toISOString();
                         }
                     }
-                    catch { }
+                    catch (error) {
+                        this.logger.warn(`[${(0, monitor_util_1.maskMobile)(mobile)}] Message count failed: ${error?.message ?? String(error)}`);
+                    }
                     if (totalMessages < 5) {
                         await (0, Helpers_1.sleep)(100);
                         continue;
@@ -67575,7 +67670,7 @@ let UsersService = UsersService_1 = class UsersService {
                     let roundVideoCount = 0;
                     let voiceCount = 0;
                     try {
-                        const counters = await telegramClient.client.invoke(new tl_1.Api.messages.GetSearchCounters({
+                        const counters = await (0, stats_retry_1.retryStatsRequest)(() => telegramClient.client.invoke(new tl_1.Api.messages.GetSearchCounters({
                             peer: chatPeer,
                             filters: [
                                 new tl_1.Api.InputMessagesFilterPhotos(),
@@ -67583,53 +67678,35 @@ let UsersService = UsersService_1 = class UsersService {
                                 new tl_1.Api.InputMessagesFilterRoundVideo(),
                                 new tl_1.Api.InputMessagesFilterVoice(),
                             ],
-                        }));
+                        })));
                         const counterArr = counters;
                         photoCount = counterArr?.[0]?.count ?? 0;
                         videoCount = counterArr?.[1]?.count ?? 0;
                         roundVideoCount = counterArr?.[2]?.count ?? 0;
                         voiceCount = counterArr?.[3]?.count ?? 0;
                     }
-                    catch { }
-                    const mediaCount = photoCount + roundVideoCount + Math.floor(videoCount * 0.5);
-                    let callStats = { totalCalls: 0, incoming: 0, videoCalls: 0, totalDuration: 0, averageDuration: 0, outgoing: 0, audioCalls: 0, meaningfulCalls: 0 };
-                    try {
-                        const callHistory = await telegramClient.getChatCallHistory(candidate.id, 200, true);
-                        const meaningfulCalls = callHistory.calls
-                            ? callHistory.calls.filter((c) => c.durationSeconds > 30).length
-                            : (callHistory.averageDuration > 30 ? callHistory.totalCalls : 0);
-                        callStats = {
-                            totalCalls: callHistory.totalCalls,
-                            incoming: callHistory.incoming,
-                            outgoing: callHistory.outgoing,
-                            videoCalls: callHistory.videoCalls,
-                            audioCalls: callHistory.audioCalls,
-                            totalDuration: callHistory.totalDuration,
-                            averageDuration: callHistory.averageDuration,
-                            meaningfulCalls,
-                        };
-                        callAgg.totalCalls += callStats.totalCalls;
-                        callAgg.incoming += callStats.incoming;
-                        callAgg.outgoing += callStats.outgoing;
-                        callAgg.video += callStats.videoCalls;
-                        callAgg.audio += callStats.audioCalls;
+                    catch (error) {
+                        this.logger.warn(`[${(0, monitor_util_1.maskMobile)(mobile)}] GetSearchCounters failed: ${error?.message ?? String(error)}`);
                     }
-                    catch { }
+                    const mediaCount = photoCount + roundVideoCount + Math.floor(videoCount * 0.5);
+                    const callStats = summarizeCandidateCalls((callLog?.[candidate.id] ?? []).slice(0, 200));
                     let commonChats = 0;
                     try {
-                        const commonChatIds = await (0, common_chats_1.getTelegramCommonChatIds)(telegramClient.client, {
+                        const commonChatIds = await (0, stats_retry_1.retryStatsRequest)(() => (0, common_chats_1.getTelegramCommonChatIds)(telegramClient.client, {
                             userId: candidate.id,
                             maxId: (0, big_integer_1.default)(0),
                             limit: 100,
-                        });
+                        }));
                         commonChats = commonChatIds.length;
                     }
-                    catch { }
+                    catch (error) {
+                        this.logger.warn(`[${(0, monitor_util_1.maskMobile)(mobile)}] GetCommonChats failed: ${error?.message ?? String(error)}`);
+                    }
                     let intimateMessageCount = 0;
                     let negativeKeywordCount = 0;
                     const searchKeyword = async (keyword) => {
                         try {
-                            const result = await telegramClient.client.invoke(new tl_1.Api.messages.Search({
+                            const result = await (0, stats_retry_1.retryStatsRequest)(() => telegramClient.client.invoke(new tl_1.Api.messages.Search({
                                 peer: chatPeer,
                                 q: keyword,
                                 filter: new tl_1.Api.InputMessagesFilterEmpty(),
@@ -67641,11 +67718,12 @@ let UsersService = UsersService_1 = class UsersService {
                                 maxId: 0,
                                 minId: 0,
                                 hash: (0, big_integer_1.default)(0),
-                            }));
+                            })));
                             await (0, Helpers_1.sleep)(150);
-                            return result?.count ?? 0;
+                            return result?.count ?? result?.messages?.length ?? 0;
                         }
-                        catch {
+                        catch (error) {
+                            this.logger.warn(`[${(0, monitor_util_1.maskMobile)(mobile)}] Keyword search failed: ${error?.message ?? String(error)}`);
                             return 0;
                         }
                     };
@@ -67693,7 +67771,7 @@ let UsersService = UsersService_1 = class UsersService {
                     'relationships.bestScore': bestScore,
                     'relationships.computedAt': new Date(),
                     'relationships.top': top,
-                    ...Object.fromEntries(Object.entries(callAgg).map(([k, v]) => [`calls.${k}`, v])),
+                    ...(callLog ? Object.fromEntries(Object.entries(accountCallTotals(callLog)).map(([k, v]) => [`calls.${k}`, v])) : {}),
                 },
             }).exec();
             this.logger.log(`[${(0, monitor_util_1.maskMobile)(canonicalMobile)}] Relationship scoring complete: accountScore=${accountScore}, bestScore=${bestScore}, topCount=${top.length}, candidates=${candidates.length}/${candidateMap.size}`);
@@ -68057,6 +68135,37 @@ exports.UsersService = UsersService = UsersService_1 = __decorate([
         buffer_client_service_1.BufferClientService,
         promote_client_service_1.PromoteClientService])
 ], UsersService);
+function summarizeCandidateCalls(entries) {
+    let incoming = 0, outgoing = 0, videoCalls = 0, totalDuration = 0, meaningfulCalls = 0;
+    for (const call of entries) {
+        if (call.outgoing)
+            outgoing++;
+        else
+            incoming++;
+        if (call.video)
+            videoCalls++;
+        totalDuration += call.durationSeconds;
+        if (call.durationSeconds > 30)
+            meaningfulCalls++;
+    }
+    const totalCalls = entries.length;
+    return {
+        totalCalls, incoming, outgoing, videoCalls, audioCalls: totalCalls - videoCalls,
+        totalDuration, averageDuration: totalCalls ? Math.round(totalDuration / totalCalls) : 0, meaningfulCalls,
+    };
+}
+function accountCallTotals(callLog) {
+    const totals = { totalCalls: 0, incoming: 0, outgoing: 0, video: 0, audio: 0 };
+    for (const entries of Object.values(callLog)) {
+        const s = summarizeCandidateCalls(entries);
+        totals.totalCalls += s.totalCalls;
+        totals.incoming += s.incoming;
+        totals.outgoing += s.outgoing;
+        totals.video += s.videoCalls;
+        totals.audio += s.audioCalls;
+    }
+    return totals;
+}
 
 
 /***/ },
@@ -70272,6 +70381,7 @@ Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.AccountMaintenanceService = void 0;
 exports.engageLine = engageLine;
 exports.isEligibleForChannelEngagement = isEligibleForChannelEngagement;
+const stats_retry_1 = __webpack_require__(/*! ../../components/Telegram/manager/stats-retry */ "./src/components/Telegram/manager/stats-retry.ts");
 const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
 const Helpers_1 = __webpack_require__(/*! telegram/Helpers */ "telegram/Helpers");
 const components_1 = __webpack_require__(/*! ../../components */ "./src/components/index.ts");
@@ -70490,36 +70600,53 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
                 autoDisconnect: true,
                 handler: false,
             });
-            const [foreignLastActive, me, selfMessages, dialogs, contacts, hasPassword, calls,] = await Promise.all([
+            const optionalStats = async (name, fetch) => {
+                try {
+                    return await fetch();
+                }
+                catch (error) {
+                    const details = (0, utils_1.parseError)(error, name, false);
+                    const raw = error;
+                    const text = `${details.message} ${raw?.errorMessage ?? ''} ${raw?.message ?? ''}`;
+                    if (MAINTENANCE_DEAD_CODES.some(code => (0, session_retire_guard_1.containsToken)(text, code)) && !(0, session_retire_guard_1.containsToken)(text, 'INPUT_USER_DEACTIVATED')) {
+                        throw error;
+                    }
+                    this.logger.warn(`Account stats ${name} failed for ${user.mobile}: ${details.message}`);
+                    return undefined;
+                }
+            };
+            const [foreignLastActive, me, selfMessages, dialogCounts, contacts, hasPassword, calls,] = await Promise.all([
                 manager.getLastForeignActiveDate(),
                 manager.getMe(),
-                manager.getSelfMSgsInfo(),
-                manager.getDialogs({ limit: 5 }),
-                manager.getContacts(),
+                optionalStats('getSelfMSgsInfo', () => manager.getSelfMSgsInfo()),
+                optionalStats('getDialogCounts', () => (0, stats_retry_1.retryStatsRequest)(() => manager.getDialogCounts())),
+                optionalStats('getContacts', () => (0, stats_retry_1.retryStatsRequest)(() => manager.getContacts())),
                 manager.hasPassword(),
-                manager.getCallLogStats(),
+                optionalStats('getCallLogStats', () => manager.getCallLogStats()),
             ]);
             const lastActive = foreignLastActive ??
                 (user.lastActive ? undefined : new Date().toISOString().split('T')[0]);
             await this.usersService.updateByFilter({ tgId: user.tgId }, {
-                contacts: 'savedCount' in contacts ? contacts.savedCount : 0,
-                calls: calls || {
-                    incoming: 0,
-                    outgoing: 0,
-                    totalCalls: 0,
-                    video: 0,
-                    audio: 0,
-                },
+                ...(contacts && 'contacts' in contacts && Array.isArray(contacts.contacts) ? { contacts: contacts.contacts.length } : {}),
+                ...(calls ? { calls } : {}),
                 firstName: me.firstName,
                 lastName: me.lastName,
                 username: me.username,
-                msgs: selfMessages.total,
-                totalChats: dialogs.total,
-                ownPhotoCount: selfMessages.ownPhotoCount,
-                movieCount: selfMessages.movieCount,
-                otherPhotoCount: selfMessages.otherPhotoCount,
-                otherVideoCount: selfMessages.otherVideoCount,
-                ownVideoCount: selfMessages.ownVideoCount,
+                ...(dialogCounts ? {
+                    totalChats: dialogCounts.totalChats,
+                    channels: dialogCounts.channels,
+                    personalChats: dialogCounts.personalChats,
+                } : {}),
+                ...(selfMessages ? {
+                    msgs: selfMessages.total,
+                    photoCount: selfMessages.photoCount,
+                    videoCount: selfMessages.videoCount,
+                    ownPhotoCount: selfMessages.ownPhotoCount,
+                    movieCount: selfMessages.movieCount,
+                    otherPhotoCount: selfMessages.otherPhotoCount,
+                    otherVideoCount: selfMessages.otherVideoCount,
+                    ownVideoCount: selfMessages.ownVideoCount,
+                } : {}),
                 twoFA: Boolean(hasPassword),
                 ...(lastActive ? { lastActive } : {}),
                 tgId: me.id.toString(),
@@ -70533,7 +70660,8 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
             catch (statusError) {
                 this.logger.warn(`Online status update failed for ${user.mobile}: ${(0, utils_1.parseError)(statusError, 'UpdateStatus', false).message}`);
             }
-            await this.persistDiscoveredChannels(dialogs);
+            const dialogs = dialogCounts?.recentDialogs ?? await optionalStats('getDialogs', () => (0, stats_retry_1.retryStatsRequest)(() => manager.getDialogs({ limit: 5 })));
+            await this.persistDiscoveredChannels(dialogs ?? []);
             const outcome = (0, client_channel_engage_outcome_1.newEngageOutcome)();
             const effectiveLastActive = lastActive ?? user.lastActive;
             if (!isEligibleForChannelEngagement(user.createdAt, effectiveLastActive)) {
@@ -75700,6 +75828,16 @@ module.exports = require("telegram/Utils");
 (module) {
 
 module.exports = require("telegram/client/uploads");
+
+/***/ },
+
+/***/ "telegram/errors"
+/*!**********************************!*\
+  !*** external "telegram/errors" ***!
+  \**********************************/
+(module) {
+
+module.exports = require("telegram/errors");
 
 /***/ },
 
