@@ -27969,7 +27969,7 @@ let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsServic
         this.logger = new logger_1.Logger(ClientChannelsService_1.name);
         this.running = false;
     }
-    async engageRandomChannel(client, userTgId, outcome = (0, client_channel_engage_outcome_1.newEngageOutcome)()) {
+    async engageRandomChannel(client, userTgId, outcome = (0, client_channel_engage_outcome_1.newEngageOutcome)(), allowComment = true) {
         const [channel] = await this.model.aggregate([
             { $match: { status: 'active', channelId: { $type: 'string', $ne: '' }, username: { $type: 'string', $ne: '' } } },
             { $sample: { size: 1 } },
@@ -27981,7 +27981,7 @@ let ClientChannelsService = ClientChannelsService_1 = class ClientChannelsServic
         }
         const stateId = `${userTgId}:${(0, channel_live_facts_1.normalizeTelegramChannelId)(channel.channelId)}`;
         const active = () => this.model.exists({ _id: channel._id, channelId: channel.channelId, status: 'active' });
-        return (0, client_channel_engagement_1.joinAndEngageWithClientChannel)(client, channel, {
+        return (0, client_channel_engagement_1.joinAndEngageWithClientChannel)(client, channel, !allowComment ? undefined : {
             attempt: async (postId, postText, send) => {
                 if (!/^\d+$/.test(userTgId) || !await active())
                     return;
@@ -70453,7 +70453,8 @@ var AccountMaintenanceService_1;
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.AccountMaintenanceService = void 0;
 exports.engageLine = engageLine;
-exports.isEligibleForChannelEngagement = isEligibleForChannelEngagement;
+exports.isEligibleForChannelReaction = isEligibleForChannelReaction;
+exports.isEligibleForChannelComment = isEligibleForChannelComment;
 const stats_retry_1 = __webpack_require__(/*! ../../components/Telegram/manager/stats-retry */ "./src/components/Telegram/manager/stats-retry.ts");
 const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
 const Helpers_1 = __webpack_require__(/*! telegram/Helpers */ "telegram/Helpers");
@@ -70480,6 +70481,8 @@ const MAINTENANCE_RETRY_BASE_MS = 3 * 60 * 60 * 1000;
 const MAINTENANCE_RETRY_MAX_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_MAINTENANCE_FAILURES = 5;
 const ENGAGEMENT_MIN_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const RELATIONSHIP_RESCORE_MS = 50 * 24 * 60 * 60 * 1000;
+const MAX_RELATIONSHIP_SCORES_PER_RUN = 100;
 function parseDateMs(value) {
     if (value instanceof Date)
         return Number.isNaN(value.getTime()) ? null : value.getTime();
@@ -70491,11 +70494,14 @@ function parseDateMs(value) {
         return value;
     return null;
 }
-function isEligibleForChannelEngagement(createdAt, lastActive, nowMs = Date.now()) {
-    const cutoffMs = nowMs - ENGAGEMENT_MIN_AGE_MS;
+function isEligibleForChannelReaction(createdAt, nowMs = Date.now()) {
     const createdMs = parseDateMs(createdAt);
+    return createdMs !== null && createdMs < nowMs - ENGAGEMENT_MIN_AGE_MS;
+}
+function isEligibleForChannelComment(createdAt, lastActive, nowMs = Date.now()) {
+    const cutoffMs = nowMs - ENGAGEMENT_MIN_AGE_MS;
     const lastActiveMs = parseDateMs(lastActive);
-    return createdMs !== null && createdMs < cutoffMs && lastActiveMs !== null && lastActiveMs < cutoffMs;
+    return isEligibleForChannelReaction(createdAt, nowMs) && lastActiveMs !== null && lastActiveMs < cutoffMs;
 }
 let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaintenanceService {
     constructor(usersService, channelsService, activeChannelsService, bufferClientService, promoteClientService, clientChannelsService, tgSignupService) {
@@ -70508,6 +70514,7 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
         this.tgSignupService = tgSignupService;
         this.logger = new common_1.Logger(AccountMaintenanceService_1.name);
         this.running = false;
+        this.relationshipScoresThisRun = 0;
         this.tgSignupService?.setOnSessionConfirmed((sessionString) => this.updateConfirmedUser(sessionString));
     }
     async updateConfirmedUser(sessionString) {
@@ -70553,6 +70560,7 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
             return { processed: 0, skipped: true };
         }
         this.running = true;
+        this.relationshipScoresThisRun = 0;
         try {
             this.logger.log(`Starting raw-user maintenance (limit=${limit}, skip=${skip})`);
             const users = await this.findEligibleUsers(limit, skip);
@@ -70590,8 +70598,8 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
         weekAgo.setDate(weekAgo.getDate() - 7);
         const monthAgo = new Date(now);
         monthAgo.setDate(monthAgo.getDate() - 30);
-        const threeMonthsAgo = new Date(now);
-        threeMonthsAgo.setDate(threeMonthsAgo.getDate() - 70);
+        const twoMonthsAgo = new Date(now);
+        twoMonthsAgo.setDate(twoMonthsAgo.getDate() - 60);
         const [bufferClients, promoteClients] = await Promise.all([
             this.bufferClientService.findAll(),
             this.promoteClientService.findAll(),
@@ -70626,13 +70634,10 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
                 },
                 { createdAt: { $gt: monthAgo }, updatedAt: { $lt: weekAgo } },
                 {
-                    createdAt: { $lte: monthAgo, $gt: threeMonthsAgo },
+                    createdAt: { $lte: monthAgo, $gt: twoMonthsAgo },
                     updatedAt: { $lt: monthAgo },
                 },
-                {
-                    createdAt: { $lte: threeMonthsAgo },
-                    updatedAt: { $lte: threeMonthsAgo },
-                },
+                { createdAt: { $lte: twoMonthsAgo }, updatedAt: { $lt: twoMonthsAgo } },
             ],
             maintenanceRetryAt: { $not: { $gt: now } },
             maintenanceFailures: { $not: { $gte: MAX_MAINTENANCE_FAILURES } },
@@ -70746,12 +70751,13 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
             await this.persistDiscoveredChannels(dialogs ?? []);
             const outcome = (0, client_channel_engage_outcome_1.newEngageOutcome)();
             const effectiveLastActive = lastActive ?? user.lastActive;
-            if (!isEligibleForChannelEngagement(user.createdAt, effectiveLastActive)) {
+            if (!isEligibleForChannelReaction(user.createdAt)) {
                 this.logger.log(engageLine(outcome, user.mobile, 'account_too_recent'));
             }
             else {
                 try {
-                    await this.clientChannelsService.engageRandomChannel(manager.client, me.id.toString(), outcome);
+                    const allowComment = isEligibleForChannelComment(user.createdAt, effectiveLastActive);
+                    await this.clientChannelsService.engageRandomChannel(manager.client, me.id.toString(), outcome, allowComment);
                     this.logger.log(engageLine(outcome, user.mobile));
                 }
                 catch (engagementError) {
@@ -70767,6 +70773,19 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
                         this.logger.log(engageLine(outcome, user.mobile, 'username_hidden'));
                     else
                         this.logger.warn(`${engageLine(outcome, user.mobile, `error:${code}`)} detail=${(0, utils_1.parseError)(engagementError, 'ClientChannelEngagement', false).message}`);
+                }
+            }
+            const scoredMs = parseDateMs(user.relationships?.computedAt);
+            const scoreDue = scoredMs === null || scoredMs < Date.now() - RELATIONSHIP_RESCORE_MS;
+            if (isEligibleForChannelReaction(user.createdAt) &&
+                scoreDue &&
+                this.relationshipScoresThisRun < MAX_RELATIONSHIP_SCORES_PER_RUN) {
+                this.relationshipScoresThisRun++;
+                try {
+                    await this.usersService.computeRelationshipScore(user.mobile);
+                }
+                catch (scoreError) {
+                    this.logger.warn(`Relationship score failed for ${user.mobile}: ${(0, utils_1.parseError)(scoreError, 'ComputeRelationshipScore', false).message}`);
                 }
             }
         }
