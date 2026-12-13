@@ -68042,30 +68042,192 @@ exports.UsersService = UsersService = UsersService_1 = __decorate([
 
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.MIN_GAP_AFTER_ACTIVITY_MS = exports.WAKING_HOUR_END = exports.WAKING_HOUR_START = void 0;
+exports.MIN_GAP_AFTER_ACTIVITY_MS = exports.MAX_DAILY_PUSHES = exports.WAKING_MINUTE_END = exports.WAKING_MINUTE_START = void 0;
+exports.resolveLanguageFromRegion = resolveLanguageFromRegion;
 exports.getLocalTimeParts = getLocalTimeParts;
 exports.isSubscriptionDue = isSubscriptionDue;
 exports.pickIndianReminderMessage = pickIndianReminderMessage;
-const DAYTIME_MESSAGES = [
-    'Heyy, free ho abhi? 😊',
-    'Oye, had lunch? Come online na',
-    'Hii ji, kya chal raha hai aaj? 🙈',
-    'Heyy yaar, thodi baatein karte hain?',
-    'Arre hello! Online aao na 💬',
+const MESSAGES_BY_LANG = {
+    en: {
+        morning: [
+            'Good morning… woke up? 😊',
+            'Just woke up, are you free? 🙈',
+            'Going to shower now… come online 💬',
+            'Morning baby, are you alone? 😊',
+        ],
+        afternoon: [
+            'Are you free right now? 😊',
+            'I am alone in my room… u there? 🙈',
+            'Hey, bored alone… come chat 💬',
+            'Are you alone? Free to talk? 😊',
+        ],
+        evening: [
+            'I am in my room… are you free? 🙈',
+            'Just got back, are you alone? 💬',
+            'Hey baby, free now? Come online 😊',
+            'Alone at home… waiting for u 💬',
+        ],
+        night: [
+            'Are you alone? Come online 🙈',
+            'In bedroom… still awake? 💬',
+            'Can’t sleep, are you free? 😊',
+            'Alone in room… msg me fast 💬',
+        ],
+    },
+    hi: {
+        morning: [
+            'Good morning… uth gaye kya? 😊',
+            'Heyy, chai ho gayi? Online aao na ☕',
+            'Morning! Free ho abhi? Msg karo na 💬',
+            'Oye, good morning! Aaj baat karein? 🙈',
+        ],
+        afternoon: [
+            'Heyy, free ho abhi? 😊',
+            'Oye, had lunch? Come online na',
+            'Hii ji, kya chal raha hai aaj? 🙈',
+            'Heyy yaar, thodi baatein karte hain?',
+            'Arre hello! Online aao na 💬',
+        ],
+        evening: [
+            'Heyy, busy ho kya? 🥺',
+            'Oye… u there? Bored hu',
+            'Aaj baat nahi karni kya? 🙈',
+            'Free ho abhi? Msg karo na 💬',
+            'Oye hoye, bhool gaye kya? 😜',
+        ],
+        night: [
+            'Still awake? Msg karo na 💬',
+            'Oye… neend nahi aa rahi, online ho?',
+            'Heyy, free ho abhi? Come chat na 🙈',
+            'Waiting for your msg… u there? 😊',
+        ],
+    },
+    te: {
+        morning: [
+            'Good morning ra… lechava? 😊',
+            'Heyy, coffee ayinda? Online raa na ☕',
+            'Morning! Free ga unnava ipudu? 💬',
+            'Oye, good morning! Koncham matladudama? 🙈',
+        ],
+        afternoon: [
+            'Heyy, lunch ayinda? Free unte msg chey 😊',
+            'Oye, bore kodthundi… online raa na 🙈',
+            'Em chesthunnav? Koncham matladukundama 💬',
+            'Hii, free ga unnava ipudu? Online raa 😊',
+        ],
+        evening: [
+            'Heyy, work ayinda? Come online na 😊',
+            'Oye… free ayyava? Waiting for your msg 💬',
+            'Evening free ga unnava? Msg chey na 🙈',
+            'Busy ga unnava? Koncham chat cheddam 😊',
+        ],
+        night: [
+            'Inka padukoleda? Come chat na 💬',
+            'Heyy, nidra ravatleda? Online unnava? 😊',
+            'Oye… free unte ipudu matladudam 🙈',
+        ],
+    },
+    ta: {
+        morning: [
+            'Good morning da… ezhundhutiya? 😊',
+            'Heyy, coffee aacha? Online vaa na ☕',
+            'Morning! Free ah irukiya ippo? 💬',
+            'Oye, good morning! Konjam pesalama? 🙈',
+        ],
+        afternoon: [
+            'Heyy, lunch aacha? Free na msg pannu 😊',
+            'Oye, bore adikkudhu… online vaa na 🙈',
+            'Enna panra? Konjam pesalama 💬',
+            'Hii, free ah irukiya ippo? Online vaa 😊',
+        ],
+        evening: [
+            'Heyy, work mudinjadha? Come online na 😊',
+            'Oye… free aayitiya? Waiting for your msg 💬',
+            'Evening free ah irukiya? Msg pannu na 🙈',
+            'Busy ah? Konjam chat pannalam 😊',
+        ],
+        night: [
+            'Innum thoongalaya? Come chat na 💬',
+            'Heyy, thookkam varalaya? Online irukiya? 😊',
+            'Oye… free na ippo pesalama 🙈',
+        ],
+    },
+    kn: {
+        morning: [
+            'Good morning… edda? 😊',
+            'Heyy, coffee aytha? Online baa na ☕',
+            'Morning! Free iddiya eega? 💬',
+            'Oye, good morning! Swalpa maathadona? 🙈',
+        ],
+        afternoon: [
+            'Heyy, oota aytha? Free idre msg maadu 😊',
+            'Oye, bore aagthide… online baa na 🙈',
+            'En madthiddiya? Swalpa maathadona 💬',
+            'Hii, free iddiya eega? Online baa 😊',
+        ],
+        evening: [
+            'Heyy, work mugitha? Come online na 😊',
+            'Oye… free aada? Waiting for your msg 💬',
+            'Evening free iddiya? Msg maadu na 🙈',
+            'Busy iddiya? Swalpa chat maadona 😊',
+        ],
+        night: [
+            'Innu malagilva? Come chat na 💬',
+            'Heyy, nidde barthilva? Online iddiya? 😊',
+            'Oye… free idre eega maathadona 🙈',
+        ],
+    },
+    ml: {
+        morning: [
+            'Good morning… ezhunnetto? 😊',
+            'Heyy, chaya kudicho? Online vaa na ☕',
+            'Morning! Free aano ippo? 💬',
+            'Oye, good morning! Korach samsarikkam? 🙈',
+        ],
+        afternoon: [
+            'Heyy, lunch kazhicho? Free aanenkil msg ayakk 😊',
+            'Oye, bore adikkunnu… online vaa na 🙈',
+            'Entha cheyyunne? Korach samsarikkam 💬',
+            'Hii, free aano ippo? Online vaa 😊',
+        ],
+        evening: [
+            'Heyy, work kazhinjo? Come online na 😊',
+            'Oye… free aayo? Waiting for your msg 💬',
+            'Evening free aano? Msg ayakk na 🙈',
+            'Busy aano? Korach chat cheyyam 😊',
+        ],
+        night: [
+            'Ithuvare urangiyille? Come chat na 💬',
+            'Heyy, urakkam varunnille? Online undo? 😊',
+            'Oye… free aanenkil ippo samsarikkam 🙈',
+        ],
+    },
+};
+const HINDI_REGIONS = [
+    'delhi', 'uttarpradesh', 'bihar', 'madhyapradesh', 'rajasthan',
+    'haryana', 'punjab', 'jharkhand', 'chhattisgarh', 'uttarakhand',
+    'himachal', 'chandigarh', 'maharashtra', 'gujarat',
 ];
-const EVENING_MESSAGES = [
-    'Heyy, busy ho kya? 🥺',
-    'Oye… u there? Bored hu',
-    'Aaj baat nahi karni kya? 🙈',
-    'Free ho abhi? Msg karo na 💬',
-    'Oye hoye, bhool gaye kya? 😜',
-];
-const NIGHT_MESSAGES = [
-    'Still awake? Msg karo na 💬',
-    'Oye… neend nahi aa rahi, online ho?',
-    'Heyy, free ho abhi? Come chat na 🙈',
-    'Waiting for your msg… u there? 😊',
-];
+function resolveLanguageFromRegion(region, explicitLanguage) {
+    const explicit = (explicitLanguage || '').trim().toLowerCase();
+    if (explicit === 'en' || explicit === 'te' || explicit === 'ta' || explicit === 'kn' || explicit === 'ml' || explicit === 'hi') {
+        return explicit;
+    }
+    const r = (region || '').trim().toLowerCase().replace(/\s+/g, '');
+    if (!r)
+        return 'en';
+    if (r.includes('telangana') || r.includes('andhra'))
+        return 'te';
+    if (r.includes('tamil') || r.includes('puducherry') || r.includes('pondicherry'))
+        return 'ta';
+    if (r.includes('karnataka'))
+        return 'kn';
+    if (r.includes('kerala') || r.includes('lakshadweep'))
+        return 'ml';
+    if (HINDI_REGIONS.some((h) => r.includes(h)))
+        return 'hi';
+    return 'en';
+}
 function getLocalTimeParts(timezone, nowMs = Date.now()) {
     const safeTz = timezone || 'Asia/Kolkata';
     const date = new Date(nowMs);
@@ -68076,11 +68238,13 @@ function getLocalTimeParts(timezone, nowMs = Date.now()) {
             month: '2-digit',
             day: '2-digit',
             hour: '2-digit',
+            minute: '2-digit',
             hourCycle: 'h23',
         }).formatToParts(date);
         const get = (type) => parts.find((p) => p.type === type)?.value || '00';
         return {
             hour: Number(get('hour')),
+            minute: Number(get('minute')),
             localDate: `${get('year')}-${get('month')}-${get('day')}`,
         };
     };
@@ -68091,15 +68255,40 @@ function getLocalTimeParts(timezone, nowMs = Date.now()) {
         return format('Asia/Kolkata');
     }
 }
-exports.WAKING_HOUR_START = 10;
-exports.WAKING_HOUR_END = 23;
+exports.WAKING_MINUTE_START = 7 * 60 + 30;
+exports.WAKING_MINUTE_END = 23 * 60 + 30;
+exports.MAX_DAILY_PUSHES = 2;
 exports.MIN_GAP_AFTER_ACTIVITY_MS = 6 * 60 * 60 * 1000;
+function isInPersonalizedWindow(local, preferredHour) {
+    const mins = local.hour * 60 + local.minute;
+    if (mins < exports.WAKING_MINUTE_START || mins > exports.WAKING_MINUTE_END)
+        return false;
+    if (mins >= 7 * 60 + 30 && mins < 9 * 60)
+        return true;
+    if (preferredHour !== null &&
+        ((preferredHour >= 12 && preferredHour <= 16) || (preferredHour >= 21 && preferredHour <= 23)) &&
+        local.hour === preferredHour) {
+        return true;
+    }
+    if (mins >= 18 * 60 + 30 && mins < 20 * 60)
+        return true;
+    return false;
+}
 function isSubscriptionDue(sub, nowMs = Date.now()) {
-    const local = getLocalTimeParts(sub.timezone || 'Asia/Kolkata', nowMs);
-    if (local.hour < exports.WAKING_HOUR_START || local.hour >= exports.WAKING_HOUR_END) {
+    const tz = sub.timezone || 'Asia/Kolkata';
+    const local = getLocalTimeParts(tz, nowMs);
+    const preferredHour = typeof sub.activeHour === 'number' && sub.activeHour >= 0 && sub.activeHour <= 23
+        ? sub.activeHour
+        : sub.lastActiveAt
+            ? getLocalTimeParts(tz, sub.lastActiveAt).hour
+            : null;
+    if (!isInPersonalizedWindow(local, preferredHour)) {
         return { due: false, local };
     }
-    if (sub.lastSentLocalDate && sub.lastSentLocalDate === local.localDate) {
+    const sentToday = sub.lastSentLocalDate && sub.lastSentLocalDate === local.localDate
+        ? (typeof sub.sentCountToday === 'number' && sub.sentCountToday > 0 ? sub.sentCountToday : 1)
+        : 0;
+    if (sentToday >= exports.MAX_DAILY_PUSHES) {
         return { due: false, local };
     }
     if ((sub.lastActiveAt || 0) > nowMs - exports.MIN_GAP_AFTER_ACTIVITY_MS) {
@@ -68110,12 +68299,16 @@ function isSubscriptionDue(sub, nowMs = Date.now()) {
     }
     return { due: true, local };
 }
-function pickIndianReminderMessage(localHour, rng = Math.random) {
-    const pool = localHour < 16
-        ? DAYTIME_MESSAGES
-        : localHour < 20
-            ? EVENING_MESSAGES
-            : NIGHT_MESSAGES;
+function pickIndianReminderMessage(localHour, language = 'en', rng = Math.random) {
+    const slot = localHour < 12
+        ? 'morning'
+        : localHour < 17
+            ? 'afternoon'
+            : localHour < 21
+                ? 'evening'
+                : 'night';
+    const langPool = MESSAGES_BY_LANG[language] || MESSAGES_BY_LANG.en;
+    const pool = langPool[slot];
     return pool[Math.floor(rng() * pool.length)];
 }
 
@@ -68180,6 +68373,22 @@ __decorate([
     (0, mongoose_1.Prop)({ default: '' }),
     __metadata("design:type", String)
 ], PushSubscriptionRecord.prototype, "lastSentLocalDate", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ default: 0 }),
+    __metadata("design:type", Number)
+], PushSubscriptionRecord.prototype, "sentCountToday", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ default: '', trim: true }),
+    __metadata("design:type", String)
+], PushSubscriptionRecord.prototype, "region", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ default: 'en', trim: true, lowercase: true }),
+    __metadata("design:type", String)
+], PushSubscriptionRecord.prototype, "language", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ type: Number, default: null }),
+    __metadata("design:type", Number)
+], PushSubscriptionRecord.prototype, "activeHour", void 0);
 __decorate([
     (0, mongoose_1.Prop)({ default: 0 }),
     __metadata("design:type", Number)
@@ -68554,18 +68763,31 @@ let WebPushService = WebPushService_1 = class WebPushService {
         const clientName = (body.clientName || clientId).trim();
         const timezone = (body.timezone || 'Asia/Kolkata').trim();
         const chatUrl = (body.chatUrl || '/chat').trim();
+        const region = (body.region || '').trim();
+        const now = Date.now();
+        const activeHour = (0, push_messages_1.getLocalTimeParts)(timezone, now).hour;
+        const setFields = {
+            clientName,
+            keys: { p256dh, auth },
+            timezone,
+            chatUrl,
+            lastActiveAt: now,
+            activeHour,
+            consecutiveFailures: 0,
+        };
+        if (region) {
+            setFields.region = region;
+            setFields.language = (0, push_messages_1.resolveLanguageFromRegion)(region, body.language);
+        }
+        else if (body.language) {
+            setFields.language = (0, push_messages_1.resolveLanguageFromRegion)('', body.language);
+        }
         await this.pushModel.updateOne({ endpoint, clientId }, {
-            $set: {
-                clientName,
-                keys: { p256dh, auth },
-                timezone,
-                chatUrl,
-                lastActiveAt: Date.now(),
-                consecutiveFailures: 0,
-            },
+            $set: setFields,
             $setOnInsert: {
                 lastSentAt: 0,
                 lastSentLocalDate: '',
+                sentCountToday: 0,
             },
         }, { upsert: true });
         return { ok: true };
@@ -68654,19 +68876,26 @@ let WebPushService = WebPushService_1 = class WebPushService {
                     }
                     inFlight += 1;
                     try {
-                        const body = (0, push_messages_1.pickIndianReminderMessage)(local.hour);
+                        const lang = (0, push_messages_1.resolveLanguageFromRegion)(sub.region, sub.language);
+                        const body = (0, push_messages_1.pickIndianReminderMessage)(local.hour, lang);
+                        const baseAvatar = String(sub.clientId || '').toLowerCase().replace(/\d+$/g, '');
                         const result = await this.sendOne(sub, {
                             title: sub.clientName || sub.clientId,
                             body,
+                            icon: baseAvatar ? `/avatars/${baseAvatar}.jpg` : undefined,
                             url: sub.chatUrl || '/chat',
                             tag: `chat-${sub.clientId}`,
                         }, vapid);
                         if (result.ok) {
                             sent += 1;
+                            const prevToday = sub.lastSentLocalDate === local.localDate
+                                ? (typeof sub.sentCountToday === 'number' && sub.sentCountToday > 0 ? sub.sentCountToday : 1)
+                                : 0;
                             await this.pushModel.updateOne({ _id: sub._id }, {
                                 $set: {
                                     lastSentAt: nowMs,
                                     lastSentLocalDate: local.localDate,
+                                    sentCountToday: prevToday + 1,
                                     consecutiveFailures: 0,
                                 },
                             });
@@ -69572,7 +69801,7 @@ let ScheduledJobsService = ScheduledJobsService_1 = class ScheduledJobsService {
         this.register('cms-client-channel-posts', '*/10 * * * *', async () => {
             await this.channelPosts?.runDuePosts();
         });
-        this.register('cms-web-push-reminders', '15 * * * *', async () => {
+        this.register('cms-web-push-reminders', '*/30 * * * *', async () => {
             await this.webPushService?.dispatchDueReminders();
         });
         this.register('cms-buffer-check', '17 1,7,13,19 * * *', () => this.appService.checkBufferClients());
