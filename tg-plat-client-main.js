@@ -66482,8 +66482,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "8b9e6e924b8efc7e80a8d99ccc988a5e811a48c3" : 0;
-    const builtAt =  true ? "2026-12-12T14:25:42.978Z" : 0;
+    const sha =  true ? "2bf68b3b6e151d8e9c6187083abdb24e3104fa82" : 0;
+    const builtAt =  true ? "2026-12-13T19:18:26.976Z" : 0;
     return { sha, builtAt };
 }
 
@@ -88607,7 +88607,7 @@ async function handleNewUserDirect(client, chatId, firstName, totalMsgs) {
         // none or CMS could not be asked at boot.
         const channel = (0,_tg_core_utils_client_channel__WEBPACK_IMPORTED_MODULE_8__.clientChannelUsername)();
         const joinLine = channel ? `\n<b>JOIN 👉🏻 @${channel}</b>` : '';
-        const channelLinks = `<b>My Links👇🏻:</b>\n\n<b>My Website 👉🏻 <a href='https://${process.env.link}'>PaidGirl/${process.env.name?.split(" ")[0] || "Unknown"}</a></b>\n\nhttps://${process.env.link}${joinLine}`;
+        const channelLinks = `<b>My Links👇🏻:</b>\n\n<b>My Website 👉🏻 <a href='https://${process.env.link}'>PaidGirl/${process.env.name?.split(" ")[0] || "Unknown"}</a></b>\nhttps://${process.env.link}\n\n${joinLine}`;
         delivered += Number(await sendGreetingText(client, chatId, { message: channelLinks, linkPreview: true, parseMode: 'html' }, 'greeting-links'));
         return delivered;
     }
