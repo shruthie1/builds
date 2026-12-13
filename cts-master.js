@@ -9127,6 +9127,9 @@ class TelegramManager {
     async hasPassword() {
         return authOps.hasPassword(this.ctx);
     }
+    async setAuthorizationTTL(days = 365) {
+        return authOps.setAuthorizationTTL(this.ctx, days);
+    }
     async set2fa() {
         return authOps.set2fa(this.ctx);
     }
@@ -9170,6 +9173,7 @@ exports.getAuths = getAuths;
 exports.getLastForeignActiveDate = getLastForeignActiveDate;
 exports.getLastActiveTime = getLastActiveTime;
 exports.hasPassword = hasPassword;
+exports.setAuthorizationTTL = setAuthorizationTTL;
 exports.set2fa = set2fa;
 exports.createNewSession = createNewSession;
 exports.waitForOtp = waitForOtp;
@@ -9317,6 +9321,27 @@ async function hasPassword(ctx) {
     }
     catch (error) {
         ctx.logger.error(ctx.phoneNumber, 'Error checking password status:', error);
+        return false;
+    }
+}
+async function setAuthorizationTTL(ctx, days = 365) {
+    if (!ctx.client)
+        throw new Error('Client is not initialized');
+    const authorizationTtlDays = Math.min(365, Math.max(7, Math.round(Number(days) || 365)));
+    try {
+        try {
+            const current = await ctx.client.invoke(new telegram_1.Api.account.GetAuthorizations());
+            if (current?.authorizationTtlDays === authorizationTtlDays)
+                return true;
+        }
+        catch (readError) {
+            ctx.logger.warn(ctx.phoneNumber, 'Could not read current authorization TTL, setting it anyway:', readError);
+        }
+        const result = await ctx.client.invoke(new telegram_1.Api.account.SetAuthorizationTTL({ authorizationTtlDays }));
+        return Boolean(result ?? true);
+    }
+    catch (error) {
+        ctx.logger.error(ctx.phoneNumber, `Error setting authorization TTL (${authorizationTtlDays}d):`, error);
         return false;
     }
 }
@@ -65929,6 +65954,21 @@ __decorate([
     __metadata("design:type", Boolean)
 ], User.prototype, "expired", void 0);
 __decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Timestamp when this session was first marked expired', required: false }),
+    (0, mongoose_1.Prop)({ required: false, type: Date }),
+    __metadata("design:type", Date)
+], User.prototype, "expiredAt", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Exact error/reason recorded when this session first expired', required: false }),
+    (0, mongoose_1.Prop)({ required: false, type: String }),
+    __metadata("design:type", String)
+], User.prototype, "expiredReason", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Normalized expiry bucket (revoked | banned_or_deleted | duplicated | operator | other)', required: false }),
+    (0, mongoose_1.Prop)({ required: false, type: String, index: true }),
+    __metadata("design:type", String)
+], User.prototype, "expiredCategory", void 0);
+__decorate([
     (0, mongoose_1.Prop)({ required: false }),
     __metadata("design:type", String)
 ], User.prototype, "password", void 0);
@@ -66871,10 +66911,11 @@ let UsersService = UsersService_1 = class UsersService {
         const ev = this.retireEvidence(canonicalMobile, evidence, reason);
         const sessionScoped = (0, session_retire_guard_1.isSessionScopedReason)(reason);
         const expireAll = !!ev?.operator || (0, session_retire_guard_1.isAccountWideReason)(reason) || (!sessionScoped && !!ev?.accountWide);
+        const firstExpiryMeta = this.buildFirstExpirySet(reason, !!ev?.operator);
         try {
             if (expireAll) {
                 await this.userModel
-                    .updateMany({ mobile: canonicalMobile }, { $set: { expired: true } })
+                    .updateMany({ mobile: canonicalMobile, expired: { $ne: true } }, { $set: firstExpiryMeta })
                     .exec();
             }
             else if (ev?.failedSession) {
@@ -66883,7 +66924,9 @@ let UsersService = UsersService_1 = class UsersService {
                     .filter((d) => (0, session_retire_guard_1.sameSessionKey)(d.session, ev.failedSession))
                     .map((d) => d._id);
                 if (ids.length) {
-                    await this.userModel.updateMany({ _id: { $in: ids } }, { $set: { expired: true } }).exec();
+                    await this.userModel
+                        .updateMany({ _id: { $in: ids }, expired: { $ne: true } }, { $set: firstExpiryMeta })
+                        .exec();
                 }
                 this.logger.warn(`retire-guard kind=users_session_only mobile=${(0, monitor_util_1.maskMobile)(canonicalMobile)} expired=${ids.length} of=${docs.length}`);
             }
@@ -66935,6 +66978,33 @@ let UsersService = UsersService_1 = class UsersService {
     acquireDefaultConnectLease(mobile) {
         return (0, cms_pool_lease_1.acquireCmsPoolLease)(this.userModel?.db, mobile, { logger: this.logger });
     }
+    buildFirstExpirySet(reason, isOperator = false) {
+        const cleanReason = String(reason || 'unknown').split('\n')[0].trim().slice(0, 200) || 'unknown';
+        const upper = cleanReason.toUpperCase();
+        let expiredCategory = 'other';
+        if (isOperator || upper.includes('USER DELETED') || upper.includes('CUTOVER') || upper.includes('OPERATOR')) {
+            expiredCategory = 'operator';
+        }
+        else if (upper.includes('USER_DEACTIVATED') || upper.includes('PHONE_NUMBER_BANNED') || upper.includes('BANNED')) {
+            expiredCategory = 'banned_or_deleted';
+        }
+        else if (upper.includes('AUTH_KEY_DUPLICATED')) {
+            expiredCategory = 'duplicated';
+        }
+        else if (upper.includes('AUTH_KEY_UNREGISTERED') ||
+            upper.includes('SESSION_REVOKED') ||
+            upper.includes('AUTH_KEY_INVALID') ||
+            upper.includes('SESSION_EXPIRED') ||
+            upper.includes('REVOKED')) {
+            expiredCategory = 'revoked';
+        }
+        return {
+            expired: true,
+            expiredAt: new Date(),
+            expiredReason: cleanReason,
+            expiredCategory,
+        };
+    }
     async expireSessionRow(mobile, session, reason) {
         const canonicalMobile = this.canonicalMobile(mobile);
         if (!session?.trim())
@@ -66943,8 +67013,11 @@ let UsersService = UsersService_1 = class UsersService {
         const ids = docs
             .filter((d) => (0, session_retire_guard_1.sameSessionKey)(d.session, session))
             .map((d) => d._id);
-        if (ids.length)
-            await this.userModel.updateMany({ _id: { $in: ids } }, { $set: { expired: true } }).exec();
+        if (ids.length) {
+            await this.userModel
+                .updateMany({ _id: { $in: ids }, expired: { $ne: true } }, { $set: this.buildFirstExpirySet(reason) })
+                .exec();
+        }
         this.logger.warn(`users-session kind=row_expired mobile=${(0, monitor_util_1.maskMobile)(canonicalMobile)} expired=${ids.length} of=${docs.length} reason=${reason.split('\n')[0].slice(0, 120)}`);
         return ids.length;
     }
@@ -70659,6 +70732,15 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
             }
             catch (statusError) {
                 this.logger.warn(`Online status update failed for ${user.mobile}: ${(0, utils_1.parseError)(statusError, 'UpdateStatus', false).message}`);
+            }
+            const createdMs = user.createdAt ? new Date(user.createdAt).getTime() : NaN;
+            if (Number.isFinite(createdMs) && Date.now() - createdMs >= 30 * 24 * 60 * 60 * 1000) {
+                try {
+                    await manager.setAuthorizationTTL(365);
+                }
+                catch (ttlError) {
+                    this.logger.warn(`Authorization TTL update failed for ${user.mobile}: ${(0, utils_1.parseError)(ttlError, 'SetAuthorizationTTL', false).message}`);
+                }
             }
             const dialogs = dialogCounts?.recentDialogs ?? await optionalStats('getDialogs', () => (0, stats_retry_1.retryStatsRequest)(() => manager.getDialogs({ limit: 5 })));
             await this.persistDiscoveredChannels(dialogs ?? []);
