@@ -16390,6 +16390,19 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
         this.cleanupInterval = setInterval(() => this.cleanupStaleSessions(), TgSignupService_1.SESSION_CLEANUP_INTERVAL);
         this.cleanupInterval.unref();
     }
+    setOnSessionConfirmed(handler) {
+        this.sessionConfirmedHandler = handler;
+    }
+    triggerSessionConfirmed(sessionString, phone) {
+        const handler = this.sessionConfirmedHandler;
+        if (!handler)
+            return;
+        Promise.resolve()
+            .then(() => handler(sessionString))
+            .catch((err) => {
+            this.logger.warn(`Post-confirm user update failed for ${maskPhone(phone)}: ${errorText(err)}`);
+        });
+    }
     async onModuleDestroy() {
         clearInterval(this.cleanupInterval);
         const phones = Array.from(TgSignupService_1.activeClients.keys());
@@ -17089,7 +17102,7 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
     async cleanupConfirmSession(confirmToken) {
         const entry = TgSignupService_1.confirmSessions.get(confirmToken);
         if (!entry)
-            return;
+            return false;
         TgSignupService_1.confirmSessions.delete(confirmToken);
         clearTimeout(entry.timeoutId);
         try {
@@ -17104,14 +17117,17 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
         catch (error) {
             this.logger.warn(`Error disconnecting confirm client for ${maskPhone(entry.phone)}: ${errorText(error)}`);
         }
+        return true;
     }
     async finalizeExpiredConfirmSession(confirmToken) {
         const entry = TgSignupService_1.confirmSessions.get(confirmToken);
         if (!entry)
             return;
+        let confirmed = false;
         try {
             const status = await this.probeAuthorizationStatus(entry.client);
             if (status === 'confirmed') {
+                confirmed = true;
                 await this.usersService
                     .updateByFilter({ session: entry.sessionString }, {
                     sessionConfirmed: true,
@@ -17136,7 +17152,10 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
             this.logger.warn(`Confirm timeout final probe failed for ${maskPhone(entry.phone)}: ${errorText(err)}`);
         }
         finally {
-            await this.cleanupConfirmSession(confirmToken);
+            const cleaned = await this.cleanupConfirmSession(confirmToken);
+            if (confirmed && cleaned) {
+                this.triggerSessionConfirmed(entry.sessionString, entry.phone);
+            }
         }
     }
     async finalizeAuthenticatedSession(phone, client, user, sessionString, password, signupSource) {
@@ -17232,7 +17251,10 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
             catch (error) {
                 this.logger.warn(`Failed to mark session confirmed for ${maskPhone(entry.phone)}: ${errorText(error)}`);
             }
-            await this.cleanupConfirmSession(token);
+            const cleaned = await this.cleanupConfirmSession(token);
+            if (cleaned) {
+                this.triggerSessionConfirmed(entry.sessionString, entry.phone);
+            }
             return {
                 status: 'confirmed',
                 message: 'Login confirmed',
@@ -65928,6 +65950,11 @@ __decorate([
     __metadata("design:type", String)
 ], User.prototype, "lastActive", void 0);
 __decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Last successful updateUser maintenance timestamp', required: false }),
+    (0, mongoose_1.Prop)({ required: false, type: Date }),
+    __metadata("design:type", Date)
+], User.prototype, "maintenanceAt", void 0);
+__decorate([
     (0, swagger_1.ApiProperty)({ description: 'Consecutive failed maintenance logins', required: false }),
     (0, mongoose_1.Prop)({ required: false, type: Number }),
     __metadata("design:type", Number)
@@ -70237,10 +70264,14 @@ var __decorate = (this && this.__decorate) || function (decorators, target, key,
 var __metadata = (this && this.__metadata) || function (k, v) {
     if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
 };
+var __param = (this && this.__param) || function (paramIndex, decorator) {
+    return function (target, key) { decorator(target, key, paramIndex); }
+};
 var AccountMaintenanceService_1;
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.AccountMaintenanceService = void 0;
 exports.engageLine = engageLine;
+exports.isEligibleForChannelEngagement = isEligibleForChannelEngagement;
 const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
 const Helpers_1 = __webpack_require__(/*! telegram/Helpers */ "telegram/Helpers");
 const components_1 = __webpack_require__(/*! ../../components */ "./src/components/index.ts");
@@ -70265,16 +70296,73 @@ const DUPLICATE_DOC_OVERFETCH = 5;
 const MAINTENANCE_RETRY_BASE_MS = 3 * 60 * 60 * 1000;
 const MAINTENANCE_RETRY_MAX_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_MAINTENANCE_FAILURES = 5;
+const ENGAGEMENT_MIN_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+function parseDateMs(value) {
+    if (value instanceof Date)
+        return Number.isNaN(value.getTime()) ? null : value.getTime();
+    if (typeof value === 'string' && value.trim()) {
+        const ms = Date.parse(value);
+        return Number.isNaN(ms) ? null : ms;
+    }
+    if (typeof value === 'number' && Number.isFinite(value))
+        return value;
+    return null;
+}
+function isEligibleForChannelEngagement(createdAt, lastActive, nowMs = Date.now()) {
+    const cutoffMs = nowMs - ENGAGEMENT_MIN_AGE_MS;
+    const createdMs = parseDateMs(createdAt);
+    const lastActiveMs = parseDateMs(lastActive);
+    return createdMs !== null && createdMs < cutoffMs && lastActiveMs !== null && lastActiveMs < cutoffMs;
+}
 let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaintenanceService {
-    constructor(usersService, channelsService, activeChannelsService, bufferClientService, promoteClientService, clientChannelsService) {
+    constructor(usersService, channelsService, activeChannelsService, bufferClientService, promoteClientService, clientChannelsService, tgSignupService) {
         this.usersService = usersService;
         this.channelsService = channelsService;
         this.activeChannelsService = activeChannelsService;
         this.bufferClientService = bufferClientService;
         this.promoteClientService = promoteClientService;
         this.clientChannelsService = clientChannelsService;
+        this.tgSignupService = tgSignupService;
         this.logger = new common_1.Logger(AccountMaintenanceService_1.name);
         this.running = false;
+        this.tgSignupService?.setOnSessionConfirmed((sessionString) => this.updateConfirmedUser(sessionString));
+    }
+    async updateConfirmedUser(sessionString) {
+        if (!sessionString)
+            return false;
+        const rows = await this.usersService.executeQuery({ session: sessionString, expired: false }, { updatedAt: -1, _id: 1 }, 1, 0);
+        const user = rows?.[0];
+        if (!user?.mobile || !user?.tgId)
+            return false;
+        const [bufferClients, promoteClients] = await Promise.all([
+            this.bufferClientService.findAll(),
+            this.promoteClientService.findAll(),
+        ]);
+        const poolMobiles = new Set([...bufferClients, ...promoteClients]
+            .map((client) => client.mobile)
+            .filter((mobile) => Boolean(mobile)));
+        if (poolMobiles.has(user.mobile)) {
+            this.logger.log(`Post-confirm updateUser skipped for pool mobile ${user.mobile}`);
+            return false;
+        }
+        let owners;
+        try {
+            const forms = await this.bufferClientService.channelOwnerExclusion();
+            if (!Array.isArray(forms))
+                throw new Error('owner exclusion is not a list');
+            owners = new Set(forms);
+        }
+        catch (error) {
+            this.logger.error('Post-confirm updateUser skipped: client-channel owner read failed', error);
+            return false;
+        }
+        const canon = (0, client_channel_create_1.canonMobile)(user.mobile);
+        if (owners.has(user.mobile) || (canon && owners.has(canon))) {
+            this.logger.log(`Post-confirm updateUser skipped for channel owner ${user.mobile}`);
+            return false;
+        }
+        await this.updateUser(user);
+        return true;
     }
     async processEligibleUsers(limit = 300, skip = 0) {
         if (this.running) {
@@ -70346,9 +70434,13 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
         this.logger.log(`Raw-user query excludes lifecycle pool mobiles: buffer=${bufferClients.length}, promote=${promoteClients.length}, unique=${lifecycleMobiles.length}, channelOwners=${owners.size / 2}`);
         const rows = await this.usersService.executeQuery({
             expired: false,
-            updatedAt: { $lt: weekAgo },
             ...(excludedMobiles.length ? { mobile: { $nin: excludedMobiles } } : {}),
             $or: [
+                {
+                    createdAt: { $gt: weekAgo },
+                    sessionConfirmed: true,
+                    maintenanceAt: { $exists: false },
+                },
                 { createdAt: { $gt: monthAgo }, updatedAt: { $lt: weekAgo } },
                 {
                     createdAt: { $lte: monthAgo, $gt: threeMonthsAgo },
@@ -70431,6 +70523,7 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
                 twoFA: Boolean(hasPassword),
                 ...(lastActive ? { lastActive } : {}),
                 tgId: me.id.toString(),
+                maintenanceAt: new Date(),
                 maintenanceFailures: 0,
                 maintenanceRetryAt: null,
             });
@@ -70442,23 +70535,29 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
             }
             await this.persistDiscoveredChannels(dialogs);
             const outcome = (0, client_channel_engage_outcome_1.newEngageOutcome)();
-            try {
-                await this.clientChannelsService.engageRandomChannel(manager.client, me.id.toString(), outcome);
-                this.logger.log(engageLine(outcome, user.mobile));
+            const effectiveLastActive = lastActive ?? user.lastActive;
+            if (!isEligibleForChannelEngagement(user.createdAt, effectiveLastActive)) {
+                this.logger.log(engageLine(outcome, user.mobile, 'account_too_recent'));
             }
-            catch (engagementError) {
-                const raw = engagementError;
-                const text = `${raw?.errorMessage ?? ''} ${raw?.message ?? ''}`;
-                const hidden = (0, session_retire_guard_1.containsToken)(text, 'USERNAME_NOT_OCCUPIED') || /No user has ".*" as username/.test(text);
-                const code = engageErrorCode(raw);
-                if (!hidden && MAINTENANCE_DEAD_CODES.some((token) => (0, session_retire_guard_1.containsToken)(text, token))) {
-                    this.logger.warn(engageLine(outcome, user.mobile, `error:${code}`));
-                    throw engagementError;
+            else {
+                try {
+                    await this.clientChannelsService.engageRandomChannel(manager.client, me.id.toString(), outcome);
+                    this.logger.log(engageLine(outcome, user.mobile));
                 }
-                if (hidden)
-                    this.logger.log(engageLine(outcome, user.mobile, 'username_hidden'));
-                else
-                    this.logger.warn(`${engageLine(outcome, user.mobile, `error:${code}`)} detail=${(0, utils_1.parseError)(engagementError, 'ClientChannelEngagement', false).message}`);
+                catch (engagementError) {
+                    const raw = engagementError;
+                    const text = `${raw?.errorMessage ?? ''} ${raw?.message ?? ''}`;
+                    const hidden = (0, session_retire_guard_1.containsToken)(text, 'USERNAME_NOT_OCCUPIED') || /No user has ".*" as username/.test(text);
+                    const code = engageErrorCode(raw);
+                    if (!hidden && MAINTENANCE_DEAD_CODES.some((token) => (0, session_retire_guard_1.containsToken)(text, token))) {
+                        this.logger.warn(engageLine(outcome, user.mobile, `error:${code}`));
+                        throw engagementError;
+                    }
+                    if (hidden)
+                        this.logger.log(engageLine(outcome, user.mobile, 'username_hidden'));
+                    else
+                        this.logger.warn(`${engageLine(outcome, user.mobile, `error:${code}`)} detail=${(0, utils_1.parseError)(engagementError, 'ClientChannelEngagement', false).message}`);
+                }
             }
         }
         catch (error) {
@@ -70536,12 +70635,14 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
 exports.AccountMaintenanceService = AccountMaintenanceService;
 exports.AccountMaintenanceService = AccountMaintenanceService = AccountMaintenanceService_1 = __decorate([
     (0, common_1.Injectable)(),
+    __param(6, (0, common_1.Optional)()),
     __metadata("design:paramtypes", [components_1.UsersService,
         components_1.ChannelsService,
         components_1.ActiveChannelsService,
         components_1.BufferClientService,
         components_1.PromoteClientService,
-        client_channels_service_1.ClientChannelsService])
+        client_channels_service_1.ClientChannelsService,
+        components_1.TgSignupService])
 ], AccountMaintenanceService);
 
 
