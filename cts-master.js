@@ -3990,10 +3990,10 @@ let TelegramController = class TelegramController {
             limit,
             offsetDate,
             folderId,
-            archived: archived === true,
+            archived: archived === true || String(archived) === 'true',
             peerType: peerType,
-            ignorePinned: ignorePinned === true,
-            includePhotos
+            ignorePinned: ignorePinned === true || String(ignorePinned) === 'true',
+            includePhotos: includePhotos !== undefined ? (includePhotos === true || String(includePhotos) === 'true') : undefined,
         });
     }
     async getLastActiveTime(mobile) {
@@ -66433,6 +66433,14 @@ let UsersController = class UsersController {
         const { query, sort, limit, skip } = requestBody;
         return this.usersService.executeQuery(query, sort, limit, skip);
     }
+    async countQuery(requestBody) {
+        const total = await this.usersService.countDocuments((requestBody?.query || {}));
+        return { total };
+    }
+    async executeQueryPaginated(requestBody) {
+        const { query = {}, sort, page = 1, limit = 20 } = requestBody || {};
+        return this.usersService.executeQueryPaginated(query, sort, page, limit);
+    }
 };
 exports.UsersController = UsersController;
 __decorate([
@@ -66668,7 +66676,7 @@ __decorate([
     (0, common_1.Post)('composite-rank'),
     (0, swagger_1.ApiOperation)({
         summary: 'Rank users by a weighted composite of multiple stat signals',
-        description: 'composite = Σ weight·ln(1+value) over the selected signals, sorted descending. With one signal it is equivalent to sorting by that field. Optional query pre-filters (e.g. createdAt range, starred). Signals: relScore, intimate, voice, media, calls, videoCalls, callPartners, msgs, contacts.',
+        description: 'composite = Σ weight·ln(1+value) over the selected signals, sorted descending. With one signal it is equivalent to sorting by that field. Optional query pre-filters (e.g. createdAt range, starred). Signals: bestScore, relScore, intimate, voice, media, calls, videoCalls, meaningfulCalls, callPartners, msgs, contacts.',
     }),
     (0, swagger_1.ApiBody)({
         schema: {
@@ -66766,6 +66774,40 @@ __decorate([
     __metadata("design:paramtypes", [execute_user_query_dto_1.ExecuteUserQueryDto]),
     __metadata("design:returntype", Promise)
 ], UsersController.prototype, "executeQuery", null);
+__decorate([
+    (0, common_1.Post)('count'),
+    (0, swagger_1.ApiOperation)({ summary: 'Count users matching a MongoDB query under default list scoping' }),
+    (0, swagger_1.ApiBody)({
+        schema: {
+            type: 'object',
+            properties: { query: { type: 'object', additionalProperties: true } },
+        },
+    }),
+    (0, swagger_1.ApiOkResponse)({ schema: { type: 'object', properties: { total: { type: 'number' } } } }),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", Promise)
+], UsersController.prototype, "countQuery", null);
+__decorate([
+    (0, common_1.Post)('query/paginated'),
+    (0, swagger_1.ApiOperation)({ summary: 'Execute custom MongoDB query with real total and totalPages' }),
+    (0, swagger_1.ApiBody)({
+        schema: {
+            type: 'object',
+            properties: {
+                query: { type: 'object', additionalProperties: true },
+                sort: { type: 'object', additionalProperties: true },
+                page: { type: 'number', default: 1 },
+                limit: { type: 'number', default: 20 },
+            },
+        },
+    }),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", Promise)
+], UsersController.prototype, "executeQueryPaginated", null);
 exports.UsersController = UsersController = __decorate([
     (0, swagger_1.ApiTags)('Telegram Users'),
     (0, common_1.Controller)('user'),
@@ -67265,7 +67307,14 @@ let UsersService = UsersService_1 = class UsersService {
     coerceDateOperands(query) {
         if (!query || typeof query !== 'object')
             return query;
-        const DATE_FIELDS = new Set(['createdAt', 'updatedAt']);
+        const DATE_FIELDS = new Set([
+            'createdAt',
+            'updatedAt',
+            'expiredAt',
+            'sessionConfirmedAt',
+            'maintenanceAt',
+            'maintenanceRetryAt',
+        ]);
         const RANGE_OPS = new Set(['$gte', '$lte', '$gt', '$lt', '$eq', '$ne']);
         const toDate = (v) => {
             if (typeof v !== 'string')
@@ -68122,7 +68171,7 @@ let UsersService = UsersService_1 = class UsersService {
         }
         const pipeline = [];
         pipeline.push({ $match: await this.getDefaultUserListQuery(query) });
-        pipeline.push({ $addFields: { _computedSort: fieldExpr } }, { $sort: { _computedSort: sortOrder } }, { $skip: skip }, { $limit: limit }, { $project: { _computedSort: 0 } });
+        pipeline.push({ $addFields: { _computedSort: fieldExpr } }, { $sort: { _computedSort: sortOrder } }, { $skip: skip }, { $limit: limit }, { $project: { _computedSort: 0, session: 0, password: 0 } });
         return this.userModel.aggregate(pipeline).allowDiskUse(true).exec();
     }
     async compositeRank(signals, limit = 20, skip = 0, query = {}) {
@@ -68175,9 +68224,29 @@ let UsersService = UsersService_1 = class UsersService {
             throw new common_1.InternalServerErrorException(error.message);
         }
     }
+    async executeQueryPaginated(query, sort, page = 1, limit = 20) {
+        if (!query) {
+            throw new common_1.BadRequestException('Query is invalid.');
+        }
+        const safePage = Math.max(1, Math.floor(Number(page) || 1));
+        const safeLimit = Math.min(Math.max(1, Math.floor(Number(limit) || 20)), 200);
+        const skip = (safePage - 1) * safeLimit;
+        const [users, total] = await Promise.all([
+            this.executeQuery(query, sort, safeLimit, skip, { session: 0, password: 0 }),
+            this.countDocuments(query),
+        ]);
+        return {
+            users,
+            total,
+            page: safePage,
+            limit: safeLimit,
+            totalPages: Math.max(1, Math.ceil(total / safeLimit)),
+        };
+    }
 };
 exports.UsersService = UsersService;
 UsersService.COMPOSITE_SIGNALS = {
+    bestScore: { expr: { $ifNull: ['$relationships.bestScore', 0] }, defaultWeight: 1.5, label: 'Best Chat Score' },
     relScore: { expr: { $ifNull: ['$relationships.score', 0] }, defaultWeight: 1, label: 'Relationship Score' },
     intimate: { expr: { $reduce: { input: { $ifNull: ['$relationships.top', []] }, initialValue: 0, in: { $add: ['$$value', { $ifNull: ['$$this.intimateMessageCount', 0] }] } } }, defaultWeight: 3, label: 'Intimate Messages' },
     voice: { expr: { $reduce: { input: { $ifNull: ['$relationships.top', []] }, initialValue: 0, in: { $add: ['$$value', { $ifNull: ['$$this.voiceCount', 0] }] } } }, defaultWeight: 2.5, label: 'Voice Messages' },
