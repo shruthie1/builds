@@ -10370,11 +10370,7 @@ async function getSelfMSgsInfo(ctx, limit = 500) {
             else if (counter.filter instanceof telegram_1.Api.InputMessagesFilterVideo)
                 videoCount = counter.count;
         }
-        const [ownPhotos, ownVideos, history] = await Promise.all([
-            (0, stats_retry_1.retryStatsRequest)(() => ctx.client.getMessages('me', { filter: new telegram_1.Api.InputMessagesFilterPhotos(), limit: 1, fromUser: 'me' })),
-            (0, stats_retry_1.retryStatsRequest)(() => ctx.client.getMessages('me', { filter: new telegram_1.Api.InputMessagesFilterVideo(), limit: 1, fromUser: 'me' })),
-            (0, stats_retry_1.retryStatsRequest)(() => ctx.client.getMessages('me', { limit: maxLimit })),
-        ]);
+        const history = await (0, stats_retry_1.retryStatsRequest)(() => ctx.client.getMessages('me', { limit: maxLimit }));
         for (const counter of counters) {
             if (!counter.inexact)
                 continue;
@@ -10384,8 +10380,8 @@ async function getSelfMSgsInfo(ctx, limit = 500) {
             if (counter.filter instanceof telegram_1.Api.InputMessagesFilterVideo)
                 videoCount = exact.total ?? 0;
         }
-        const ownPhotoCount = ownPhotos.total ?? 0;
-        const ownVideoCount = ownVideos.total ?? 0;
+        const ownPhotoCount = 0;
+        const ownVideoCount = 0;
         let movieCount = 0;
         for (const message of history) {
             if (message?.text && (0, utils_1.contains)(message.text.toLowerCase(), movieKeywords))
