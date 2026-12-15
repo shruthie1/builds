@@ -68502,6 +68502,10 @@ __decorate([
     __metadata("design:type", Number)
 ], WebChatUser.prototype, "callCredits", void 0);
 __decorate([
+    (0, mongoose_1.Prop)({ type: [Number], default: [] }),
+    __metadata("design:type", Array)
+], WebChatUser.prototype, "watchedVideos", void 0);
+__decorate([
     (0, mongoose_1.Prop)({ trim: true }),
     __metadata("design:type", String)
 ], WebChatUser.prototype, "linkedMobile", void 0);
@@ -68687,6 +68691,7 @@ let WebChatService = class WebChatService {
             totalPaid: doc?.totalPaid ?? 0,
             highestPaid: doc?.highestPaid ?? 0,
             callCredits: doc?.callCredits ?? 0,
+            watchedVideos: Array.isArray(doc?.watchedVideos) ? doc.watchedVideos : [],
             linkedMobile: doc?.linkedMobile,
         };
     }
@@ -68714,11 +68719,23 @@ let WebChatService = class WebChatService {
         if (typeof dto.linkedMobile === 'string' && dto.linkedMobile.trim()) {
             setFields.linkedMobile = dto.linkedMobile.trim();
         }
-        const updated = await this.webChatUserModel
-            .findOneAndUpdate({ webUserId: normalizedWebUserId, clientId: normalizedClientId }, {
+        const cleanWatched = Array.isArray(dto.watchedVideos)
+            ? Array.from(new Set(dto.watchedVideos
+                .map((v) => Number(v))
+                .filter((n) => Number.isInteger(n) && n > 0))).slice(0, 50)
+            : [];
+        const updateDoc = {
             $set: setFields,
             $setOnInsert: setOnInsertFields,
-        }, { upsert: true, returnDocument: 'after', lean: true })
+        };
+        if (cleanWatched.length > 0) {
+            updateDoc.$addToSet = { watchedVideos: { $each: cleanWatched } };
+        }
+        else {
+            setOnInsertFields.watchedVideos = [];
+        }
+        const updated = await this.webChatUserModel
+            .findOneAndUpdate({ webUserId: normalizedWebUserId, clientId: normalizedClientId }, updateDoc, { upsert: true, returnDocument: 'after', lean: true })
             .exec();
         return {
             webUserId: normalizedWebUserId,
@@ -68727,6 +68744,7 @@ let WebChatService = class WebChatService {
             totalPaid: updated?.totalPaid ?? 0,
             highestPaid: updated?.highestPaid ?? 0,
             callCredits: updated?.callCredits ?? 0,
+            watchedVideos: Array.isArray(updated?.watchedVideos) ? updated.watchedVideos : [],
             linkedMobile: updated?.linkedMobile,
         };
     }
