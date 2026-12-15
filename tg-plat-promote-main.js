@@ -11157,12 +11157,15 @@ class PromotionFlowRunner {
         const deletions = this.health.totalDeletions;
         const sends = this.health.totalSuccessfulSends;
         const deleteRate = deletions + sends > 0 ? deletions / (deletions + sends) : 0;
+        const isNewRun = this.adapter.isNewRun ? Boolean(this.adapter.isNewRun()) : false;
         const delay = (0,_policy__WEBPACK_IMPORTED_MODULE_4__.calculateHealthBasedPromotionDelay)({
             successCount: stats.successCount,
             failedCount: stats.failedCount,
             failStreak: stats.failStreak,
             daysLeft: stats.daysLeft,
             deleteRate,
+            isNewRun,
+            sessionSends: sends,
         });
         this.log('debug', `Promotion delay ${delay.delayMs}ms (${delay.mode})`);
         await this.sleepAfterMainSend(delay.delayMs);
@@ -11963,6 +11966,10 @@ __webpack_require__.r(__webpack_exports__);
 const DEFAULT_HEALTHY_REST_PROB = 0.12; // ~12% of healthy sends take a longer rest
 const DEFAULT_HEALTHY_REST_MIN_MS = 12 * 60 * 1000; // 12 min
 const DEFAULT_HEALTHY_REST_MAX_MS = 20 * 60 * 1000; // 20 min
+const DEFAULT_SWAP_WARMUP_SENDS = 6;
+const DEFAULT_SWAP_WARMUP_MAX_MULT = 2.0;
+const MAX_SWAP_WARMUP_MULT = 10.0;
+const MAX_SWAP_WARMUP_DELAY_MS = 60 * 60 * 1000; // 60 min safety cap
 // Health classification is the canonical @tg/core isHealthyDaysLeft (-1 = healthy, else limited),
 // imported above — kept as a single source of truth shared with caps/batch/pacing.
 function readEnvMs(name, fallback) {
@@ -11980,6 +11987,20 @@ function readEnvProb(name, fallback) {
     const n = Number(raw);
     return Number.isFinite(n) && n >= 0 && n <= 1 ? n : fallback;
 }
+function readEnvNonNegativeInt(name, fallback) {
+    const raw = (process.env[name] || '').trim();
+    if (!raw)
+        return fallback;
+    const n = Number(raw);
+    return Number.isInteger(n) && n >= 0 ? n : fallback;
+}
+function readEnvWarmupMaxMult(name, fallback) {
+    const raw = (process.env[name] || '').trim();
+    if (!raw)
+        return fallback;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 1 ? Math.min(MAX_SWAP_WARMUP_MULT, n) : fallback;
+}
 function clamp01(value) {
     if (!Number.isFinite(value))
         return 0;
@@ -11988,7 +12009,7 @@ function clamp01(value) {
 function calculateHealthBasedPromotionDelay(input) {
     const malformedInput = !(0,_utils_guards__WEBPACK_IMPORTED_MODULE_3__.isRecord)(input);
     const safeInput = malformedInput ? {} : input;
-    const { successCount = 0, failedCount = 0, daysLeft = -1, deleteRate = 0, random = malformedInput ? (() => 0.5) : Math.random, } = safeInput;
+    const { successCount = 0, failedCount = 0, daysLeft = -1, deleteRate = 0, isNewRun = false, sessionSends = 0, random = malformedInput ? (() => 0.5) : Math.random, } = safeInput;
     const sessionRate = (0,_policy_number_utils__WEBPACK_IMPORTED_MODULE_2__.safeSessionRate)(successCount, failedCount);
     // NOTE: read daysLeft raw — healthy is exactly -1, so we must not clamp negatives to 0.
     const healthy = (0,_tg_core_utils_spam_limit__WEBPACK_IMPORTED_MODULE_0__.isHealthyDaysLeft)(typeof daysLeft === 'number' && Number.isFinite(daysLeft) ? daysLeft : -1);
@@ -12016,7 +12037,19 @@ function calculateHealthBasedPromotionDelay(input) {
             mode: 'healthy',
         };
     }
-    const { minMs, maxMs } = resolveSendDelayWindowMs(true);
+    let { minMs, maxMs } = resolveSendDelayWindowMs(true);
+    // Freshly swapped healthy accounts ramp up gently over the first PROMO_SWAP_WARMUP_SENDS sends.
+    // Normal restarts (isNewRun !== true) and limited accounts (!healthy) are unaffected.
+    if (isNewRun === true) {
+        const warmupSends = readEnvNonNegativeInt('PROMO_SWAP_WARMUP_SENDS', DEFAULT_SWAP_WARMUP_SENDS);
+        const maxMult = readEnvWarmupMaxMult('PROMO_SWAP_WARMUP_MAX_MULT', DEFAULT_SWAP_WARMUP_MAX_MULT);
+        const sends = (0,_policy_number_utils__WEBPACK_IMPORTED_MODULE_2__.safeNonNegative)(sessionSends);
+        if (warmupSends > 0 && maxMult > 1 && sends < warmupSends) {
+            const mult = 1 + (maxMult - 1) * (1 - sends / warmupSends);
+            minMs = Math.min(MAX_SWAP_WARMUP_DELAY_MS, Math.round(minMs * mult));
+            maxMs = Math.max(minMs, Math.min(MAX_SWAP_WARMUP_DELAY_MS, Math.round(maxMs * mult)));
+        }
+    }
     return {
         delayMs: minMs + Math.floor((0,_policy_number_utils__WEBPACK_IMPORTED_MODULE_2__.safeUnitRandom)(random) * Math.max(0, maxMs - minMs)),
         sessionRate,
@@ -14781,6 +14814,7 @@ class BasePromotionEngine {
                 daysLeft: this.getDaysLeft(),
             }),
             getSpamStatus: () => this.getSpamStatus(),
+            isNewRun: () => this.getRestartMode() === 'new-run',
             isBanRateGateTripped: () => this.banRateGate?.tripped === true,
             sendGateHolds: (isFollowUp) => this.banRateGateHolds(isFollowUp),
             accountBanGate: () => this.accountBanGate(),
@@ -48915,6 +48949,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   nextIstMidnightMs: () => (/* binding */ nextIstMidnightMs),
 /* harmony export */   reactionHoldoutArm: () => (/* binding */ reactionHoldoutArm),
 /* harmony export */   readHoldoutMode: () => (/* binding */ readHoldoutMode),
+/* harmony export */   readReactionsEnabled: () => (/* binding */ readReactionsEnabled),
 /* harmony export */   readRestrictPauseEarly: () => (/* binding */ readRestrictPauseEarly),
 /* harmony export */   readRestrictPauseMode: () => (/* binding */ readRestrictPauseMode),
 /* harmony export */   readSignalWindowMode: () => (/* binding */ readSignalWindowMode),
@@ -48983,6 +49018,11 @@ function readHoldoutMode(env = process.env) {
 function readSkipBroadcast(env = process.env) {
     const v = raw(env, 'REACT_SKIP_BROADCAST');
     return v === 'on' || v === '1' || v === 'true' || v === 'yes';
+}
+/** REACTIONS_ENABLED: defaults to true; false when 'off' | 'false' | '0' | 'no' (case-insensitive). */
+function readReactionsEnabled(env = process.env) {
+    const v = raw(env, 'REACTIONS_ENABLED');
+    return !(v === 'off' || v === 'false' || v === '0' || v === 'no');
 }
 // ── holdout ──────────────────────────────────────────────────────────────────────────────────
 const REACT_HOLDOUT_SALT = 'react-holdout-2026-11';
@@ -50068,6 +50108,7 @@ class ReactionService {
     }
     getStats() {
         const stats = this.rateLimiter.getStats();
+        const now = Date.now();
         return {
             success: stats.totalReactions,
             failed: stats.totalFailed,
@@ -50082,7 +50123,9 @@ class ReactionService {
             consecutiveSuccesses: stats.consecutiveSuccesses,
             optimalDelayMs: stats.optimalDelayMs,
             isInFloodWait: this.rateLimiter.isInFloodWait(),
-            isCapped: this.rateLimiter.isAtReactionCap() || Date.now() < this.channelsCappedUntil,
+            isCapped: this.rateLimiter.isAtReactionCap() || now < this.channelsCappedUntil,
+            isRestrictPaused: (0,_ReactionExperiments__WEBPACK_IMPORTED_MODULE_17__.readRestrictPauseMode)() === 'on' && this.restrictPause.pausedForMs(now) > 0,
+            isAllRestricted: this.channels.length === 0 && this.restrictedChannelIds.size > 0,
             runtimeOutcomes: { ...this.runtimeOutcomes },
         };
     }
@@ -50635,7 +50678,8 @@ class ReactionService {
                     logger.debug(`[${this.instanceId}] Invalid message in ${chatId}, skipping`);
                     break;
                 case 'AUTH_ERROR':
-                    logger.error(`[${this.instanceId}] Auth error: ${parsed.code} — restarting process`);
+                    logger.error(`[${this.instanceId}] Auth error: ${parsed.code} — stopping ReactionService`);
+                    this.stop();
                     await this.rateLimiter.recordFailure();
                     await this.onAccountError(error);
                     break;
@@ -55667,8 +55711,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "8b9e6e924b8efc7e80a8d99ccc988a5e811a48c3" : 0;
-    const builtAt =  true ? "2026-12-12T14:25:48.294Z" : 0;
+    const sha =  true ? "6afecd8ae3518320c6fde620fcf4af423d5eb31c" : 0;
+    const builtAt =  true ? "2026-12-15T04:07:47.346Z" : 0;
     return { sha, builtAt };
 }
 
@@ -57264,6 +57308,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _telegram_telegram_service__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../telegram/telegram-service */ "./src/telegram/telegram-service.ts");
 /* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ../data/user-data-crud */ "./src/data/user-data-crud.ts");
 /* harmony import */ var _tg_channel_state_channel_message_promotions_orchestrator_promo_health_ladder__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! @tg/channel-state/channel-message-promotions/orchestrator/promo-health-ladder */ "../../packages/tg-channel-state/src/channel-message-promotions/orchestrator/promo-health-ladder.ts");
+/* harmony import */ var _tg_reactions_ReactionExperiments__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @tg/reactions/ReactionExperiments */ "../../packages/tg-reactions/src/ReactionExperiments.ts");
+
 
 
 
@@ -57691,6 +57737,17 @@ function collectManagerPromotionHealth(manager, mobile) {
 }
 function collectManagerReactionHealth(manager, mobile) {
     try {
+        if (!(0,_tg_reactions_ReactionExperiments__WEBPACK_IMPORTED_MODULE_5__.readReactionsEnabled)()) {
+            return (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_0__.createHealthCheck)({
+                component: `reaction.service.${mobile}`,
+                owner: "reaction",
+                status: "healthy",
+                summary: "Reaction service disabled by config",
+                action: "none",
+                issues: [],
+                metadata: { mobile, disabled: true },
+            });
+        }
         const reactor = manager?.reactorInstance;
         if (!reactor) {
             return (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_0__.createHealthCheck)({
@@ -57721,11 +57778,31 @@ function collectManagerReactionHealth(manager, mobile) {
         const issues = [];
         let status = "healthy";
         let actionOverride = null;
+        const isCapped = stats.isCapped === true;
+        const isRestrictPaused = stats.isRestrictPaused === true;
+        const isAllRestricted = stats.isAllRestricted === true;
+        const isIdleByDesign = isCapped || isRestrictPaused || isAllRestricted;
         if (!stats.isRunning || stats.isStopped) {
             status = "unhealthy";
             issues.push(`${mobile}: reaction service is stopped or not running`);
         }
-        if (lastReactionTime === null) {
+        if (isIdleByDesign) {
+            // Capped, restrict-paused, or all-restricted loops are deliberately idle: do not escalate
+            // inactivity to unhealthy/recover.
+            if (isAllRestricted && status === "healthy") {
+                status = "degraded";
+                actionOverride = "observe";
+                issues.push(`${mobile}: all reaction channels are restricted`);
+            }
+        }
+        else if (restrictionRate > REACTION_RESTRICTION_DEGRADED_RATE) {
+            if (status !== "unhealthy") {
+                status = "degraded";
+                actionOverride = "observe";
+            }
+            issues.push(`${mobile}: reaction channel restriction rate is elevated`);
+        }
+        else if (lastReactionTime === null) {
             if (status !== "unhealthy") {
                 status = "degraded";
             }
@@ -57741,22 +57818,19 @@ function collectManagerReactionHealth(manager, mobile) {
         }
         if (errorRate > 80) {
             status = "unhealthy";
+            actionOverride = null;
             issues.push(`${mobile}: reaction error rate is critically high`);
         }
         else if (errorRate > 50 && status !== "unhealthy") {
             status = "degraded";
+            actionOverride = null;
             issues.push(`${mobile}: reaction error rate is elevated`);
-        }
-        if (restrictionRate > REACTION_RESTRICTION_DEGRADED_RATE && status === "healthy") {
-            status = "degraded";
-            actionOverride = "observe";
-            issues.push(`${mobile}: reaction channel restriction rate is elevated`);
         }
         if (stats.isInFloodWait && status !== "unhealthy") {
             status = "recovering";
             issues.push(`${mobile}: reaction service is waiting for flood release`);
         }
-        if (Number(stats.channels ?? 0) === 0 && status !== "unhealthy") {
+        if (Number(stats.channels ?? 0) === 0 && !isIdleByDesign && status !== "unhealthy") {
             status = "degraded";
             issues.push(`${mobile}: reaction service has no available channels`);
         }
@@ -57765,7 +57839,11 @@ function collectManagerReactionHealth(manager, mobile) {
             owner: "reaction",
             status,
             summary: status === "healthy" ? "Reaction service is active" : "Reaction service needs attention",
-            action: status === "healthy" ? "none" : actionOverride ?? (status === "recovering" ? "observe" : "recover"),
+            action: status === "healthy"
+                ? "none"
+                : status === "unhealthy"
+                    ? "recover"
+                    : actionOverride ?? (status === "recovering" ? "observe" : "recover"),
             issues,
             metadata: {
                 mobile,
@@ -57778,6 +57856,9 @@ function collectManagerReactionHealth(manager, mobile) {
                 restrictionRate,
                 healthAttempts,
                 healthRestricted,
+                isCapped,
+                isRestrictPaused,
+                isAllRestricted,
                 isInFloodWait: stats.isInFloodWait,
             },
         });
@@ -63255,6 +63336,8 @@ class TelegramManager {
         this.checkingAuths = false;
         this.lastResetTime = 0;
         this.liveMap = new Map();
+        this.reactorInstance = null;
+        this.reactionsDisabledLogged = false;
         /** Stage-2 route call (one clip, then hang up). Created per client in createClient, stopped in cleanupClient. */
         this.routeCalls = null;
         this.updateChannelsInterval = null;
@@ -63326,6 +63409,13 @@ class TelegramManager {
         logger.info(`TelegramManager created for ${clientDetails.mobile}. Total instances: ${_a.activeInstances.size}`);
     }
     ensureReactionService() {
+        if (!(0,_tg_reactions_ReactionExperiments__WEBPACK_IMPORTED_MODULE_5__.readReactionsEnabled)()) {
+            if (!this.reactionsDisabledLogged) {
+                this.reactionsDisabledLogged = true;
+                logger.info(`[${this.clientDetails.mobile}] ReactionService disabled by REACTIONS_ENABLED config; skipping startup`);
+            }
+            return true;
+        }
         if (this.reactorInstance) {
             return true;
         }
