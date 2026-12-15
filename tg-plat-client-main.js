@@ -66529,8 +66529,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "294debcb6dc0d6805a0aa77659572f76ce06459e" : 0;
-    const builtAt =  true ? "2026-12-15T07:00:41.629Z" : 0;
+    const sha =  true ? "f32797cbc2bdfec92a51403e762d8356b9adc68b" : 0;
+    const builtAt =  true ? "2026-12-15T18:45:53.982Z" : 0;
     return { sha, builtAt };
 }
 
@@ -92816,7 +92816,13 @@ function createWebChatVerifyHandler(overrides = {}) {
                     return;
                 }
             }
-            // 4.7 Claim in paymentProofs first so Telegram tg-aut cannot double-credit the same receipt
+            // 4.7 Determine prior demo / paid state so upfront ₹100+ payers receive demo + paid show credits
+            const priorUser = await webChatUsers.findOne({ webUserId, clientId }, { projection: { totalPaid: 1, watchedVideos: 1 } });
+            const hasPriorDemo = Boolean((priorUser?.watchedVideos && priorUser.watchedVideos.length > 0)
+                || (typeof priorUser?.totalPaid === "number" && priorUser.totalPaid > 0));
+            const creditsToAdd = !hasPriorDemo && amount >= 100 ? 2 : 1;
+            const servedService = amount >= 200 ? "full-show" : amount >= 100 ? "second-show" : "demo";
+            // 4.8 Claim in paymentProofs first so Telegram tg-aut cannot double-credit the same receipt
             const nowMs = deps.now();
             const nowDate = new Date(nowMs);
             if (paymentProofs?.insert && paymentProofs?.markServed) {
@@ -92851,7 +92857,7 @@ function createWebChatVerifyHandler(overrides = {}) {
                     });
                     return;
                 }
-                const marked = await paymentProofs.markServed(proofKey, "demo", amount, undefined, {
+                const marked = await paymentProofs.markServed(proofKey, servedService, amount, undefined, {
                     ...(ext.utr ? { utr: ext.utr } : {}),
                     ...(txnId ? { txnId } : {}),
                 });
@@ -92874,7 +92880,7 @@ function createWebChatVerifyHandler(overrides = {}) {
                     return;
                 }
             }
-            // 4.8 Atomic credit write on tgclients.webChatUsers
+            // 4.9 Atomic credit write on tgclients.webChatUsers
             let updated = null;
             try {
                 updated = await webChatUsers.findOneAndUpdate({
@@ -92883,7 +92889,7 @@ function createWebChatVerifyHandler(overrides = {}) {
                     paidUtrs: { $nin: refs },
                     paidImageHashes: { $ne: fp.sha256 },
                 }, {
-                    $inc: { totalPaid: amount, callCredits: 1 },
+                    $inc: { totalPaid: amount, callCredits: creditsToAdd },
                     $max: { highestPaid: amount },
                     $addToSet: {
                         paidUtrs: { $each: refs },
