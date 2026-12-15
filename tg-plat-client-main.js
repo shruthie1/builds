@@ -65104,14 +65104,16 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _routes_diagnostics_routes__WEBPACK_IMPORTED_MODULE_38__ = __webpack_require__(/*! ../routes/diagnostics.routes */ "./src/routes/diagnostics.routes.ts");
 /* harmony import */ var _http_routes_details_routes__WEBPACK_IMPORTED_MODULE_39__ = __webpack_require__(/*! ../http/routes/details.routes */ "./src/http/routes/details.routes.ts");
 /* harmony import */ var _http_routes_api_docs_routes__WEBPACK_IMPORTED_MODULE_40__ = __webpack_require__(/*! ../http/routes/api-docs.routes */ "./src/http/routes/api-docs.routes.ts");
-/* harmony import */ var swagger_ui_express__WEBPACK_IMPORTED_MODULE_41__ = __webpack_require__(/*! swagger-ui-express */ "swagger-ui-express");
-/* harmony import */ var swagger_ui_express__WEBPACK_IMPORTED_MODULE_41___default = /*#__PURE__*/__webpack_require__.n(swagger_ui_express__WEBPACK_IMPORTED_MODULE_41__);
-/* harmony import */ var _http_swagger_config__WEBPACK_IMPORTED_MODULE_42__ = __webpack_require__(/*! ../http/swagger-config */ "./src/http/swagger-config.ts");
-/* harmony import */ var _tg_analytics__WEBPACK_IMPORTED_MODULE_43__ = __webpack_require__(/*! @tg/analytics */ "../../packages/tg-analytics/src/index.ts");
-/* harmony import */ var _app_notifications__WEBPACK_IMPORTED_MODULE_44__ = __webpack_require__(/*! ./app-notifications */ "./src/bootstrap/app-notifications.ts");
-/* harmony import */ var _process_info__WEBPACK_IMPORTED_MODULE_45__ = __webpack_require__(/*! ./process-info */ "./src/bootstrap/process-info.ts");
-/* harmony import */ var _shutdown_signal__WEBPACK_IMPORTED_MODULE_46__ = __webpack_require__(/*! ./shutdown-signal */ "./src/bootstrap/shutdown-signal.ts");
-/* harmony import */ var _http_express_server_access__WEBPACK_IMPORTED_MODULE_47__ = __webpack_require__(/*! ../http/express-server-access */ "./src/http/express-server-access.ts");
+/* harmony import */ var _http_routes_web_chat_routes__WEBPACK_IMPORTED_MODULE_41__ = __webpack_require__(/*! ../http/routes/web-chat.routes */ "./src/http/routes/web-chat.routes.ts");
+/* harmony import */ var swagger_ui_express__WEBPACK_IMPORTED_MODULE_42__ = __webpack_require__(/*! swagger-ui-express */ "swagger-ui-express");
+/* harmony import */ var swagger_ui_express__WEBPACK_IMPORTED_MODULE_42___default = /*#__PURE__*/__webpack_require__.n(swagger_ui_express__WEBPACK_IMPORTED_MODULE_42__);
+/* harmony import */ var _http_swagger_config__WEBPACK_IMPORTED_MODULE_43__ = __webpack_require__(/*! ../http/swagger-config */ "./src/http/swagger-config.ts");
+/* harmony import */ var _tg_analytics__WEBPACK_IMPORTED_MODULE_44__ = __webpack_require__(/*! @tg/analytics */ "../../packages/tg-analytics/src/index.ts");
+/* harmony import */ var _app_notifications__WEBPACK_IMPORTED_MODULE_45__ = __webpack_require__(/*! ./app-notifications */ "./src/bootstrap/app-notifications.ts");
+/* harmony import */ var _process_info__WEBPACK_IMPORTED_MODULE_46__ = __webpack_require__(/*! ./process-info */ "./src/bootstrap/process-info.ts");
+/* harmony import */ var _shutdown_signal__WEBPACK_IMPORTED_MODULE_47__ = __webpack_require__(/*! ./shutdown-signal */ "./src/bootstrap/shutdown-signal.ts");
+/* harmony import */ var _http_express_server_access__WEBPACK_IMPORTED_MODULE_48__ = __webpack_require__(/*! ../http/express-server-access */ "./src/http/express-server-access.ts");
+
 
 
 
@@ -65161,7 +65163,7 @@ __webpack_require__.r(__webpack_exports__);
 
 
 const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_27__.Logger("tg-aut:app");
-const sendAnalyticsNotice = (title, text, tag) => (0,_app_notifications__WEBPACK_IMPORTED_MODULE_44__.sendAppOperatorNotification)({
+const sendAnalyticsNotice = (title, text, tag) => (0,_app_notifications__WEBPACK_IMPORTED_MODULE_45__.sendAppOperatorNotification)({
     title,
     severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.NotificationSeverity.WARNING,
     fields: [
@@ -65171,8 +65173,8 @@ const sendAnalyticsNotice = (title, text, tag) => (0,_app_notifications__WEBPACK
     ],
     tags: ["analytics", tag],
 }, "Failed to send analytics notification");
-const analyticsLossNotifier = (0,_tg_analytics__WEBPACK_IMPORTED_MODULE_43__.createLossNotifier)((text) => sendAnalyticsNotice("Analytics rows lost", text, "data-loss"));
-const analyticsStallNotifier = (0,_tg_analytics__WEBPACK_IMPORTED_MODULE_43__.createAlertNotifier)((text) => sendAnalyticsNotice("Analytics sink needs attention", text, "stalled"));
+const analyticsLossNotifier = (0,_tg_analytics__WEBPACK_IMPORTED_MODULE_44__.createLossNotifier)((text) => sendAnalyticsNotice("Analytics rows lost", text, "data-loss"));
+const analyticsStallNotifier = (0,_tg_analytics__WEBPACK_IMPORTED_MODULE_44__.createAlertNotifier)((text) => sendAnalyticsNotice("Analytics sink needs attention", text, "stalled"));
 function redactAuthQuery(url) {
     return (url || "").replace(/([?&](?:apiKey|apikey|api_key)=)[^&]*/gi, "$1[redacted]");
 }
@@ -65275,7 +65277,7 @@ class ExpressServer {
         this.port = parseInt(process.env.PORT || "3000", 10);
         this.isRunning = false;
         // Initialize Swagger spec on server start - generates and writes swagger.json file
-        const swaggerJsonPath = (0,_http_swagger_config__WEBPACK_IMPORTED_MODULE_42__.initializeSwaggerSpec)();
+        const swaggerJsonPath = (0,_http_swagger_config__WEBPACK_IMPORTED_MODULE_43__.initializeSwaggerSpec)();
         // Swagger UI configuration - points to the static swagger.json file
         const swaggerUiOptions = {
             customCss: ".swagger-ui .topbar { display: none }",
@@ -65285,14 +65287,14 @@ class ExpressServer {
             },
         };
         // Serve Swagger UI - it will fetch the spec from /swagger.json
-        this.app.use("/apim", (swagger_ui_express__WEBPACK_IMPORTED_MODULE_41___default().serve), swagger_ui_express__WEBPACK_IMPORTED_MODULE_41___default().setup(null, swaggerUiOptions));
+        this.app.use("/apim", (swagger_ui_express__WEBPACK_IMPORTED_MODULE_42___default().serve), swagger_ui_express__WEBPACK_IMPORTED_MODULE_42___default().setup(null, swaggerUiOptions));
         // Shared handler for serving swagger.json with fallback regeneration
         const serveSwaggerJson = (req, res) => {
             try {
-                let filePath = (0,_http_swagger_config__WEBPACK_IMPORTED_MODULE_42__.getSwaggerJsonPath)();
+                let filePath = (0,_http_swagger_config__WEBPACK_IMPORTED_MODULE_43__.getSwaggerJsonPath)();
                 if (!fs__WEBPACK_IMPORTED_MODULE_2___default().existsSync(filePath)) {
                     logger.log("swagger.json not found, regenerating...");
-                    const regeneratedPath = (0,_http_swagger_config__WEBPACK_IMPORTED_MODULE_42__.regenerateSwaggerSpec)();
+                    const regeneratedPath = (0,_http_swagger_config__WEBPACK_IMPORTED_MODULE_43__.regenerateSwaggerSpec)();
                     if (regeneratedPath) {
                         filePath = regeneratedPath;
                     }
@@ -65394,7 +65396,7 @@ class ExpressServer {
                 // Expected chat-viewer answers (UNKNOWN_CHAT, NO_PHOTO, 429, 503 BUSY, ...) are not failures.
                 if ((0,_routes_telegram_viewer_policy__WEBPACK_IMPORTED_MODULE_19__.shouldAlertHttpFailure)(req, res)) {
                     const headerApiKey = (0,_http_middlewares_auth_middleware__WEBPACK_IMPORTED_MODULE_24__.getHeaderValue)(req, "x-api-key");
-                    void (0,_app_notifications__WEBPACK_IMPORTED_MODULE_44__.sendAppNotification)(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.ChannelCategory.HTTP_FAILURES, {
+                    void (0,_app_notifications__WEBPACK_IMPORTED_MODULE_45__.sendAppNotification)(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.ChannelCategory.HTTP_FAILURES, {
                         title: "HTTP failed",
                         severity: res.statusCode >= 500 ? _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.NotificationSeverity.ERROR : _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.NotificationSeverity.WARNING,
                         fields: [
@@ -65456,7 +65458,7 @@ class ExpressServer {
                 stack:  true ? errorStack : 0,
             });
             // Send notification (don't await to avoid blocking response)
-            void (0,_app_notifications__WEBPACK_IMPORTED_MODULE_44__.sendAppOperatorNotification)({
+            void (0,_app_notifications__WEBPACK_IMPORTED_MODULE_45__.sendAppOperatorNotification)({
                 title: "Request failed",
                 severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.NotificationSeverity.ERROR,
                 summary: errorDetails.message,
@@ -65495,6 +65497,7 @@ class ExpressServer {
         this.app.use("/", _routes_diagnostics_routes__WEBPACK_IMPORTED_MODULE_38__["default"]);
         this.app.use("/", _http_routes_details_routes__WEBPACK_IMPORTED_MODULE_39__["default"]);
         this.app.use("/", _http_routes_api_docs_routes__WEBPACK_IMPORTED_MODULE_40__["default"]);
+        this.app.use("/", _http_routes_web_chat_routes__WEBPACK_IMPORTED_MODULE_41__["default"]);
     }
     /**
      * Early flush middleware for streaming responses
@@ -65587,7 +65590,7 @@ class ExpressServer {
                 // unreachable Supabase, or an absent `pg` driver all resolve to "analytics disabled" and
                 // BOOT continues untouched. Placed after the Mongo connect so a failure here can never be
                 // confused with a real database problem.
-                void (0,_tg_analytics__WEBPACK_IMPORTED_MODULE_43__.initAnalytics)({
+                void (0,_tg_analytics__WEBPACK_IMPORTED_MODULE_44__.initAnalytics)({
                     connectionString: process.env.ANALYTICS_DB_URL,
                     logger,
                     // Stamped on promotion_send / conversion_event rows (same value as daily_client.namespace).
@@ -65631,7 +65634,7 @@ class ExpressServer {
     async runServer() {
         logger.log(`🌐 SERVER starting | ${process.env.clientId || "unknown-client"} | port ${this.port}`);
         this.server = this.app.listen(this.port, async () => {
-            logger.log(`✅ SERVER ready | ${process.env.clientId || "unknown-client"} | port ${this.port} | pid ${_process_info__WEBPACK_IMPORTED_MODULE_45__.prcessID}`);
+            logger.log(`✅ SERVER ready | ${process.env.clientId || "unknown-client"} | port ${this.port} | pid ${_process_info__WEBPACK_IMPORTED_MODULE_46__.prcessID}`);
         });
         // Set server timeout to prevent hanging connections
         this.server.timeout = 30000; // 30 seconds
@@ -65639,7 +65642,7 @@ class ExpressServer {
         this.server.headersTimeout = 66000; // 66 seconds (must be > keepAliveTimeout)
         this.server.on("error", async (error) => {
             (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_20__.parseError)(error);
-            await (0,_app_notifications__WEBPACK_IMPORTED_MODULE_44__.sendAppOperatorNotification)({
+            await (0,_app_notifications__WEBPACK_IMPORTED_MODULE_45__.sendAppOperatorNotification)({
                 title: "Server error",
                 severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.NotificationSeverity.ERROR,
                 summary: error.message,
@@ -65648,7 +65651,7 @@ class ExpressServer {
         });
         this.server.on("uncaughtException", async (err) => {
             logger.error("------------An uncaught exception occurred:", err);
-            await (0,_app_notifications__WEBPACK_IMPORTED_MODULE_44__.sendAppOperatorNotification)({
+            await (0,_app_notifications__WEBPACK_IMPORTED_MODULE_45__.sendAppOperatorNotification)({
                 title: "Uncaught error",
                 severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.NotificationSeverity.ERROR,
                 summary: err.message,
@@ -65657,13 +65660,13 @@ class ExpressServer {
         });
         this.server.on("close", async () => {
             logger.log("Server close event triggered");
-            await (0,_app_notifications__WEBPACK_IMPORTED_MODULE_44__.sendAppOperatorNotification)({
+            await (0,_app_notifications__WEBPACK_IMPORTED_MODULE_45__.sendAppOperatorNotification)({
                 title: "Server closing",
                 severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.NotificationSeverity.WARNING,
                 tags: ["server", "shutdown"],
             }, "Failed to send server close notification");
             logger.log("SERVER CLOSING");
-            await (0,_shutdown_signal__WEBPACK_IMPORTED_MODULE_46__.shutdown)("Server Close Event");
+            await (0,_shutdown_signal__WEBPACK_IMPORTED_MODULE_47__.shutdown)("Server Close Event");
         });
         this.isRunning = true;
     }
@@ -65680,7 +65683,7 @@ class ExpressServer {
     }
 }
 // Routes reach ExpressServer.getInstance() through http/express-server-access (no import of this module).
-(0,_http_express_server_access__WEBPACK_IMPORTED_MODULE_47__.registerExpressServer)(ExpressServer);
+(0,_http_express_server_access__WEBPACK_IMPORTED_MODULE_48__.registerExpressServer)(ExpressServer);
 
 
 /***/ },
@@ -66526,8 +66529,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "6afecd8ae3518320c6fde620fcf4af423d5eb31c" : 0;
-    const builtAt =  true ? "2026-12-15T04:07:46.539Z" : 0;
+    const sha =  true ? "f62a8b4dba0e608a73724fccb0a4ec3a382d948b" : 0;
+    const builtAt =  true ? "2026-12-15T06:42:44.575Z" : 0;
     return { sha, builtAt };
 }
 
@@ -86372,6 +86375,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   REPLY_FAILURE_USER_PROJECTION: () => (/* binding */ REPLY_FAILURE_USER_PROJECTION),
 /* harmony export */   channelsStore: () => (/* binding */ channelsStore),
+/* harmony export */   getDb: () => (/* binding */ getDb),
 /* harmony export */   getRepositories: () => (/* binding */ getRepositories),
 /* harmony export */   readReplyFailureUser: () => (/* binding */ readReplyFailureUser)
 /* harmony export */ });
@@ -86394,6 +86398,9 @@ __webpack_require__.r(__webpack_exports__);
  */
 function getRepositories() {
     return _user_data_crud__WEBPACK_IMPORTED_MODULE_1__.UserDataDtoCrud.getInstance().getRepositories();
+}
+function getDb() {
+    return _user_data_crud__WEBPACK_IMPORTED_MODULE_1__.UserDataDtoCrud.getInstance().getDb();
 }
 /** Channel access for injected shared code (promotion engine, reactions); resolved per call. */
 const channelsStore = (0,_tg_db__WEBPACK_IMPORTED_MODULE_0__.createChannelsStore)(getRepositories, new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_2__.Logger('channels-store'));
@@ -86541,6 +86548,9 @@ class UserDataDtoCrud {
      */
     getRepositories() {
         return this.repositories.get(this.client);
+    }
+    getDb() {
+        return this.client ? this.client.db('tgclients') : null;
     }
     static isInstanceExist() {
         return !!UserDataDtoCrud.instance;
@@ -92422,6 +92432,475 @@ function getRequiredCheck(snapshot, component) {
     }
     return check;
 }
+/* harmony default export */ const __WEBPACK_DEFAULT_EXPORT__ = (router);
+
+
+/***/ },
+
+/***/ "./src/http/routes/web-chat.routes.ts"
+/*!********************************************!*\
+  !*** ./src/http/routes/web-chat.routes.ts ***!
+  \********************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   MAX_WEB_CHAT_AMOUNT: () => (/* binding */ MAX_WEB_CHAT_AMOUNT),
+/* harmony export */   MAX_WEB_CHAT_IMAGE_BYTES: () => (/* binding */ MAX_WEB_CHAT_IMAGE_BYTES),
+/* harmony export */   MIN_WEB_CHAT_AMOUNT: () => (/* binding */ MIN_WEB_CHAT_AMOUNT),
+/* harmony export */   WEB_CHAT_VISION_DEADLINE_MS: () => (/* binding */ WEB_CHAT_VISION_DEADLINE_MS),
+/* harmony export */   createWebChatRouter: () => (/* binding */ createWebChatRouter),
+/* harmony export */   createWebChatVerifyHandler: () => (/* binding */ createWebChatVerifyHandler),
+/* harmony export */   "default": () => (__WEBPACK_DEFAULT_EXPORT__),
+/* harmony export */   maskUtr: () => (/* binding */ maskUtr)
+/* harmony export */ });
+/* harmony import */ var express__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! express */ "express");
+/* harmony import */ var express__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(express__WEBPACK_IMPORTED_MODULE_0__);
+/* harmony import */ var _tg_vision__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! @tg/vision */ "../../packages/tg-vision/src/index.ts");
+/* harmony import */ var _tg_db_collections_payment_reference__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! @tg/db/collections/payment-reference */ "../../packages/tg-db/src/collections/payment-reference.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _data_db__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ../../data/db */ "./src/data/db.ts");
+/* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ../../data/user-data-crud */ "./src/data/user-data-crud.ts");
+/* harmony import */ var _payments_fingerprint__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../../payments/fingerprint */ "./src/payments/fingerprint.ts");
+/* harmony import */ var _payments_upi__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ../../payments/upi */ "./src/payments/upi.ts");
+/* harmony import */ var _payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ../../payments/proof-check/upi-ownership */ "./src/payments/proof-check/upi-ownership.ts");
+/* harmony import */ var _payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ../../payments/screenshot/paid-to-us */ "./src/payments/screenshot/paid-to-us.ts");
+/* harmony import */ var _payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ../../payments/proof-archive/verdict */ "./src/payments/proof-archive/verdict.ts");
+
+
+
+
+
+
+
+
+
+
+
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_3__.Logger("tg-aut:web-chat-routes");
+const visionLogger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_3__.Logger("tg-vision:web-chat");
+const MAX_WEB_CHAT_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB binary
+const MIN_WEB_CHAT_AMOUNT = 30;
+const MAX_WEB_CHAT_AMOUNT = 5000;
+/** Leaves ~6 s headroom inside Express requestTimeoutMiddleware(30000). */
+const WEB_CHAT_VISION_DEADLINE_MS = 24000;
+/** 7-day window for near-hash / ask rows in paymentProofs.servedCandidates. */
+const SERVED_ASK_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const DATA_URI_IMAGE_PREFIX = /^data:image\/[a-z0-9.+-]+;base64,/i;
+const BASE64_BODY = /^[A-Za-z0-9+/]+={0,2}$/;
+const defaultInFlightKeys = new Set();
+function defaultPersonaNames() {
+    try {
+        const crud = _data_user_data_crud__WEBPACK_IMPORTED_MODULE_5__.UserDataDtoCrud.getInstance();
+        return [...crud.getOwnClientNames(), ...crud.getClientFirstNames()];
+    }
+    catch {
+        return [];
+    }
+}
+function defaultDeps() {
+    return {
+        getDb: () => (0,_data_db__WEBPACK_IMPORTED_MODULE_4__.getDb)(),
+        getPaymentProofs: () => (0,_data_db__WEBPACK_IMPORTED_MODULE_4__.getRepositories)()?.paymentProofs ?? null,
+        fingerprint: _payments_fingerprint__WEBPACK_IMPORTED_MODULE_6__.imageFingerprint,
+        analyze: _tg_vision__WEBPACK_IMPORTED_MODULE_1__.analyzePaymentProof,
+        getOwnUpiIds: () => (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_8__.ownIdsFrom)(_payments_upi__WEBPACK_IMPORTED_MODULE_7__.UpiIds, (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_8__.clientUpiIds)()),
+        getPersonaNames: defaultPersonaNames,
+        inFlightKeys: defaultInFlightKeys,
+        now: Date.now,
+    };
+}
+function maskUtr(ref) {
+    const clean = ref.trim();
+    if (clean.length <= 4)
+        return clean;
+    return `****${clean.slice(-4)}`;
+}
+function decodeImageBase64(raw) {
+    if (typeof raw !== "string") {
+        return { ok: false, reason: "imageBase64 must be a string" };
+    }
+    const stripped = raw.trim().replace(DATA_URI_IMAGE_PREFIX, "").replace(/\s+/g, "");
+    if (!stripped || stripped.length % 4 === 1 || !BASE64_BODY.test(stripped)) {
+        return { ok: false, reason: "imageBase64 is not valid base64" };
+    }
+    const estimatedBytes = Math.floor((stripped.length * 3) / 4);
+    if (estimatedBytes > MAX_WEB_CHAT_IMAGE_BYTES + 3) {
+        return { ok: false, reason: "image exceeds 5 MB limit" };
+    }
+    const buf = Buffer.from(stripped, "base64");
+    if (buf.length === 0) {
+        return { ok: false, reason: "image is empty" };
+    }
+    if (buf.length > MAX_WEB_CHAT_IMAGE_BYTES) {
+        return { ok: false, reason: "image exceeds 5 MB limit" };
+    }
+    return { ok: true, buf };
+}
+function respond(res, status, body) {
+    res.status(status).json(body);
+}
+function createWebChatVerifyHandler(overrides = {}) {
+    const deps = { ...defaultDeps(), ...overrides };
+    return async function verifyWebChatPayment(req, res) {
+        const body = (req.body && typeof req.body === "object" ? req.body : {});
+        const webUserId = typeof body.webUserId === "string" ? body.webUserId.trim() : "";
+        const clientId = typeof body.clientId === "string" ? body.clientId.trim() : "";
+        if (!webUserId || webUserId.length > 128 || !clientId || clientId.length > 64) {
+            respond(res, 400, {
+                decision: "invalid_request",
+                unlockCall: false,
+                replyText: "Missing or invalid webUserId or clientId.",
+            });
+            return;
+        }
+        const decoded = decodeImageBase64(body.imageBase64);
+        if ("reason" in decoded) {
+            respond(res, 400, {
+                decision: "invalid_request",
+                unlockCall: false,
+                replyText: `Invalid payment screenshot: ${decoded.reason}.`,
+            });
+            return;
+        }
+        const buf = decoded.buf;
+        const fp = deps.fingerprint(buf);
+        const imgKey = `img:${fp.sha256}`;
+        const acquiredKeys = [];
+        // 1. Pre-Vision in-flight lock
+        if (deps.inFlightKeys.has(imgKey)) {
+            logger.log(`[web-chat] duplicate in-flight image client=${clientId} user=${webUserId} sha=${fp.sha256.slice(0, 12)}`);
+            respond(res, 200, {
+                decision: "duplicate",
+                unlockCall: false,
+                replyText: "This payment screenshot has already been submitted.",
+            });
+            return;
+        }
+        deps.inFlightKeys.add(imgKey);
+        acquiredKeys.push(imgKey);
+        try {
+            const db = deps.getDb();
+            if (!db) {
+                logger.warn(`[web-chat] Mongo unavailable client=${clientId} user=${webUserId}`);
+                respond(res, 200, {
+                    decision: "service_unavailable",
+                    unlockCall: false,
+                    replyText: "Verification service is temporarily unavailable. Please try again in a moment.",
+                });
+                return;
+            }
+            const webChatUsers = db.collection("webChatUsers");
+            const paymentProofs = deps.getPaymentProofs();
+            const askSince = new Date(deps.now() - SERVED_ASK_WINDOW_MS);
+            // 2. Pre-Vision dedupe (0 Vision calls on re-submits)
+            const existingImg = await webChatUsers.findOne({ paidImageHashes: fp.sha256 }, { projection: { _id: 1 } });
+            if (existingImg) {
+                logger.log(`[web-chat] pre-vision duplicate (webChatUsers sha) client=${clientId} user=${webUserId} sha=${fp.sha256.slice(0, 12)}`);
+                respond(res, 200, {
+                    decision: "duplicate",
+                    unlockCall: false,
+                    replyText: "This payment screenshot has already been used.",
+                });
+                return;
+            }
+            if (paymentProofs) {
+                const preMatches = await paymentProofs.servedCandidates({
+                    chatId: `web:${webUserId}`,
+                    profile: clientId,
+                    telegramMsgId: -1,
+                    clientId,
+                    imageSha256: fp.sha256,
+                    ...(fp.dHash ? { imageHash: fp.dHash } : {}),
+                    askSince,
+                });
+                if (preMatches === null) {
+                    logger.warn(`[web-chat] pre-vision servedCandidates failed client=${clientId} user=${webUserId}`);
+                    respond(res, 200, {
+                        decision: "service_unavailable",
+                        unlockCall: false,
+                        replyText: "Verification service is temporarily unavailable. Please try again in a moment.",
+                    });
+                    return;
+                }
+                if (preMatches.length > 0) {
+                    logger.log(`[web-chat] pre-vision duplicate (paymentProofs ${preMatches[0].by}) client=${clientId} user=${webUserId} sha=${fp.sha256.slice(0, 12)}`);
+                    respond(res, 200, {
+                        decision: "duplicate",
+                        unlockCall: false,
+                        replyText: "This payment screenshot has already been used.",
+                    });
+                    return;
+                }
+            }
+            // 3. Full @tg/vision chain bounded inside Express 30s request timeout
+            const ownUpiIds = deps.getOwnUpiIds();
+            let vision;
+            try {
+                vision = await deps.analyze(buf, {
+                    logger: visionLogger,
+                    ownUpiIds: () => ownUpiIds,
+                    env: {
+                        ...process.env,
+                        VISION_CHAIN_DEADLINE_MS: String(WEB_CHAT_VISION_DEADLINE_MS),
+                    },
+                });
+            }
+            catch (err) {
+                logger.error(`[web-chat] vision analysis threw client=${clientId} user=${webUserId}`, err);
+                respond(res, 200, {
+                    decision: "service_unavailable",
+                    unlockCall: false,
+                    replyText: "Verification service is temporarily unavailable. Please try again in a moment.",
+                });
+                return;
+            }
+            if (vision.outcome === "all_providers_failed" || vision.outcome === "no_providers") {
+                logger.warn(`[web-chat] vision unavailable outcome=${vision.outcome} client=${clientId} user=${webUserId}`);
+                respond(res, 200, {
+                    decision: "service_unavailable",
+                    unlockCall: false,
+                    replyText: "Verification service is temporarily unavailable. Please try again in a moment.",
+                });
+                return;
+            }
+            const ext = vision.extraction;
+            // 4.1 Not a payment receipt
+            if (!ext
+                || vision.category === "not_payment"
+                || vision.outcome === "not_payment"
+                || vision.outcome === "no_text"
+                || ext.isPayment === false
+                || vision.transactionList) {
+                respond(res, 200, {
+                    decision: "not_a_receipt",
+                    unlockCall: false,
+                    replyText: "Please upload a full UPI payment success screenshot.",
+                });
+                return;
+            }
+            // 4.2 Status failed/pending
+            if (ext.status === "failed" || ext.status === "pending") {
+                respond(res, 200, {
+                    decision: "pending_or_failed",
+                    unlockCall: false,
+                    replyText: "Payment appears pending or failed. Please upload a completed payment screenshot.",
+                });
+                return;
+            }
+            // 4.1 (cont.) Amount check
+            if (typeof ext.amount !== "number" || !Number.isFinite(ext.amount)) {
+                respond(res, 200, {
+                    decision: "not_a_receipt",
+                    unlockCall: false,
+                    replyText: "Could not read a valid payment amount. Please upload the full payment screenshot.",
+                });
+                return;
+            }
+            if (ext.amount < MIN_WEB_CHAT_AMOUNT || ext.amount > MAX_WEB_CHAT_AMOUNT) {
+                respond(res, 200, {
+                    decision: "invalid_amount",
+                    unlockCall: false,
+                    replyText: `Payment amount must be between ₹${MIN_WEB_CHAT_AMOUNT} and ₹${MAX_WEB_CHAT_AMOUNT}.`,
+                });
+                return;
+            }
+            const amount = Math.round(ext.amount);
+            const rawText = ext.fullText || ext.ocrText || "";
+            // 4.3 Authenticity / fake / tampered + 4.4 Payee check via payeeVerdict
+            const payeeResult = (0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_9__.payeeVerdict)({
+                text: rawText,
+                payeeName: ext.payeeName,
+                payeeUpiId: ext.payeeUpiId,
+                payerName: ext.payerName,
+                note: ext.note,
+            }, {
+                ownUpiIds,
+                personaNames: deps.getPersonaNames(),
+            });
+            if (ext.authenticity?.verdict === "fake"
+                || vision.secondOpinion?.authenticity?.verdict === "fake"
+                || payeeResult.verdict === "TAMPERED") {
+                logger.warn(`[web-chat] fake_suspected client=${clientId} user=${webUserId} payee=${payeeResult.verdict} reasons=${payeeResult.reasons.join(",")}`);
+                respond(res, 200, {
+                    decision: "fake_suspected",
+                    unlockCall: false,
+                    replyText: "This screenshot could not be verified as genuine.",
+                });
+                return;
+            }
+            if (payeeResult.verdict === "NOT_OURS") {
+                respond(res, 200, {
+                    decision: "wrong_payee",
+                    unlockCall: false,
+                    replyText: "This payment was not sent to our official UPI account.",
+                });
+                return;
+            }
+            if (payeeResult.verdict !== "OURS") {
+                respond(res, 200, {
+                    decision: "unreadable",
+                    unlockCall: false,
+                    replyText: "Could not verify the payee details. Please upload the full payment screenshot showing payee and UTR.",
+                });
+                return;
+            }
+            // 4.5 Canonical UTR / TxnID via servedRefsOf
+            const txnId = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_10__.txnIdOf)(rawText) ?? null;
+            const refs = (0,_tg_db_collections_payment_reference__WEBPACK_IMPORTED_MODULE_2__.servedRefsOf)({ utr: ext.utr, txnId });
+            if (refs.length === 0) {
+                respond(res, 200, {
+                    decision: "unreadable",
+                    unlockCall: false,
+                    replyText: "Could not read a valid UTR / transaction ID. Please upload the full payment screenshot.",
+                });
+                return;
+            }
+            // 4.6 Post-Vision dedupe
+            for (const ref of refs) {
+                const refKey = `ref:${ref}`;
+                if (deps.inFlightKeys.has(refKey)) {
+                    logger.log(`[web-chat] post-vision duplicate (in-flight ref) client=${clientId} user=${webUserId} utr=${maskUtr(ref)}`);
+                    respond(res, 200, {
+                        decision: "duplicate",
+                        unlockCall: false,
+                        replyText: "This payment has already been submitted.",
+                    });
+                    return;
+                }
+            }
+            for (const ref of refs) {
+                const refKey = `ref:${ref}`;
+                deps.inFlightKeys.add(refKey);
+                acquiredKeys.push(refKey);
+            }
+            const existingRef = await webChatUsers.findOne({ paidUtrs: { $in: refs } }, { projection: { _id: 1 } });
+            if (existingRef) {
+                logger.log(`[web-chat] post-vision duplicate (webChatUsers utr) client=${clientId} user=${webUserId} utr=${maskUtr(refs[0])}`);
+                respond(res, 200, {
+                    decision: "duplicate",
+                    unlockCall: false,
+                    replyText: "This payment has already been used.",
+                });
+                return;
+            }
+            if (paymentProofs) {
+                const postMatches = await paymentProofs.servedCandidates({
+                    chatId: `web:${webUserId}`,
+                    profile: clientId,
+                    telegramMsgId: -1,
+                    clientId,
+                    ...(ext.utr ? { utr: ext.utr } : {}),
+                    ...(txnId ? { txnId } : {}),
+                    imageSha256: fp.sha256,
+                    ...(fp.dHash ? { imageHash: fp.dHash } : {}),
+                    askSince,
+                });
+                if (postMatches === null) {
+                    logger.warn(`[web-chat] post-vision servedCandidates failed client=${clientId} user=${webUserId}`);
+                    respond(res, 200, {
+                        decision: "service_unavailable",
+                        unlockCall: false,
+                        replyText: "Verification service is temporarily unavailable. Please try again in a moment.",
+                    });
+                    return;
+                }
+                if (postMatches.length > 0) {
+                    logger.log(`[web-chat] post-vision duplicate (paymentProofs ${postMatches[0].by}) client=${clientId} user=${webUserId} utr=${maskUtr(refs[0])}`);
+                    respond(res, 200, {
+                        decision: "duplicate",
+                        unlockCall: false,
+                        replyText: "This payment has already been used.",
+                    });
+                    return;
+                }
+            }
+            // 4.7 Atomic credit write on tgclients.webChatUsers
+            const nowDate = new Date(deps.now());
+            let updated = null;
+            try {
+                updated = await webChatUsers.findOneAndUpdate({
+                    webUserId,
+                    clientId,
+                    paidUtrs: { $nin: refs },
+                    paidImageHashes: { $ne: fp.sha256 },
+                }, {
+                    $inc: { totalPaid: amount, callCredits: 1 },
+                    $max: { highestPaid: amount },
+                    $addToSet: {
+                        paidUtrs: { $each: refs },
+                        paidImageHashes: fp.sha256,
+                    },
+                    $set: {
+                        stage: "paid",
+                        lastSeenAt: nowDate,
+                        updatedAt: nowDate,
+                    },
+                    $setOnInsert: {
+                        webUserId,
+                        clientId,
+                        createdAt: nowDate,
+                    },
+                }, { upsert: true, returnDocument: "after" });
+            }
+            catch (err) {
+                if (err?.code === 11000) {
+                    logger.log(`[web-chat] atomic credit 11000 duplicate client=${clientId} user=${webUserId} utr=${maskUtr(refs[0])}`);
+                    respond(res, 200, {
+                        decision: "duplicate",
+                        unlockCall: false,
+                        replyText: "This payment has already been used.",
+                    });
+                    return;
+                }
+                throw err;
+            }
+            if (!updated) {
+                respond(res, 200, {
+                    decision: "duplicate",
+                    unlockCall: false,
+                    replyText: "This payment has already been used.",
+                });
+                return;
+            }
+            const utrMasked = maskUtr(refs[0]);
+            const totalPaid = typeof updated.totalPaid === "number" ? updated.totalPaid : amount;
+            const highestPaid = typeof updated.highestPaid === "number" ? updated.highestPaid : amount;
+            const callCredits = typeof updated.callCredits === "number" ? updated.callCredits : 1;
+            logger.log(`[web-chat] accepted client=${clientId} user=${webUserId} amount=${amount} utr=${utrMasked} totalPaid=${totalPaid} callCredits=${callCredits}`);
+            respond(res, 200, {
+                decision: "accepted",
+                amount,
+                utrMasked,
+                totalPaid,
+                highestPaid,
+                callCredits,
+                unlockCall: true,
+                replyText: `Payment of ₹${amount} verified! Your call is unlocked.`,
+            });
+        }
+        catch (err) {
+            logger.error(`[web-chat] verify-payment error client=${clientId} user=${webUserId}`, err);
+            respond(res, 200, {
+                decision: "service_unavailable",
+                unlockCall: false,
+                replyText: "Verification service is temporarily unavailable. Please try again in a moment.",
+            });
+        }
+        finally {
+            for (const key of acquiredKeys) {
+                deps.inFlightKeys.delete(key);
+            }
+        }
+    };
+}
+function createWebChatRouter(overrides = {}) {
+    const r = (0,express__WEBPACK_IMPORTED_MODULE_0__.Router)();
+    r.post("/web-chat/verify-payment", createWebChatVerifyHandler(overrides));
+    return r;
+}
+const router = createWebChatRouter();
 /* harmony default export */ const __WEBPACK_DEFAULT_EXPORT__ = (router);
 
 
