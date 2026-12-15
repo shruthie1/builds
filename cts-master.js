@@ -2032,11 +2032,110 @@ let AppService = AppService_1 = class AppService {
         if (!normalized)
             return { ok: false };
         const bounded = normalized.slice(0, 3500);
-        void Promise.resolve()
-            .then(() => this.botsService.sendMessageByCategory(components_1.ChannelCategory.WEB_TELEMETRY, (0, rich_message_1.telemetryToRich)(bounded)))
-            .then((sent) => { if (!sent)
-            this.logger.warn('webTelemetry: send returned falsy (message dropped)'); }, (error) => this.logger.warn(`webTelemetry: send failed (message dropped): ${error?.message ?? error}`));
+        const queue = (this.webTelemetryQueue ??= []);
+        if (queue.length >= AppService_1.WEB_TELEMETRY_MAX_QUEUE) {
+            queue.shift();
+        }
+        queue.push(bounded);
+        const isCritical = AppService_1.WEB_TELEMETRY_CRITICAL_RE.test(bounded);
+        if (isCritical || queue.length >= AppService_1.WEB_TELEMETRY_BATCH_SIZE) {
+            this.clearWebTelemetryTimer();
+            this.triggerWebTelemetryFlush();
+        }
+        else if (!this.webTelemetryTimer) {
+            const timer = setTimeout(() => {
+                this.webTelemetryTimer = null;
+                this.triggerWebTelemetryFlush();
+            }, AppService_1.WEB_TELEMETRY_FLUSH_MS);
+            timer.unref?.();
+            this.webTelemetryTimer = timer;
+        }
         return { ok: true };
+    }
+    clearWebTelemetryTimer() {
+        if (this.webTelemetryTimer) {
+            clearTimeout(this.webTelemetryTimer);
+            this.webTelemetryTimer = null;
+        }
+    }
+    triggerWebTelemetryFlush() {
+        if (this.webTelemetryFlushPromise)
+            return;
+        this.webTelemetryFlushPromise = this.drainWebTelemetryQueue().finally(() => {
+            this.webTelemetryFlushPromise = null;
+            const remaining = this.webTelemetryQueue?.length ?? 0;
+            if (remaining >= AppService_1.WEB_TELEMETRY_BATCH_SIZE) {
+                this.clearWebTelemetryTimer();
+                this.triggerWebTelemetryFlush();
+            }
+            else if (remaining > 0 && !this.webTelemetryTimer) {
+                const timer = setTimeout(() => {
+                    this.webTelemetryTimer = null;
+                    this.triggerWebTelemetryFlush();
+                }, AppService_1.WEB_TELEMETRY_FLUSH_MS);
+                timer.unref?.();
+                this.webTelemetryTimer = timer;
+            }
+        });
+    }
+    async drainWebTelemetryQueue() {
+        const queue = this.webTelemetryQueue;
+        while (queue && queue.length > 0) {
+            const batch = queue.splice(0, AppService_1.WEB_TELEMETRY_BATCH_SIZE);
+            const payload = batch.length === 1
+                ? (0, rich_message_1.telemetryToRich)(batch[0])
+                : this.combineWebTelemetryBatch(batch);
+            try {
+                const sent = await this.botsService.sendMessageByCategory(components_1.ChannelCategory.WEB_TELEMETRY, payload);
+                if (!sent) {
+                    this.logger?.warn('webTelemetry: send returned falsy (message dropped)');
+                }
+            }
+            catch (error) {
+                this.logger?.warn(`webTelemetry: send failed (message dropped): ${error?.message ?? error}`);
+            }
+        }
+    }
+    combineWebTelemetryBatch(items) {
+        const lines = [];
+        let totalLen = 0;
+        const maxChars = 3400;
+        let omitted = 0;
+        for (let i = 0; i < items.length; i++) {
+            const rich = (0, rich_message_1.telemetryToRich)(items[i]);
+            const who = rich.source ? `[${rich.source}] ` : '';
+            let summary = '';
+            if (rich.title && rich.fields?.length) {
+                const fieldText = rich.fields.map((f) => `${f.label}=${f.value}`).join(', ');
+                summary = `${rich.title}: ${fieldText}`;
+            }
+            else if (rich.title) {
+                summary = rich.title;
+            }
+            else if (rich.quote) {
+                summary = rich.quote.replace(/\s+/g, ' ').trim();
+            }
+            else {
+                summary = 'Telemetry';
+            }
+            const bullet = `• ${who}${summary}`.slice(0, 350);
+            const addedLen = bullet.length + (lines.length > 0 ? 1 : 0);
+            if (totalLen + addedLen > maxChars) {
+                omitted = items.length - i;
+                break;
+            }
+            lines.push(bullet);
+            totalLen += addedLen;
+        }
+        if (omitted > 0) {
+            lines.push(`• … (+${omitted} more)`);
+        }
+        return {
+            houseStyle: true,
+            title: `Web Telemetry (${items.length} events)`,
+            quote: lines.join('\n').slice(0, 3500),
+            quoteLabel: '',
+        };
     }
     async findAllMasked(query) {
         return await this.clientService.findAllMasked();
@@ -2718,14 +2817,19 @@ let AppService = AppService_1 = class AppService {
         if (this.joinChannelIntervalId) {
             clearInterval(this.joinChannelIntervalId);
         }
-        for (const timer of this.digestTimers)
+        this.clearWebTelemetryTimer();
+        for (const timer of this.digestTimers ?? [])
             clearTimeout(timer);
-        for (const job of this.scheduledJobs)
+        for (const job of this.scheduledJobs ?? [])
             job.cancel();
         redisClient_1.RedisClient.stopPing();
     }
 };
 exports.AppService = AppService;
+AppService.WEB_TELEMETRY_MAX_QUEUE = 100;
+AppService.WEB_TELEMETRY_BATCH_SIZE = 10;
+AppService.WEB_TELEMETRY_FLUSH_MS = 12_000;
+AppService.WEB_TELEMETRY_CRITICAL_RE = /Payment initiated|Payment failed|phoneNumber|RecoveryCall|ChatVideoCall|All \d+ retries failed/i;
 AppService.CHANNEL_CATEGORY_MAP = {
     '-1002529408777': components_1.ChannelCategory.VC_NOTIFICATIONS,
     '-1002472867139': components_1.ChannelCategory.VC_WARNINGS,
@@ -19986,6 +20090,7 @@ let BotsService = BotsService_1 = class BotsService {
         this.healthCheckJob = null;
         this.reachSweepJob = null;
         this.adminActionBlocks = new Map();
+        this.categoryCooldownUntil = new Map();
         this.maxRepairAdminTries = 2;
         this.flushTimer = null;
         this.destroyed = false;
@@ -20313,7 +20418,34 @@ let BotsService = BotsService_1 = class BotsService {
             .sort((a, b) => new Date(a.lastUsed).getTime() - new Date(b.lastUsed).getTime());
         this.cache.set(`category:${bot.category}`, updatedBots);
     }
+    isCategoryInCooldown(category) {
+        const until = this.categoryCooldownUntil.get(category);
+        if (!until)
+            return false;
+        if (Date.now() < until)
+            return true;
+        this.categoryCooldownUntil.delete(category);
+        return false;
+    }
+    noteRateLimit(bot, error) {
+        const err = error;
+        if (Number(err?.response?.status) !== 429)
+            return false;
+        const rawRetry = Number(err?.response?.data?.parameters?.retry_after);
+        const retryAfterSec = Number.isFinite(rawRetry) && rawRetry > 0
+            ? Math.min(60, Math.max(2, Math.ceil(rawRetry)))
+            : 5;
+        const until = Date.now() + retryAfterSec * 1000;
+        if (until > (this.categoryCooldownUntil.get(bot.category) ?? 0)) {
+            this.categoryCooldownUntil.set(bot.category, until);
+        }
+        console.warn(`[BotRateLimit] HTTP 429 for @${bot.username} (${bot.category}); cooling down category for ${retryAfterSec}s`);
+        return true;
+    }
     async sendByCategoryWithFailover(category, sender, ...args) {
+        if (this.isCategoryInCooldown(category)) {
+            return false;
+        }
         let availableBots = this.cache.get(`category:${category}`);
         if (!availableBots || availableBots.length === 0) {
             console.warn(`Cache miss for category: ${category}`);
@@ -20344,6 +20476,9 @@ let BotsService = BotsService_1 = class BotsService {
                 pendingStats[bot._id.toString()].lastUsed = new Date();
                 this.cache.set('pendingStats', pendingStats);
                 return true;
+            }
+            if (this.isCategoryInCooldown(category)) {
+                return false;
             }
             console.warn(`Sending via bot ${bot.username} for category ${category} failed. Trying next available bot.`);
         }
@@ -20482,7 +20617,9 @@ let BotsService = BotsService_1 = class BotsService {
         catch (error) {
             if (this.noteUnreachableSend(bot, error))
                 return false;
-            (0, utils_1.parseError)(error, `Failed to execute sendMessage (html) for bot ${bot.username}`);
+            if (this.noteRateLimit(bot, error))
+                return false;
+            (0, utils_1.parseError)(error, `Failed to execute sendMessage (html) for bot ${bot.username}`, false);
             return false;
         }
     }
@@ -20595,9 +20732,11 @@ let BotsService = BotsService_1 = class BotsService {
         catch (error) {
             if (this.noteUnreachableSend(bot, error))
                 return false;
+            if (this.noteRateLimit(bot, error))
+                return false;
             const status = Number(error?.response?.status);
             if (status !== 400 && status !== 404) {
-                (0, utils_1.parseError)(error, `Failed to execute sendRichMessage for bot ${bot.username}`);
+                (0, utils_1.parseError)(error, `Failed to execute sendRichMessage for bot ${bot.username}`, false);
                 return false;
             }
             console.warn(`[BotRich] sendRichMessage refused for bot ${bot.username} (${status}); falling back to sendMessage`);
@@ -20612,7 +20751,9 @@ let BotsService = BotsService_1 = class BotsService {
         catch (error) {
             if (this.noteUnreachableSend(bot, error))
                 return false;
-            (0, utils_1.parseError)(error, `Failed to execute sendMessage for bot ${bot.username}`);
+            if (this.noteRateLimit(bot, error))
+                return false;
+            (0, utils_1.parseError)(error, `Failed to execute sendMessage for bot ${bot.username}`, false);
             return false;
         }
     }
@@ -20656,7 +20797,9 @@ let BotsService = BotsService_1 = class BotsService {
         catch (error) {
             if (this.noteUnreachableSend(bot, error))
                 return false;
-            (0, utils_1.parseError)(error, `Failed to execute ${method} for bot ${bot.username}`);
+            if (this.noteRateLimit(bot, error))
+                return false;
+            (0, utils_1.parseError)(error, `Failed to execute ${method} for bot ${bot.username}`, false);
             return false;
         }
     }
@@ -20727,7 +20870,9 @@ let BotsService = BotsService_1 = class BotsService {
         catch (error) {
             if (this.noteUnreachableSend(bot, error))
                 return false;
-            (0, utils_1.parseError)(error, `Failed to execute sendMediaGroup for bot ${bot.username}`);
+            if (this.noteRateLimit(bot, error))
+                return false;
+            (0, utils_1.parseError)(error, `Failed to execute sendMediaGroup for bot ${bot.username}`, false);
             return false;
         }
     }
@@ -20743,7 +20888,7 @@ let BotsService = BotsService_1 = class BotsService {
         }
         catch (error) {
             console.error('Error fetching bot username with provided token:', error);
-            (0, utils_1.parseError)(error, 'Failed fetching bot username:');
+            (0, utils_1.parseError)(error, 'Failed fetching bot username:', false);
             return '';
         }
     }
