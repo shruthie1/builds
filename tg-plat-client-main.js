@@ -66529,8 +66529,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "f32797cbc2bdfec92a51403e762d8356b9adc68b" : 0;
-    const builtAt =  true ? "2026-12-15T18:45:53.982Z" : 0;
+    const sha =  true ? "48470c40bb3c171e8e8bc4a6db0593f7d045d5cc" : 0;
+    const builtAt =  true ? "2026-12-15T19:59:34.561Z" : 0;
     return { sha, builtAt };
 }
 
@@ -92453,20 +92453,34 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   createWebChatRouter: () => (/* binding */ createWebChatRouter),
 /* harmony export */   createWebChatVerifyHandler: () => (/* binding */ createWebChatVerifyHandler),
 /* harmony export */   "default": () => (__WEBPACK_DEFAULT_EXPORT__),
-/* harmony export */   maskUtr: () => (/* binding */ maskUtr)
+/* harmony export */   maskUtr: () => (/* binding */ maskUtr),
+/* harmony export */   webChatIdOf: () => (/* binding */ webChatIdOf),
+/* harmony export */   webMsgIdOf: () => (/* binding */ webMsgIdOf)
 /* harmony export */ });
 /* harmony import */ var express__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! express */ "express");
 /* harmony import */ var express__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(express__WEBPACK_IMPORTED_MODULE_0__);
 /* harmony import */ var _tg_vision__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! @tg/vision */ "../../packages/tg-vision/src/index.ts");
 /* harmony import */ var _tg_db_collections_payment_reference__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! @tg/db/collections/payment-reference */ "../../packages/tg-db/src/collections/payment-reference.ts");
 /* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
-/* harmony import */ var _data_db__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ../../data/db */ "./src/data/db.ts");
-/* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ../../data/user-data-crud */ "./src/data/user-data-crud.ts");
-/* harmony import */ var _payments_fingerprint__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../../payments/fingerprint */ "./src/payments/fingerprint.ts");
-/* harmony import */ var _payments_upi__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ../../payments/upi */ "./src/payments/upi.ts");
-/* harmony import */ var _payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ../../payments/proof-check/upi-ownership */ "./src/payments/proof-check/upi-ownership.ts");
-/* harmony import */ var _payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ../../payments/screenshot/paid-to-us */ "./src/payments/screenshot/paid-to-us.ts");
-/* harmony import */ var _payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ../../payments/proof-archive/verdict */ "./src/payments/proof-archive/verdict.ts");
+/* harmony import */ var _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! @tg/core/utils/TelegramBots.config */ "../../packages/tg-core/src/utils/TelegramBots.config.ts");
+/* harmony import */ var _data_db__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ../../data/db */ "./src/data/db.ts");
+/* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../../data/user-data-crud */ "./src/data/user-data-crud.ts");
+/* harmony import */ var _payments_fingerprint__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ../../payments/fingerprint */ "./src/payments/fingerprint.ts");
+/* harmony import */ var _payments_upi__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ../../payments/upi */ "./src/payments/upi.ts");
+/* harmony import */ var _payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ../../payments/proof-check/upi-ownership */ "./src/payments/proof-check/upi-ownership.ts");
+/* harmony import */ var _payments_proof_check__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ../../payments/proof-check */ "./src/payments/proof-check/index.ts");
+/* harmony import */ var _payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ../../payments/proof-gate/signals */ "./src/payments/proof-gate/signals.ts");
+/* harmony import */ var _payments_payment_time__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../../payments/payment-time */ "./src/payments/payment-time.ts");
+/* harmony import */ var _payments_proof_archive_recorder__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../../payments/proof-archive/recorder */ "./src/payments/proof-archive/recorder.ts");
+/* harmony import */ var _payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../../payments/proof-archive/verdict */ "./src/payments/proof-archive/verdict.ts");
+/* harmony import */ var _payments_ladder__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../../payments/ladder */ "./src/payments/ladder.ts");
+/* harmony import */ var _payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../../payments/screenshot/paid-to-us */ "./src/payments/screenshot/paid-to-us.ts");
+
+
+
+
+
+
 
 
 
@@ -92489,10 +92503,20 @@ const WEB_CHAT_VISION_DEADLINE_MS = 24000;
 const SERVED_ASK_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const DATA_URI_IMAGE_PREFIX = /^data:image\/[a-z0-9.+-]+;base64,/i;
 const BASE64_BODY = /^[A-Za-z0-9+/]+={0,2}$/;
+/** Filename- and URL-safe chatId for web-chat proofs (`web_<alnum_>`), accepted by proofIdOf/parseProofId. */
+function webChatIdOf(webUserId) {
+    const safe = webUserId.trim().replace(/[^A-Za-z0-9]/g, "_").replace(/^_+|_+$/g, "").slice(0, 48) || "anon";
+    return `web_${safe}`;
+}
+/** Positive 12-digit message ID for web-chat proofs (safe for parseProofId `\\d{1,12}`). */
+function webMsgIdOf(nowMs) {
+    const mod = Math.floor(Math.abs(nowMs)) % 1000000000000;
+    return mod > 0 ? mod : 1;
+}
 const defaultInFlightKeys = new Set();
 function defaultPersonaNames() {
     try {
-        const crud = _data_user_data_crud__WEBPACK_IMPORTED_MODULE_5__.UserDataDtoCrud.getInstance();
+        const crud = _data_user_data_crud__WEBPACK_IMPORTED_MODULE_6__.UserDataDtoCrud.getInstance();
         return [...crud.getOwnClientNames(), ...crud.getClientFirstNames()];
     }
     catch {
@@ -92501,12 +92525,14 @@ function defaultPersonaNames() {
 }
 function defaultDeps() {
     return {
-        getDb: () => (0,_data_db__WEBPACK_IMPORTED_MODULE_4__.getDb)(),
-        getPaymentProofs: () => (0,_data_db__WEBPACK_IMPORTED_MODULE_4__.getRepositories)()?.paymentProofs ?? null,
-        fingerprint: _payments_fingerprint__WEBPACK_IMPORTED_MODULE_6__.imageFingerprint,
+        getDb: () => (0,_data_db__WEBPACK_IMPORTED_MODULE_5__.getDb)(),
+        getPaymentProofs: () => (0,_data_db__WEBPACK_IMPORTED_MODULE_5__.getRepositories)()?.paymentProofs ?? null,
+        fingerprint: _payments_fingerprint__WEBPACK_IMPORTED_MODULE_7__.imageFingerprint,
         analyze: _tg_vision__WEBPACK_IMPORTED_MODULE_1__.analyzePaymentProof,
-        getOwnUpiIds: () => (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_8__.ownIdsFrom)(_payments_upi__WEBPACK_IMPORTED_MODULE_7__.UpiIds, (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_8__.clientUpiIds)()),
+        getOwnUpiIds: () => (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_9__.ownIdsFrom)(_payments_upi__WEBPACK_IMPORTED_MODULE_8__.UpiIds, (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_9__.clientUpiIds)()),
         getPersonaNames: defaultPersonaNames,
+        sendClientUpdatePhoto: (photo, card) => _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_4__.BotConfig.getInstance().sendPhotoCard(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_4__.ChannelCategory.CLIENT_UPDATES, photo, card),
+        alertsEnabled: process.env.WEB_CHAT_ALERTS_ENABLED === "true",
         inFlightKeys: defaultInFlightKeys,
         now: Date.now,
     };
@@ -92546,7 +92572,7 @@ function createWebChatVerifyHandler(overrides = {}) {
     return async function verifyWebChatPayment(req, res) {
         const body = (req.body && typeof req.body === "object" ? req.body : {});
         const webUserId = typeof body.webUserId === "string" ? body.webUserId.trim() : "";
-        const clientId = typeof body.clientId === "string" ? body.clientId.trim() : "";
+        const clientId = typeof body.clientId === "string" ? body.clientId.trim().toLowerCase() : "";
         if (!webUserId || webUserId.length > 128 || !clientId || clientId.length > 64) {
             respond(res, 400, {
                 decision: "invalid_request",
@@ -92593,30 +92619,132 @@ function createWebChatVerifyHandler(overrides = {}) {
             }
             const webChatUsers = db.collection("webChatUsers");
             const paymentProofs = deps.getPaymentProofs();
-            const askSince = new Date(deps.now() - SERVED_ASK_WINDOW_MS);
+            const nowMs = deps.now();
+            const nowDate = new Date(nowMs);
+            const askSince = new Date(nowMs - SERVED_ASK_WINDOW_MS);
+            const webChatId = webChatIdOf(webUserId);
+            const webMsgId = webMsgIdOf(nowMs);
+            const proofId = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_14__.proofIdOf)(clientId, webChatId, webMsgId) ?? undefined;
+            const webUserIdMasked = maskUtr(webUserId);
+            // 1b. Pre-Vision user block check (keyed on webUserId+clientId, never shared IP; 0 Vision calls)
+            const priorUser = await webChatUsers.findOne({ webUserId, clientId }, { projection: { totalPaid: 1, watchedVideos: 1, blocked: 1, fakeAttempts: 1 } });
+            if (priorUser?.blocked === true) {
+                logger.log(`[web-chat] blocked user rejected client=${clientId} user=${webUserIdMasked}`);
+                respond(res, 200, {
+                    decision: "blocked",
+                    unlockCall: false,
+                    replyText: "Your payment verification has been paused. Please contact support on Telegram if this is a mistake.",
+                });
+                return;
+            }
+            const emitClientUpdatePhoto = (card) => {
+                if (!deps.sendClientUpdatePhoto)
+                    return;
+                try {
+                    void Promise.resolve(deps.sendClientUpdatePhoto(buf, { source: clientId, ...card }))
+                        .then((sent) => {
+                        if (!sent)
+                            logger.warn(`[web-chat] CLIENT_UPDATES photo card not delivered client=${clientId} proofId=${proofId ?? "none"}`);
+                    })
+                        .catch((err) => {
+                        logger.warn(`[web-chat] CLIENT_UPDATES photo card failed client=${clientId}`, err);
+                    });
+                }
+                catch (err) {
+                    logger.warn(`[web-chat] CLIENT_UPDATES photo card threw client=${clientId}`, err);
+                }
+            };
+            const emitDisabledByDefaultAlert = (payload) => {
+                if (deps.alertsEnabled !== true || !deps.notifyAlert)
+                    return;
+                try {
+                    void Promise.resolve(deps.notifyAlert(payload)).catch((err) => {
+                        logger.warn(`[web-chat] alert hook failed client=${clientId}`, err);
+                    });
+                }
+                catch (err) {
+                    logger.warn(`[web-chat] alert hook threw client=${clientId}`, err);
+                }
+            };
+            const archiveAttempt = async (opts) => {
+                if (!paymentProofs?.recordReview)
+                    return;
+                try {
+                    const extInfo = opts.vision?.extraction;
+                    const record = new _payments_proof_archive_recorder__WEBPACK_IMPORTED_MODULE_13__.ProofRecord({
+                        chatId: webChatId,
+                        msgId: webMsgId,
+                        clientId,
+                        profile: clientId,
+                        photo: buf,
+                        details: {
+                            amount: opts.amount ?? (typeof extInfo?.amount === "number" ? extInfo.amount : null),
+                            utr: opts.utr ?? extInfo?.utr ?? null,
+                            transactionId: opts.utr ?? extInfo?.utr ?? null,
+                            payeeName: opts.payeeName ?? extInfo?.payeeName ?? null,
+                            payeeUpiId: opts.payeeUpiId ?? extInfo?.payeeUpiId ?? null,
+                            payerName: opts.payerName ?? extInfo?.payerName ?? null,
+                            payerUpiId: opts.payerUpiId ?? null,
+                            note: opts.note ?? extInfo?.note ?? null,
+                            time: extInfo?.time?.raw ?? null,
+                            status: extInfo?.status ?? null,
+                            text: opts.rawText ?? extInfo?.fullText ?? extInfo?.ocrText ?? "",
+                            fake: opts.outcome === "fake_blocked" || opts.outcome === "fraud_ask",
+                            isPayment: extInfo?.isPayment ?? undefined,
+                        },
+                        rawText: opts.rawText ?? extInfo?.fullText ?? extInfo?.ocrText ?? "",
+                        receivedAtMs: nowMs,
+                        vision: extInfo
+                            ? {
+                                fullText: extInfo.fullText ?? undefined,
+                                ocrText: extInfo.ocrText ?? undefined,
+                                payerName: extInfo.payerName ?? undefined,
+                                app: extInfo.app ?? undefined,
+                                status: extInfo.status ?? undefined,
+                                category: opts.vision?.category,
+                                provider: extInfo.provider ?? undefined,
+                                timeRaw: extInfo.time?.raw ?? undefined,
+                                fakeScore: extInfo.authenticity?.fakeScore ?? undefined,
+                                fakeSignals: extInfo.authenticity?.signals ?? undefined,
+                            }
+                            : null,
+                        store: () => paymentProofs,
+                        payee: () => opts.payee ?? "unknown",
+                        paymentMs: () => opts.paymentMs ?? null,
+                        ...(deps.writeProofFiles ? { writeFiles: deps.writeProofFiles } : {}),
+                    });
+                    record.outcome(opts.outcome, opts.reasons);
+                    await record.finish();
+                }
+                catch (err) {
+                    logger.warn(`[web-chat] ProofRecord archive failed client=${clientId} proofId=${proofId ?? "none"}`, err);
+                }
+            };
             // 2. Pre-Vision dedupe (0 Vision calls on re-submits)
             const existingImg = await webChatUsers.findOne({ paidImageHashes: fp.sha256 }, { projection: { _id: 1 } });
             if (existingImg) {
-                logger.log(`[web-chat] pre-vision duplicate (webChatUsers sha) client=${clientId} user=${webUserId} sha=${fp.sha256.slice(0, 12)}`);
+                logger.log(`[web-chat] pre-vision duplicate (webChatUsers sha) client=${clientId} user=${webUserIdMasked} sha=${fp.sha256.slice(0, 12)}`);
+                await archiveAttempt({ outcome: "repeat", reasons: ["WEB_CHAT_SHA_DUPLICATE"] });
                 respond(res, 200, {
                     decision: "duplicate",
                     unlockCall: false,
+                    proofId,
                     replyText: "This payment screenshot has already been used.",
                 });
                 return;
             }
             if (paymentProofs) {
                 const preMatches = await paymentProofs.servedCandidates({
-                    chatId: `web:${webUserId}`,
+                    chatId: webChatId,
                     profile: clientId,
-                    telegramMsgId: -1,
+                    telegramMsgId: webMsgId,
                     clientId,
                     imageSha256: fp.sha256,
                     ...(fp.dHash ? { imageHash: fp.dHash } : {}),
                     askSince,
                 });
                 if (preMatches === null) {
-                    logger.warn(`[web-chat] pre-vision servedCandidates failed client=${clientId} user=${webUserId}`);
+                    logger.warn(`[web-chat] pre-vision servedCandidates failed client=${clientId} user=${webUserIdMasked}`);
                     respond(res, 200, {
                         decision: "service_unavailable",
                         unlockCall: false,
@@ -92625,10 +92753,12 @@ function createWebChatVerifyHandler(overrides = {}) {
                     return;
                 }
                 if (preMatches.length > 0) {
-                    logger.log(`[web-chat] pre-vision duplicate (paymentProofs ${preMatches[0].by}) client=${clientId} user=${webUserId} sha=${fp.sha256.slice(0, 12)}`);
+                    logger.log(`[web-chat] pre-vision duplicate (paymentProofs ${preMatches[0].by}) client=${clientId} user=${webUserIdMasked} sha=${fp.sha256.slice(0, 12)}`);
+                    await archiveAttempt({ outcome: "repeat", reasons: [`PROOF_PRE_DUP_${String(preMatches[0].by || "HASH").toUpperCase()}`] });
                     respond(res, 200, {
                         decision: "duplicate",
                         unlockCall: false,
+                        proofId,
                         replyText: "This payment screenshot has already been used.",
                     });
                     return;
@@ -92673,43 +92803,69 @@ function createWebChatVerifyHandler(overrides = {}) {
                 || vision.outcome === "no_text"
                 || ext.isPayment === false
                 || vision.transactionList) {
+                await archiveAttempt({
+                    outcome: "not_receipt",
+                    reasons: [vision.transactionList ? "TRANSACTION_LIST" : "NOT_PAYMENT"],
+                    vision,
+                });
                 respond(res, 200, {
                     decision: "not_a_receipt",
                     unlockCall: false,
+                    proofId,
                     replyText: "Please upload a full UPI payment success screenshot.",
                 });
                 return;
             }
             // 4.2 Status failed/pending
             if (ext.status === "failed" || ext.status === "pending") {
+                await archiveAttempt({
+                    outcome: "other",
+                    reasons: [ext.status === "failed" ? "STATUS_FAILED" : "STATUS_PENDING"],
+                    vision,
+                });
                 respond(res, 200, {
                     decision: "pending_or_failed",
                     unlockCall: false,
+                    proofId,
                     replyText: "Payment appears pending or failed. Please upload a completed payment screenshot.",
                 });
                 return;
             }
             // 4.1 (cont.) Amount check
             if (typeof ext.amount !== "number" || !Number.isFinite(ext.amount)) {
+                await archiveAttempt({
+                    outcome: "not_receipt",
+                    reasons: ["MISSING_AMOUNT"],
+                    vision,
+                });
                 respond(res, 200, {
                     decision: "not_a_receipt",
                     unlockCall: false,
+                    proofId,
                     replyText: "Could not read a valid payment amount. Please upload the full payment screenshot.",
                 });
                 return;
             }
             if (ext.amount < MIN_WEB_CHAT_AMOUNT || ext.amount > MAX_WEB_CHAT_AMOUNT) {
+                await archiveAttempt({
+                    outcome: ext.amount > MAX_WEB_CHAT_AMOUNT ? "over_limit" : "other",
+                    reasons: [ext.amount > MAX_WEB_CHAT_AMOUNT ? "AMOUNT_OVER_LIMIT" : "AMOUNT_BELOW_MIN"],
+                    vision,
+                    amount: Math.round(ext.amount),
+                });
                 respond(res, 200, {
                     decision: "invalid_amount",
                     unlockCall: false,
+                    proofId,
                     replyText: `Payment amount must be between ₹${MIN_WEB_CHAT_AMOUNT} and ₹${MAX_WEB_CHAT_AMOUNT}.`,
                 });
                 return;
             }
             const amount = Math.round(ext.amount);
             const rawText = ext.fullText || ext.ocrText || "";
-            // 4.3 Authenticity / fake / tampered + 4.4 Payee check via payeeVerdict
-            const payeeResult = (0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_9__.payeeVerdict)({
+            const personaNames = deps.getPersonaNames();
+            // 4.3 Authenticity / fake-score / fabricated-text / payee check via tg-aut proof-check + proof-gate
+            const payeeResult = (0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_16__.payeeVerdict)({
                 text: rawText,
                 payeeName: ext.payeeName,
                 payeeUpiId: ext.payeeUpiId,
@@ -92717,42 +92873,213 @@ function createWebChatVerifyHandler(overrides = {}) {
                 note: ext.note,
             }, {
                 ownUpiIds,
-                personaNames: deps.getPersonaNames(),
+                personaNames,
+                upiListLoaded: ownUpiIds.length > 0,
             });
-            if (ext.authenticity?.verdict === "fake"
-                || vision.secondOpinion?.authenticity?.verdict === "fake"
-                || payeeResult.verdict === "TAMPERED") {
-                logger.warn(`[web-chat] fake_suspected client=${clientId} user=${webUserId} payee=${payeeResult.verdict} reasons=${payeeResult.reasons.join(",")}`);
+            const payeeClass = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_14__.payeeClassOf)(payeeResult);
+            const gateDecision = (0,_payments_proof_check__WEBPACK_IMPORTED_MODULE_10__.proofCheck)({
+                vision,
+                ctx: {
+                    chatId: webChatId,
+                    profile: clientId,
+                    clientId,
+                    telegramMsgId: webMsgId,
+                    imageHash: fp.dHash ?? null,
+                    imageSha256: fp.sha256,
+                    now: nowMs,
+                },
+                ownUpiIds,
+                personaNames,
+            });
+            const hardFakeReasons = (0,_payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_11__.fakeReasonsOf)({
+                fakeText: false,
+                details: { text: rawText, time: ext.time?.raw ?? null },
+                arrivalMs: nowMs,
+                payee: payeeResult,
+            });
+            const nonPayeeGateAsk = gateDecision.decision === "ASK_PROOF"
+                && gateDecision.reasons.some((r) => r !== "UPI_NOT_OURS");
+            const isConclusiveFake = gateDecision.decision === "BLOCK"
+                || payeeResult.verdict === "TAMPERED"
+                || hardFakeReasons.length > 0;
+            const isSuspectedFake = isConclusiveFake
+                || nonPayeeGateAsk
+                || ext.authenticity?.verdict === "fake"
+                || vision.secondOpinion?.authenticity?.verdict === "fake";
+            if (isSuspectedFake) {
+                const allReasons = Array.from(new Set([
+                    ...gateDecision.reasons,
+                    ...hardFakeReasons,
+                    ...payeeResult.reasons,
+                ]));
+                logger.warn(`[web-chat] fake_suspected client=${clientId} user=${webUserIdMasked} conclusive=${isConclusiveFake} payee=${payeeResult.verdict} reasons=${allReasons.join(",")}`);
+                // Fair auto-block: NEVER auto-block on a single uncertain or model-only detection or shared IP.
+                // Only auto-block the specific webUserId on deterministic fraud (non-LLM BLOCK / TAMPERED) or >=2 fake attempts.
+                let shouldAutoBlock = false;
+                if (isConclusiveFake) {
+                    const nextFakeAttempts = (priorUser?.fakeAttempts ?? 0) + 1;
+                    const isDeterministicBlock = gateDecision.decision === "BLOCK"
+                        && gateDecision.reasons.some((r) => !r.startsWith("LLM_FAKE_"));
+                    shouldAutoBlock =
+                        isDeterministicBlock
+                            || payeeResult.verdict === "TAMPERED"
+                            || nextFakeAttempts >= 2;
+                    await webChatUsers.findOneAndUpdate({ webUserId, clientId }, {
+                        $inc: { fakeAttempts: 1 },
+                        $set: {
+                            webChatId,
+                            lastSeenAt: nowDate,
+                            updatedAt: nowDate,
+                            ...(shouldAutoBlock
+                                ? {
+                                    blocked: true,
+                                    blockedReason: `auto_block:${allReasons.slice(0, 3).join(",") || "FAKE_PROOF"}`,
+                                    blockedAt: nowDate,
+                                    blockedBy: "system:proof-gate",
+                                }
+                                : {}),
+                        },
+                        $setOnInsert: {
+                            webUserId,
+                            clientId,
+                            stage: shouldAutoBlock ? "blocked" : "chat",
+                            totalPaid: 0,
+                            highestPaid: 0,
+                            callCredits: 0,
+                            paidUtrs: [],
+                            paidImageHashes: [],
+                            watchedVideos: [],
+                            createdAt: nowDate,
+                        },
+                        ...(shouldAutoBlock
+                            ? {
+                                $push: {
+                                    auditLog: {
+                                        $each: [
+                                            {
+                                                action: "auto_block",
+                                                at: nowDate,
+                                                operator: "system:proof-gate",
+                                                reason: `Conclusive fake proof (${allReasons.slice(0, 3).join(",") || "FAKE_PROOF"})`,
+                                            },
+                                        ],
+                                        $slice: -20,
+                                    },
+                                },
+                            }
+                            : {}),
+                    }, { upsert: true });
+                }
+                await archiveAttempt({
+                    outcome: shouldAutoBlock ? "fake_blocked" : "fraud_ask",
+                    reasons: allReasons.length ? allReasons : ["FAKE_SUSPECTED"],
+                    payee: payeeClass,
+                    vision,
+                    rawText,
+                    amount,
+                });
+                emitClientUpdatePhoto({
+                    title: shouldAutoBlock ? "Web Chat Fake Payment (Blocked)" : "Web Chat Suspected Fake Payment",
+                    fields: [
+                        { label: "Web User", value: webUserIdMasked, code: false },
+                        { label: "Amount", value: `₹${amount}`, code: false },
+                        { label: "Payee", value: payeeResult.verdict, code: false },
+                        { label: "Reasons", value: allReasons.slice(0, 4).join(", ") || "FAKE_SUSPECTED", code: false },
+                        { label: "Proof", value: proofId ?? "-", code: false },
+                    ],
+                });
+                emitDisabledByDefaultAlert({
+                    clientId,
+                    webUserIdMasked,
+                    decision: "fake_suspected",
+                    proofId,
+                    amount,
+                    reasons: allReasons,
+                });
                 respond(res, 200, {
                     decision: "fake_suspected",
                     unlockCall: false,
+                    proofId,
                     replyText: "This screenshot could not be verified as genuine.",
                 });
                 return;
             }
             if (payeeResult.verdict === "NOT_OURS") {
+                await archiveAttempt({
+                    outcome: "not_ours",
+                    reasons: ["PAYEE_NOT_OURS"],
+                    payee: payeeClass,
+                    vision,
+                    rawText,
+                    amount,
+                });
                 respond(res, 200, {
                     decision: "wrong_payee",
                     unlockCall: false,
+                    proofId,
                     replyText: "This payment was not sent to our official UPI account.",
                 });
                 return;
             }
             if (payeeResult.verdict !== "OURS") {
+                await archiveAttempt({
+                    outcome: "other",
+                    reasons: ["PAYEE_UNKNOWN"],
+                    payee: payeeClass,
+                    vision,
+                    rawText,
+                    amount,
+                });
                 respond(res, 200, {
                     decision: "unreadable",
                     unlockCall: false,
+                    proofId,
                     replyText: "Could not verify the payee details. Please upload the full payment screenshot showing payee and UTR.",
                 });
                 return;
             }
+            // 4.4b Receipt time check (pure payment-time helpers — no live ops alerts, never auto-blocks)
+            const timeRawStr = ext.time?.raw ?? null;
+            const parsedTimeDate = timeRawStr ? (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_12__.parsePaymentTime)(timeRawStr, nowDate, rawText) : null;
+            const paymentMs = (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_12__.phonePeTxnTimeMs)(rawText)
+                ?? (typeof ext.time?.epochMs === "number" && Number.isFinite(ext.time.epochMs) ? ext.time.epochMs : null)
+                ?? (parsedTimeDate ? parsedTimeDate.getTime() : null);
+            if (paymentMs !== null && ((0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_12__.paymentDay)(paymentMs, nowMs) === "old" || nowMs - paymentMs > _payments_payment_time__WEBPACK_IMPORTED_MODULE_12__.REFERENCE_MAX_AGE_MS)) {
+                logger.log(`[web-chat] old_receipt client=${clientId} user=${webUserIdMasked} ageMin=${Math.round((nowMs - paymentMs) / 60000)}`);
+                await archiveAttempt({
+                    outcome: "old_time",
+                    reasons: ["OLD_RECEIPT_TIME"],
+                    payee: payeeClass,
+                    paymentMs,
+                    vision,
+                    rawText,
+                    amount,
+                });
+                respond(res, 200, {
+                    decision: "old_receipt",
+                    unlockCall: false,
+                    proofId,
+                    replyText: "This looks like an old payment screenshot. Please upload a fresh payment receipt.",
+                });
+                return;
+            }
             // 4.5 Canonical UTR / TxnID via servedRefsOf
-            const txnId = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_10__.txnIdOf)(rawText) ?? null;
+            const txnId = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_14__.txnIdOf)(rawText) ?? null;
             const refs = (0,_tg_db_collections_payment_reference__WEBPACK_IMPORTED_MODULE_2__.servedRefsOf)({ utr: ext.utr, txnId });
             if (refs.length === 0) {
+                await archiveAttempt({
+                    outcome: "other",
+                    reasons: ["MISSING_UTR"],
+                    payee: payeeClass,
+                    paymentMs,
+                    vision,
+                    rawText,
+                    amount,
+                });
                 respond(res, 200, {
                     decision: "unreadable",
                     unlockCall: false,
+                    proofId,
                     replyText: "Could not read a valid UTR / transaction ID. Please upload the full payment screenshot.",
                 });
                 return;
@@ -92777,19 +93104,21 @@ function createWebChatVerifyHandler(overrides = {}) {
             }
             const existingRef = await webChatUsers.findOne({ paidUtrs: { $in: refs } }, { projection: { _id: 1 } });
             if (existingRef) {
-                logger.log(`[web-chat] post-vision duplicate (webChatUsers utr) client=${clientId} user=${webUserId} utr=${maskUtr(refs[0])}`);
+                logger.log(`[web-chat] post-vision duplicate (webChatUsers utr) client=${clientId} user=${webUserIdMasked} utr=${maskUtr(refs[0])}`);
+                await archiveAttempt({ outcome: "repeat", reasons: ["WEB_CHAT_UTR_DUPLICATE"], payee: payeeClass, paymentMs, vision, rawText, amount });
                 respond(res, 200, {
                     decision: "duplicate",
                     unlockCall: false,
+                    proofId,
                     replyText: "This payment has already been used.",
                 });
                 return;
             }
             if (paymentProofs) {
                 const postMatches = await paymentProofs.servedCandidates({
-                    chatId: `web:${webUserId}`,
+                    chatId: webChatId,
                     profile: clientId,
-                    telegramMsgId: -1,
+                    telegramMsgId: webMsgId,
                     clientId,
                     ...(ext.utr ? { utr: ext.utr } : {}),
                     ...(txnId ? { txnId } : {}),
@@ -92798,7 +93127,7 @@ function createWebChatVerifyHandler(overrides = {}) {
                     askSince,
                 });
                 if (postMatches === null) {
-                    logger.warn(`[web-chat] post-vision servedCandidates failed client=${clientId} user=${webUserId}`);
+                    logger.warn(`[web-chat] post-vision servedCandidates failed client=${clientId} user=${webUserIdMasked}`);
                     respond(res, 200, {
                         decision: "service_unavailable",
                         unlockCall: false,
@@ -92807,28 +93136,26 @@ function createWebChatVerifyHandler(overrides = {}) {
                     return;
                 }
                 if (postMatches.length > 0) {
-                    logger.log(`[web-chat] post-vision duplicate (paymentProofs ${postMatches[0].by}) client=${clientId} user=${webUserId} utr=${maskUtr(refs[0])}`);
+                    logger.log(`[web-chat] post-vision duplicate (paymentProofs ${postMatches[0].by}) client=${clientId} user=${webUserIdMasked} utr=${maskUtr(refs[0])}`);
+                    await archiveAttempt({ outcome: "repeat", reasons: [`PROOF_DUP_${String(postMatches[0].by || "UTR").toUpperCase()}`], payee: payeeClass, paymentMs, vision, rawText, amount });
                     respond(res, 200, {
                         decision: "duplicate",
                         unlockCall: false,
+                        proofId,
                         replyText: "This payment has already been used.",
                     });
                     return;
                 }
             }
             // 4.7 Determine prior demo / paid state so upfront ₹100+ payers receive demo + paid show credits
-            const priorUser = await webChatUsers.findOne({ webUserId, clientId }, { projection: { totalPaid: 1, watchedVideos: 1 } });
             const hasPriorDemo = Boolean((priorUser?.watchedVideos && priorUser.watchedVideos.length > 0)
                 || (typeof priorUser?.totalPaid === "number" && priorUser.totalPaid > 0));
-            const creditsToAdd = !hasPriorDemo && amount >= 100 ? 2 : 1;
-            const servedService = amount >= 200 ? "full-show" : amount >= 100 ? "second-show" : "demo";
+            const creditsToAdd = !hasPriorDemo && amount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_15__.SECOND_SHOW_MIN ? 2 : 1;
+            const servedService = amount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_15__.FULL_SHOW_MIN ? "full-show" : amount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_15__.SECOND_SHOW_MIN ? "second-show" : "demo";
             // 4.8 Claim in paymentProofs first so Telegram tg-aut cannot double-credit the same receipt
-            const nowMs = deps.now();
-            const nowDate = new Date(nowMs);
             if (paymentProofs?.insert && paymentProofs?.markServed) {
-                const webMsgId = -Math.max(1, Math.floor(nowMs));
                 const proofKey = {
-                    chatId: `web:${webUserId}`,
+                    chatId: webChatId,
                     profile: clientId,
                     clientId,
                     telegramMsgId: webMsgId,
@@ -92849,7 +93176,7 @@ function createWebChatVerifyHandler(overrides = {}) {
                     createdAt: nowDate,
                 });
                 if (!inserted) {
-                    logger.warn(`[web-chat] paymentProofs.insert failed client=${clientId} user=${webUserId}`);
+                    logger.warn(`[web-chat] paymentProofs.insert failed client=${clientId} user=${webUserIdMasked}`);
                     respond(res, 200, {
                         decision: "service_unavailable",
                         unlockCall: false,
@@ -92862,16 +93189,18 @@ function createWebChatVerifyHandler(overrides = {}) {
                     ...(txnId ? { txnId } : {}),
                 });
                 if (marked === "duplicate" || marked === "already_served") {
-                    logger.log(`[web-chat] paymentProofs.markServed duplicate (${marked}) client=${clientId} user=${webUserId} utr=${maskUtr(refs[0])}`);
+                    logger.log(`[web-chat] paymentProofs.markServed duplicate (${marked}) client=${clientId} user=${webUserIdMasked} utr=${maskUtr(refs[0])}`);
+                    await archiveAttempt({ outcome: "repeat", reasons: ["MARK_SERVED_DUPLICATE"], payee: payeeClass, paymentMs, vision, rawText, amount });
                     respond(res, 200, {
                         decision: "duplicate",
                         unlockCall: false,
+                        proofId,
                         replyText: "This payment has already been used.",
                     });
                     return;
                 }
                 if (marked !== "served") {
-                    logger.warn(`[web-chat] paymentProofs.markServed failed (${marked}) client=${clientId} user=${webUserId}`);
+                    logger.warn(`[web-chat] paymentProofs.markServed failed (${marked}) client=${clientId} user=${webUserIdMasked}`);
                     respond(res, 200, {
                         decision: "service_unavailable",
                         unlockCall: false,
@@ -92886,6 +93215,7 @@ function createWebChatVerifyHandler(overrides = {}) {
                 updated = await webChatUsers.findOneAndUpdate({
                     webUserId,
                     clientId,
+                    blocked: { $ne: true },
                     paidUtrs: { $nin: refs },
                     paidImageHashes: { $ne: fp.sha256 },
                 }, {
@@ -92896,6 +93226,7 @@ function createWebChatVerifyHandler(overrides = {}) {
                         paidImageHashes: fp.sha256,
                     },
                     $set: {
+                        webChatId,
                         stage: "paid",
                         lastPaidAt: nowDate,
                         lastSeenAt: nowDate,
@@ -92910,10 +93241,11 @@ function createWebChatVerifyHandler(overrides = {}) {
             }
             catch (err) {
                 if (err?.code === 11000) {
-                    logger.log(`[web-chat] atomic credit 11000 duplicate client=${clientId} user=${webUserId} utr=${maskUtr(refs[0])}`);
+                    logger.log(`[web-chat] atomic credit 11000 duplicate client=${clientId} user=${webUserIdMasked} utr=${maskUtr(refs[0])}`);
                     respond(res, 200, {
                         decision: "duplicate",
                         unlockCall: false,
+                        proofId,
                         replyText: "This payment has already been used.",
                     });
                     return;
@@ -92921,9 +93253,11 @@ function createWebChatVerifyHandler(overrides = {}) {
                 throw err;
             }
             if (!updated) {
+                logger.log(`[web-chat] atomic credit no-match duplicate client=${clientId} user=${webUserIdMasked} utr=${maskUtr(refs[0])}`);
                 respond(res, 200, {
                     decision: "duplicate",
                     unlockCall: false,
+                    proofId,
                     replyText: "This payment has already been used.",
                 });
                 return;
@@ -92931,10 +93265,40 @@ function createWebChatVerifyHandler(overrides = {}) {
             const utrMasked = maskUtr(refs[0]);
             const totalPaid = typeof updated.totalPaid === "number" ? updated.totalPaid : amount;
             const highestPaid = typeof updated.highestPaid === "number" ? updated.highestPaid : amount;
-            const callCredits = typeof updated.callCredits === "number" ? updated.callCredits : 1;
-            logger.log(`[web-chat] accepted client=${clientId} user=${webUserId} amount=${amount} utr=${utrMasked} totalPaid=${totalPaid} callCredits=${callCredits}`);
+            const callCredits = typeof updated.callCredits === "number" ? updated.callCredits : creditsToAdd;
+            await archiveAttempt({
+                outcome: "credited",
+                reasons: ["WEB_CHAT_VERIFIED"],
+                payee: payeeClass,
+                paymentMs,
+                vision,
+                rawText,
+                amount,
+            });
+            emitClientUpdatePhoto({
+                title: "Web Chat Payment Received",
+                fields: [
+                    { label: "Web User", value: webUserIdMasked, code: false },
+                    { label: "Amount", value: `₹${amount}`, code: false },
+                    { label: "Total Paid", value: `₹${totalPaid}`, code: false },
+                    { label: "Tier", value: servedService, code: false },
+                    { label: "Credits", value: callCredits, code: false },
+                    { label: "UTR", value: utrMasked, code: false },
+                    { label: "Proof", value: proofId ?? "-", code: false },
+                ],
+            });
+            emitDisabledByDefaultAlert({
+                clientId,
+                webUserIdMasked,
+                decision: "accepted",
+                proofId,
+                amount,
+                utrMasked,
+            });
+            logger.log(`[web-chat] accepted client=${clientId} user=${webUserIdMasked} proofId=${proofId ?? "none"} amount=${amount} utr=${utrMasked} totalPaid=${totalPaid} callCredits=${callCredits}`);
             respond(res, 200, {
                 decision: "accepted",
+                proofId,
                 amount,
                 utrMasked,
                 totalPaid,
@@ -92945,7 +93309,7 @@ function createWebChatVerifyHandler(overrides = {}) {
             });
         }
         catch (err) {
-            logger.error(`[web-chat] verify-payment error client=${clientId} user=${webUserId}`, err);
+            logger.error(`[web-chat] verify-payment error client=${clientId} user=${maskUtr(webUserId)}`, err);
             respond(res, 200, {
                 decision: "service_unavailable",
                 unlockCall: false,
@@ -110807,18 +111171,19 @@ const MAX_OCR_FIELD_CHARS = 80;
 const CODE = /^[A-Z0-9_]{1,40}$/;
 const CLIENT_ID = /^[A-Za-z0-9_.]{1,64}$/;
 const DIGITS = /^\d{1,20}$/;
+const CHAT_ID = /^(?:\d{1,20}|web_[A-Za-z0-9_]{1,64})$/;
 /** `<clientId>-<chatId>-<telegramMsgId>`; null when a part is not safe to use in a file name / URL. */
 function proofIdOf(clientId, chatId, msgId) {
     const c = String(clientId ?? '').trim();
     const ch = String(chatId ?? '').trim();
     const m = String(Math.trunc(Number(msgId)));
-    if (!CLIENT_ID.test(c) || !DIGITS.test(ch) || !DIGITS.test(m) || Number(m) <= 0)
+    if (!CLIENT_ID.test(c) || !CHAT_ID.test(ch) || !DIGITS.test(m) || Number(m) <= 0)
         return null;
     return `${c}-${ch}-${m}`;
 }
-/** Inverse of proofIdOf. The last two dash-separated parts are the numbers, so a clientId may not contain '-'. */
+/** Inverse of proofIdOf. Supports numeric Telegram chatIds and filename-safe `web_<id>` web-chat IDs. */
 function parseProofId(proofId) {
-    const m = /^([A-Za-z0-9_.]{1,64})-(\d{1,20})-(\d{1,20})$/.exec(String(proofId ?? ''));
+    const m = /^([A-Za-z0-9_.]{1,64})-((?:\d{1,20}|web_[A-Za-z0-9_]{1,64}))-(\d{1,20})$/.exec(String(proofId ?? ''));
     if (!m || m[1] === '.' || m[1] === '..')
         return null;
     const msgId = Number(m[3]);
