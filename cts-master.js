@@ -36134,7 +36134,7 @@ var __param = (this && this.__param) || function (paramIndex, decorator) {
 };
 var FakePaymentService_1;
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.FakePaymentService = exports.DEFAULT_BY = exports.CHAT_ID_RE = void 0;
+exports.FakePaymentService = exports.DEFAULT_BY = exports.WEB_CHAT_ID_RE = exports.CHAT_ID_RE = void 0;
 const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
 const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
 const mongoose_2 = __webpack_require__(/*! mongoose */ "mongoose");
@@ -36146,6 +36146,7 @@ const redact_secrets_1 = __webpack_require__(/*! ../../utils/redact-secrets */ "
 const payment_proofs_service_1 = __webpack_require__(/*! ../payment-proofs/payment-proofs.service */ "./src/components/payment-proofs/payment-proofs.service.ts");
 const payment_proofs_classify_1 = __webpack_require__(/*! ../payment-proofs/payment-proofs.classify */ "./src/components/payment-proofs/payment-proofs.classify.ts");
 exports.CHAT_ID_RE = /^-?\d{3,20}$/;
+exports.WEB_CHAT_ID_RE = /^web_[A-Za-z0-9_]{1,64}$/;
 const MAX_REASON = 300;
 const MAX_BY = 60;
 exports.DEFAULT_BY = 'tg-chats';
@@ -36183,10 +36184,18 @@ let FakePaymentService = FakePaymentService_1 = class FakePaymentService {
         return `****${chatId.slice(-4)}`;
     }
     chatIdOrThrow(chatId) {
-        const id = typeof chatId === 'string' ? chatId.trim() : '';
-        if (!exports.CHAT_ID_RE.test(id))
-            throw new common_1.BadRequestException('chatId must be a numeric Telegram chat id');
+        const id = typeof chatId === 'number' && Number.isSafeInteger(chatId)
+            ? String(chatId)
+            : typeof chatId === 'string'
+                ? chatId.trim()
+                : '';
+        if (!exports.CHAT_ID_RE.test(id) && !exports.WEB_CHAT_ID_RE.test(id)) {
+            throw new common_1.BadRequestException('chatId must be a numeric Telegram chat id or web_<id>');
+        }
         return id;
+    }
+    isWebChatId(chatId) {
+        return exports.WEB_CHAT_ID_RE.test(chatId);
     }
     async rows(chatId) {
         return this.userDataModel.find({ chatId }, ROW_PROJECTION).lean().exec();
@@ -36215,6 +36224,31 @@ let FakePaymentService = FakePaymentService_1 = class FakePaymentService {
     }
     async status(rawChatId) {
         const chatId = this.chatIdOrThrow(rawChatId);
+        if (this.isWebChatId(chatId)) {
+            const webDocs = typeof this.userDataModel.db?.collection === 'function'
+                ? await this.userDataModel.db.collection('webChatUsers').find({ webChatId: chatId }).toArray()
+                : [];
+            const markedRows = webDocs.filter((d) => d.blocked === true);
+            return {
+                chatId,
+                marked: markedRows.length > 0,
+                mongo: {
+                    rows: webDocs.length,
+                    markedRows: markedRows.length,
+                    personas: webDocs.map((d) => ({
+                        profile: String(d.clientId ?? 'web'),
+                        clientId: d.clientId ? String(d.clientId) : null,
+                        payAmount: Number(d.totalPaid) || 0,
+                        canReply: d.blocked ? 0 : 1,
+                        cheatCount: Number(d.fakeAttempts) || 0,
+                        fakePaymentAt: d.blocked ? (d.blockedAt ?? d.updatedAt ?? null) : null,
+                        fakePaymentBy: d.blocked && d.blockedBy ? String(d.blockedBy) : null,
+                        fakePaymentReason: d.blocked && d.blockedReason ? String(d.blockedReason) : null,
+                    })),
+                },
+                postgres: { error: null, payments: null },
+            };
+        }
         const rows = await this.rows(chatId);
         const pay = await this.pgCall(`SELECT count(*)::int AS payments, coalesce(sum(o.amount), 0)::bigint AS amount,
                     count(*) FILTER (WHERE p.is_fake)::int AS fake_payments,
@@ -36268,6 +36302,39 @@ let FakePaymentService = FakePaymentService_1 = class FakePaymentService {
         if (!reason)
             throw new common_1.BadRequestException('reason is required');
         const proofIds = this.proofIdsOrThrow(chatId, body.proofIds);
+        if (this.isWebChatId(chatId)) {
+            const now = new Date();
+            let matched = 0;
+            let newlyMarked = 0;
+            if (typeof this.userDataModel.db?.collection === 'function') {
+                const col = this.userDataModel.db.collection('webChatUsers');
+                const existing = await col.find({ webChatId: chatId }, { projection: { _id: 1, blocked: 1 } }).toArray();
+                matched = existing.length;
+                newlyMarked = existing.filter((d) => d.blocked !== true).length;
+                await col.updateMany({ webChatId: chatId }, {
+                    $set: {
+                        blocked: true,
+                        blockedBy: by,
+                        blockedReason: reason,
+                        blockedAt: now,
+                        lastSeenAt: now,
+                    },
+                    $push: {
+                        auditLog: {
+                            $each: [{ action: 'block', at: now, operator: by, reason }],
+                            $slice: -20,
+                        },
+                    },
+                });
+            }
+            await this.paymentProofs?.chatChanged(chatId);
+            return {
+                chatId,
+                marked: true,
+                mongo: { rows: matched, newlyMarked },
+                postgres: { markedNow: 0, payments: 0, amountMarked: 0, payerDays: 0, payerDaysSkipped: 0 },
+            };
+        }
         const rows = await this.rows(chatId);
         const now = new Date();
         const ops = rows.map((r) => r.fakePaymentAt == null
@@ -36322,6 +36389,36 @@ let FakePaymentService = FakePaymentService_1 = class FakePaymentService {
         const by = clean(body.by, MAX_BY) || exports.DEFAULT_BY;
         const reason = clean(body.reason, MAX_REASON);
         const now = new Date();
+        if (this.isWebChatId(chatId)) {
+            let rowsUnmarked = 0;
+            if (typeof this.userDataModel.db?.collection === 'function') {
+                const col = this.userDataModel.db.collection('webChatUsers');
+                const res = await col.updateMany({ webChatId: chatId, blocked: true }, {
+                    $set: {
+                        blocked: false,
+                        fakeAttempts: 0,
+                        unblockedAt: now,
+                        unblockedBy: by,
+                        lastSeenAt: now,
+                    },
+                    $unset: { blockedReason: '', blockedAt: '', blockedBy: '' },
+                    $push: {
+                        auditLog: {
+                            $each: [{ action: 'unblock', at: now, operator: by, reason: reason || 'not fake' }],
+                            $slice: -20,
+                        },
+                    },
+                });
+                rowsUnmarked = res?.modifiedCount ?? 0;
+            }
+            await this.paymentProofs?.chatChanged(chatId);
+            return {
+                chatId,
+                marked: false,
+                mongo: { rowsUnmarked },
+                postgres: { unmarkedNow: 0, amountRestored: 0, payerDays: 0 },
+            };
+        }
         const rows = (await this.rows(chatId)).filter((r) => r.fakePaymentAt != null);
         const ops = rows.map((r) => {
             const history = [];
@@ -36376,6 +36473,16 @@ let FakePaymentService = FakePaymentService_1 = class FakePaymentService {
         const chatId = this.chatIdOrThrow(rawChatId);
         const by = clean(body.by, MAX_BY) || exports.DEFAULT_BY;
         const reason = clean(body.reason, MAX_REASON);
+        if (this.isWebChatId(chatId)) {
+            const res = await this.unmark(chatId, { by, reason });
+            return {
+                ...res,
+                source: res.mongo.rowsUnmarked > 0 ? 'operator_mark' : 'none',
+                changed: res.mongo.rowsUnmarked > 0,
+                rowsUnmuted: res.mongo.rowsUnmarked,
+                asksClosed: [],
+            };
+        }
         const rows = await this.rows(chatId);
         if (rows.some((r) => r.fakePaymentAt != null)) {
             const res = await this.unmark(chatId, { by, reason });
@@ -47761,9 +47868,9 @@ function moneyCredited(p) {
     return typeof p.creditAmount === 'number' && p.creditAmount > 0;
 }
 function parseProofId(proofId) {
-    if (typeof proofId !== 'string' || proofId.length > 120)
+    if (typeof proofId !== 'string' || proofId.length > 160)
         return null;
-    const m = /^([A-Za-z0-9_.]+?)-(-?\d{1,20})-(\d{1,12})$/.exec(proofId.trim());
+    const m = /^([A-Za-z0-9_.]+?)-((?:-?\d{1,20}|web_[A-Za-z0-9_]{1,64}))-(\d{1,12})$/.exec(proofId.trim());
     if (!m)
         return null;
     return { clientId: m[1], chatId: m[2], telegramMsgId: Number(m[3]) };
@@ -48503,7 +48610,7 @@ let PaymentProofsService = PaymentProofsService_1 = class PaymentProofsService {
         }
         let chat;
         if (q.chat !== undefined && q.chat !== '') {
-            if (!/^-?\d{1,20}$/.test(String(q.chat)))
+            if (!/^(?:-?\d{1,20}|web_[A-Za-z0-9_]{1,64})$/.test(String(q.chat)))
                 throw new common_1.BadRequestException('chat must be a chatId');
             chat = String(q.chat);
         }
@@ -48657,7 +48764,13 @@ let PaymentProofsService = PaymentProofsService_1 = class PaymentProofsService {
         const truncated = rows.length > exports.MAX_WINDOW_ROWS;
         if (truncated)
             rows.length = exports.MAX_WINDOW_ROWS;
-        const markedIds = (await this.userDataModel.distinct('chatId', { fakePaymentAt: { $ne: null } }).exec()).map(String);
+        const tgMarkedIds = (await this.userDataModel.distinct('chatId', { fakePaymentAt: { $ne: null } }).exec()).map(String);
+        let webMarkedIds = [];
+        if (typeof this.userDataModel.db?.collection === 'function') {
+            const rawWeb = await this.userDataModel.db.collection('webChatUsers').distinct('webChatId', { blocked: true, webChatId: { $exists: true, $ne: null } });
+            webMarkedIds = Array.isArray(rawWeb) ? rawWeb.filter((v) => typeof v === 'string' && v.length > 0) : [];
+        }
+        const markedIds = [...tgMarkedIds, ...webMarkedIds];
         const chats = await this.chatInfo([...new Set([...rows.map((row) => String(row.chatId)), ...markedIds])]);
         return this.derive({ loadedAt: now, rows, truncated, chats });
     }
@@ -48751,6 +48864,43 @@ let PaymentProofsService = PaymentProofsService_1 = class PaymentProofsService {
                         e.fakePaymentAt = at;
                 }
             }
+            const webIds = chunk.filter((id) => /^web_[A-Za-z0-9_]{1,64}$/.test(id));
+            if (webIds.length > 0 && typeof this.proofModel.db?.collection === 'function') {
+                const webDocs = await this.proofModel.db.collection('webChatUsers')
+                    .find({ webChatId: { $in: webIds } }, { projection: { webChatId: 1, clientId: 1, blocked: 1, blockedAt: 1, blockedBy: 1, blockedReason: 1, updatedAt: 1, totalPaid: 1, highestPaid: 1 } })
+                    .toArray();
+                for (const w of webDocs) {
+                    const key = String(w.webChatId || '');
+                    if (!key)
+                        continue;
+                    const profile = String(w.clientId || 'web');
+                    const blockedAt = w.blocked ? (w.blockedAt ?? w.updatedAt ?? new Date()) : null;
+                    const synthetic = {
+                        chatId: key,
+                        profile,
+                        clientId: profile,
+                        username: null,
+                        name: `Web · ****${key.slice(-4)}`,
+                        canReply: w.blocked ? 0 : 1,
+                        payAmount: Number(w.totalPaid) || 0,
+                        fakePaymentAt: blockedAt,
+                        fakePaymentBy: w.blockedBy ? String(w.blockedBy) : null,
+                        fakePaymentReason: w.blockedReason ? String(w.blockedReason) : null,
+                    };
+                    let e = out.get(key);
+                    if (!e) {
+                        e = { rows: new Map(), marked: false, fakePaymentAt: null };
+                        out.set(key, e);
+                    }
+                    e.rows.set(profile, synthetic);
+                    if (blockedAt) {
+                        e.marked = true;
+                        const at = new Date(blockedAt);
+                        if (!e.fakePaymentAt || at < e.fakePaymentAt)
+                            e.fakePaymentAt = at;
+                    }
+                }
+            }
         }
         return out;
     }
@@ -48800,7 +48950,7 @@ let PaymentProofsService = PaymentProofsService_1 = class PaymentProofsService {
     }
     async stampChat(chatId, body, now = new Date()) {
         const id = String(chatId ?? '').trim();
-        if (!/^-?\d{1,20}$/.test(id))
+        if (!/^(?:-?\d{1,20}|web_[A-Za-z0-9_]{1,64})$/.test(id))
             throw new common_1.BadRequestException('chatId must be a chatId');
         const decision = body?.decision;
         if (!payment_proof_schema_1.REVIEW_DECISIONS.includes(decision) || decision === 'past')
@@ -49456,6 +49606,12 @@ let PaymentUncreditService = PaymentUncreditService_1 = class PaymentUncreditSer
     get proofs() { return this.proofModel.collection; }
     get users() { return this.userDataModel.collection; }
     get stats2() { return this.userDataModel.db.collection('stats2'); }
+    get webUsers() {
+        return typeof this.userDataModel.db?.collection === 'function'
+            ? this.userDataModel.db.collection('webChatUsers')
+            : null;
+    }
+    isWebChatId(chatId) { return /^web_[A-Za-z0-9_]{1,64}$/.test(chatId); }
     async pgCall(sql, params) {
         let failure;
         const rows = await this.pg.query(sql, params, (e) => { failure = e; });
@@ -49502,6 +49658,10 @@ let PaymentUncreditService = PaymentUncreditService_1 = class PaymentUncreditSer
         await this.proofs.updateOne({ _id: id }, { $unset: Object.fromEntries(keys.map((k) => [k, ''])) });
     }
     async chatMarked(chatId) {
+        if (this.isWebChatId(chatId)) {
+            const col = this.webUsers;
+            return col ? !!(await col.findOne({ webChatId: chatId, blocked: true }, { projection: { _id: 1 } })) : false;
+        }
         return !!(await this.users.findOne({ chatId, fakePaymentAt: { $ne: null } }, { projection: { _id: 1 } }));
     }
     async uncredit(rawProofId, body = {}, nowMs = Date.now()) {
@@ -49524,12 +49684,13 @@ let PaymentUncreditService = PaymentUncreditService_1 = class PaymentUncreditSer
         if (proof.uncredited?.state === 'pending' && nowMs - new Date(proof.uncredited.at).getTime() < exports.PENDING_STALE_MS) {
             throw new common_1.ConflictException({ code: 'uncredit_in_progress', message: 'another Uncredit of this payment is running' });
         }
-        if (!this.pg.isEnabled())
+        const isWeb = this.isWebChatId(proof.chatId);
+        if (!isWeb && !this.pg.isEnabled())
             throw new common_1.ServiceUnavailableException('analytics Postgres is not configured (ANALYTICS_DB_URL)');
         if (await this.chatMarked(proof.chatId)) {
             throw new common_1.ConflictException({ code: 'fake_marked', message: 'the chat is marked fake: no payment of it counts already' });
         }
-        const user = await this.users.findOne({ chatId: proof.chatId, profile: proof.profile });
+        const user = isWeb ? null : await this.users.findOne({ chatId: proof.chatId, profile: proof.profile });
         const live = user ? (0, uncredit_plan_1.liveCall)(user.callProgress, nowMs) : null;
         if (live && !force) {
             throw new common_1.ConflictException({
@@ -49554,42 +49715,59 @@ let PaymentUncreditService = PaymentUncreditService_1 = class PaymentUncreditSer
         let failedAt = null;
         let failure = '';
         try {
-            if (!journal.undo.pg) {
-                const voidReason = note ? `${reason}: ${note}` : reason;
-                const pg = await this.pgCall(`SELECT status, payment_id::text AS payment_id, amount, day::text AS day, payers_taken, payers_mobile
-                       FROM payment_void($1, $2, $3, $4, $5::integer, $6::timestamptz, $7, $8)`, [proofId, proof.chatId, proof.clientId, proof.profile, A, new Date(proof.servedAt).toISOString(), voidReason, by]);
-                if (!pg.row)
-                    throw new StepError('postgres', pg.error ?? 'no row');
-                this.logger.warn(`[payment-void] ${pg.row.status} client ${proof.clientId} chat ****${String(proof.chatId).slice(-4)} msg ${proof.telegramMsgId} ₹${A} payment ${pg.row.payment_id ?? '-'} payers_taken=${!!pg.row.payers_taken}`);
-                if (pg.row.status === 'fake_marked') {
-                    await this.release(proof._id, journal);
-                    throw new common_1.ConflictException({ code: 'fake_marked', message: 'the chat is marked fake in Postgres: no payment of it counts already' });
+            if (isWeb) {
+                if (!journal.undo.pg) {
+                    journal.undo.pg = { status: 'no_row', linked: false, paymentId: null, day: null, payersTaken: false };
+                    await this.setJournal(proof._id, { 'uncredited.undo.pg': journal.undo.pg });
                 }
-                if (pg.row.status === 'ambiguous') {
-                    await this.release(proof._id, journal);
-                    throw new common_1.ConflictException({ code: 'ambiguous_match', message: 'more than one revenue row matches this payment (same chat, amount and minute): not uncredited; fix it by hand' });
+                if (!journal.undo.stats2) {
+                    journal.undo.stats2 = { result: 'unchanged' };
+                    await this.setJournal(proof._id, { 'uncredited.undo.stats2': journal.undo.stats2 });
                 }
-                if (pg.row.status === 'already' && !resumed) {
-                    await this.release(proof._id, journal);
-                    throw new common_1.ConflictException({ code: 'already_voided', message: 'the revenue row of this payment is already voided outside tg-chats: not changed' });
+                if (!journal.undo.webUser) {
+                    journal.undo.webUser = await this.webUserVoid(proof, A, by, note ? `${reason}: ${note}` : reason, new Date(nowMs))
+                        .catch((e) => { throw new StepError('userData', e.message); });
+                    await this.setJournal(proof._id, { 'uncredited.undo.webUser': journal.undo.webUser });
                 }
-                if (pg.row.status === 'no_row' && nowMs - new Date(proof.servedAt).getTime() < exports.PG_ROW_GRACE_MS) {
-                    await this.release(proof._id, journal);
-                    throw new common_1.ConflictException({ code: 'pg_row_pending', message: 'the payment is not in Postgres yet (sink flush); try again in a few minutes' });
-                }
-                journal.undo.pg = {
-                    status: pg.row.status, linked: pg.row.status !== 'no_row', paymentId: pg.row.payment_id,
-                    day: pg.row.day, payersTaken: !!pg.row.payers_taken,
-                };
-                await this.setJournal(proof._id, { 'uncredited.undo.pg': journal.undo.pg });
             }
-            if (!journal.undo.stats2) {
-                journal.undo.stats2 = await this.stats2Void(proof, journal.undo.pg, A).catch((e) => { throw new StepError('stats2', e.message); });
-                await this.setJournal(proof._id, { 'uncredited.undo.stats2': journal.undo.stats2 });
-            }
-            if (!journal.undo.userData) {
-                journal.undo.userData = await this.userDataVoid(proof, A, live && force).catch((e) => { throw new StepError('userData', e.message); });
-                await this.setJournal(proof._id, { 'uncredited.undo.userData': journal.undo.userData });
+            else {
+                if (!journal.undo.pg) {
+                    const voidReason = note ? `${reason}: ${note}` : reason;
+                    const pg = await this.pgCall(`SELECT status, payment_id::text AS payment_id, amount, day::text AS day, payers_taken, payers_mobile
+                           FROM payment_void($1, $2, $3, $4, $5::integer, $6::timestamptz, $7, $8)`, [proofId, proof.chatId, proof.clientId, proof.profile, A, new Date(proof.servedAt).toISOString(), voidReason, by]);
+                    if (!pg.row)
+                        throw new StepError('postgres', pg.error ?? 'no row');
+                    this.logger.warn(`[payment-void] ${pg.row.status} client ${proof.clientId} chat ****${String(proof.chatId).slice(-4)} msg ${proof.telegramMsgId} ₹${A} payment ${pg.row.payment_id ?? '-'} payers_taken=${!!pg.row.payers_taken}`);
+                    if (pg.row.status === 'fake_marked') {
+                        await this.release(proof._id, journal);
+                        throw new common_1.ConflictException({ code: 'fake_marked', message: 'the chat is marked fake in Postgres: no payment of it counts already' });
+                    }
+                    if (pg.row.status === 'ambiguous') {
+                        await this.release(proof._id, journal);
+                        throw new common_1.ConflictException({ code: 'ambiguous_match', message: 'more than one revenue row matches this payment (same chat, amount and minute): not uncredited; fix it by hand' });
+                    }
+                    if (pg.row.status === 'already' && !resumed) {
+                        await this.release(proof._id, journal);
+                        throw new common_1.ConflictException({ code: 'already_voided', message: 'the revenue row of this payment is already voided outside tg-chats: not changed' });
+                    }
+                    if (pg.row.status === 'no_row' && nowMs - new Date(proof.servedAt).getTime() < exports.PG_ROW_GRACE_MS) {
+                        await this.release(proof._id, journal);
+                        throw new common_1.ConflictException({ code: 'pg_row_pending', message: 'the payment is not in Postgres yet (sink flush); try again in a few minutes' });
+                    }
+                    journal.undo.pg = {
+                        status: pg.row.status, linked: pg.row.status !== 'no_row', paymentId: pg.row.payment_id,
+                        day: pg.row.day, payersTaken: !!pg.row.payers_taken,
+                    };
+                    await this.setJournal(proof._id, { 'uncredited.undo.pg': journal.undo.pg });
+                }
+                if (!journal.undo.stats2) {
+                    journal.undo.stats2 = await this.stats2Void(proof, journal.undo.pg, A).catch((e) => { throw new StepError('stats2', e.message); });
+                    await this.setJournal(proof._id, { 'uncredited.undo.stats2': journal.undo.stats2 });
+                }
+                if (!journal.undo.userData) {
+                    journal.undo.userData = await this.userDataVoid(proof, A, live && force).catch((e) => { throw new StepError('userData', e.message); });
+                    await this.setJournal(proof._id, { 'uncredited.undo.userData': journal.undo.userData });
+                }
             }
             const done = await this.proofs.updateOne({ _id: proof._id, 'uncredited.state': 'pending' }, { $set: { 'uncredited.state': 'done', review: { decision: 'fake', at: new Date(nowMs) } } }).catch((e) => { throw new StepError('proof', e.message); });
             if (!done.matchedCount)
@@ -49680,11 +49858,42 @@ let PaymentUncreditService = PaymentUncreditService_1 = class PaymentUncreditSer
     answerOf(j) {
         const pg = j.undo.pg;
         const ud = j.undo.userData;
+        const wu = j.undo.webUser;
         return {
             postgres: { status: pg?.status ?? null, paymentId: pg?.paymentId ?? null, linked: !!pg?.linked, payersTaken: !!pg?.payersTaken, day: pg?.day ?? null },
             stats2: j.undo.stats2?.result ?? 'unchanged',
-            userData: { status: ud?.status ?? 'unchanged', set: ud?.after ?? {}, inc: ud?.inc ?? {} },
+            userData: wu
+                ? { status: wu.status, set: {}, inc: { totalPaid: -wu.deltaPaid, callCredits: -wu.deltaCredits } }
+                : { status: ud?.status ?? 'unchanged', set: ud?.after ?? {}, inc: ud?.inc ?? {} },
         };
+    }
+    async webUserVoid(proof, A, by, reason, now) {
+        const col = this.webUsers;
+        if (!col)
+            return { status: 'missing', deltaPaid: 0, deltaCredits: 0 };
+        const clientId = String(proof.clientId || '').toLowerCase();
+        const doc = await col.findOne({ webChatId: proof.chatId, clientId });
+        if (!doc)
+            return { status: 'missing', deltaPaid: 0, deltaCredits: 0 };
+        const curPaid = Math.max(0, Number(doc.totalPaid) || 0);
+        const curCredits = Math.max(0, Number(doc.callCredits) || 0);
+        const creditsToRevoke = A >= 100 ? 2 : 1;
+        const deltaPaid = Math.min(curPaid, A);
+        const deltaCredits = Math.min(curCredits, creditsToRevoke);
+        if (deltaPaid === 0 && deltaCredits === 0)
+            return { status: 'unchanged', docId: doc._id, deltaPaid: 0, deltaCredits: 0 };
+        const r = await col.updateOne({ _id: doc._id, totalPaid: doc.totalPaid, callCredits: doc.callCredits }, {
+            $set: { totalPaid: curPaid - deltaPaid, callCredits: curCredits - deltaCredits, lastSeenAt: now },
+            $push: {
+                auditLog: {
+                    $each: [{ action: 'uncredit', at: now, operator: by, reason, deltaCredits: -deltaCredits, deltaAmount: -deltaPaid }],
+                    $slice: -20,
+                },
+            },
+        });
+        if (!r.matchedCount)
+            throw new Error('webChatUsers changed during the uncredit');
+        return { status: 'applied', docId: doc._id, deltaPaid, deltaCredits };
     }
     async release(id, journal) {
         await this.proofs.updateOne({ _id: id, 'uncredited.at': journal.at }, { $unset: { uncredited: '' } });
@@ -49736,6 +49945,29 @@ let PaymentUncreditService = PaymentUncreditService_1 = class PaymentUncreditSer
     }
     async undoSteps(id, journal, chatId, proofId) {
         const out = {};
+        const wu = journal.undo.webUser;
+        if (wu) {
+            if (wu.status === 'applied' && wu.docId) {
+                const col = this.webUsers;
+                if (col) {
+                    const r = await col.updateOne({ _id: wu.docId }, {
+                        $inc: { totalPaid: wu.deltaPaid, callCredits: wu.deltaCredits },
+                        $set: { lastSeenAt: new Date() },
+                    });
+                    out.userData = r.matchedCount
+                        ? { status: 'restored', restored: ['totalPaid', 'callCredits'], skipped: [] }
+                        : { status: 'missing', restored: [], skipped: [] };
+                }
+                else {
+                    out.userData = { status: 'missing', restored: [], skipped: [] };
+                }
+            }
+            else {
+                out.userData = { status: wu.status, restored: [], skipped: [] };
+            }
+            await this.unsetJournal(id, ['uncredited.undo.webUser']);
+            delete journal.undo.webUser;
+        }
         const ud = journal.undo.userData;
         if (ud) {
             if (ud.status === 'applied') {
@@ -68482,6 +68714,10 @@ __decorate([
     __metadata("design:type", String)
 ], WebChatUser.prototype, "webUserId", void 0);
 __decorate([
+    (0, mongoose_1.Prop)({ trim: true }),
+    __metadata("design:type", String)
+], WebChatUser.prototype, "webChatId", void 0);
+__decorate([
     (0, mongoose_1.Prop)({ required: true, trim: true, lowercase: true }),
     __metadata("design:type", String)
 ], WebChatUser.prototype, "clientId", void 0);
@@ -68505,6 +68741,38 @@ __decorate([
     (0, mongoose_1.Prop)({ type: [Number], default: [] }),
     __metadata("design:type", Array)
 ], WebChatUser.prototype, "watchedVideos", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ default: false }),
+    __metadata("design:type", Boolean)
+], WebChatUser.prototype, "blocked", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ trim: true }),
+    __metadata("design:type", String)
+], WebChatUser.prototype, "blockedReason", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ type: Date }),
+    __metadata("design:type", Date)
+], WebChatUser.prototype, "blockedAt", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ trim: true }),
+    __metadata("design:type", String)
+], WebChatUser.prototype, "blockedBy", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ type: Date }),
+    __metadata("design:type", Date)
+], WebChatUser.prototype, "unblockedAt", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ trim: true }),
+    __metadata("design:type", String)
+], WebChatUser.prototype, "unblockedBy", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ default: 0 }),
+    __metadata("design:type", Number)
+], WebChatUser.prototype, "fakeAttempts", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ type: [Object], default: [] }),
+    __metadata("design:type", Array)
+], WebChatUser.prototype, "auditLog", void 0);
 __decorate([
     (0, mongoose_1.Prop)({ trim: true }),
     __metadata("design:type", String)
@@ -68530,6 +68798,7 @@ exports.WebChatUser = WebChatUser = __decorate([
 ], WebChatUser);
 exports.WebChatUserSchema = mongoose_1.SchemaFactory.createForClass(WebChatUser);
 exports.WebChatUserSchema.index({ webUserId: 1, clientId: 1 }, { unique: true });
+exports.WebChatUserSchema.index({ webChatId: 1 }, { sparse: true });
 exports.WebChatUserSchema.index({ paidUtrs: 1 }, { unique: true, sparse: true });
 exports.WebChatUserSchema.index({ paidImageHashes: 1 }, { unique: true, sparse: true });
 
@@ -68573,6 +68842,15 @@ let WebChatController = class WebChatController {
     consumeCredit(body) {
         return this.webChatService.consumeCredit(body);
     }
+    blockUser(body) {
+        return this.webChatService.blockUser(body);
+    }
+    unblockUser(body) {
+        return this.webChatService.unblockUser(body);
+    }
+    uncreditUser(body) {
+        return this.webChatService.uncreditUser(body);
+    }
 };
 exports.WebChatController = WebChatController;
 __decorate([
@@ -68600,6 +68878,30 @@ __decorate([
     __metadata("design:paramtypes", [Object]),
     __metadata("design:returntype", void 0)
 ], WebChatController.prototype, "consumeCredit", null);
+__decorate([
+    (0, common_1.Post)('block'),
+    (0, swagger_1.ApiOperation)({ summary: 'Operator: block a web-chat user with auditable reason (API key required)' }),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", void 0)
+], WebChatController.prototype, "blockUser", null);
+__decorate([
+    (0, common_1.Post)('unblock'),
+    (0, swagger_1.ApiOperation)({ summary: 'Operator: unblock a web-chat user with auditable reason (API key required)' }),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", void 0)
+], WebChatController.prototype, "unblockUser", null);
+__decorate([
+    (0, common_1.Post)('uncredit'),
+    (0, swagger_1.ApiOperation)({ summary: 'Operator: revoke web-chat credits/amount with auditable recovery (API key required)' }),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", void 0)
+], WebChatController.prototype, "uncreditUser", null);
 exports.WebChatController = WebChatController = __decorate([
     (0, swagger_1.ApiTags)('WebChat'),
     (0, common_1.Controller)('web-chat'),
@@ -68626,6 +68928,7 @@ Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.WebChatModule = void 0;
 const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
 const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
+const payment_proofs_module_1 = __webpack_require__(/*! ../payment-proofs/payment-proofs.module */ "./src/components/payment-proofs/payment-proofs.module.ts");
 const web_chat_user_schema_1 = __webpack_require__(/*! ./schemas/web-chat-user.schema */ "./src/components/web-chat/schemas/web-chat-user.schema.ts");
 const web_chat_controller_1 = __webpack_require__(/*! ./web-chat.controller */ "./src/components/web-chat/web-chat.controller.ts");
 const web_chat_service_1 = __webpack_require__(/*! ./web-chat.service */ "./src/components/web-chat/web-chat.service.ts");
@@ -68635,6 +68938,7 @@ exports.WebChatModule = WebChatModule;
 exports.WebChatModule = WebChatModule = __decorate([
     (0, common_1.Module)({
         imports: [
+            payment_proofs_module_1.PaymentProofsModule,
             mongoose_1.MongooseModule.forFeature([
                 { name: web_chat_user_schema_1.WebChatUser.name, schema: web_chat_user_schema_1.WebChatUserSchema },
             ]),
@@ -68669,13 +68973,19 @@ var __param = (this && this.__param) || function (paramIndex, decorator) {
 };
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.WebChatService = void 0;
+exports.webChatIdOf = webChatIdOf;
 const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
 const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
 const mongoose_2 = __webpack_require__(/*! mongoose */ "mongoose");
+const payment_proofs_service_1 = __webpack_require__(/*! ../payment-proofs/payment-proofs.service */ "./src/components/payment-proofs/payment-proofs.service.ts");
 const web_chat_user_schema_1 = __webpack_require__(/*! ./schemas/web-chat-user.schema */ "./src/components/web-chat/schemas/web-chat-user.schema.ts");
+function webChatIdOf(webUserId) {
+    return `web_${webUserId.replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 48)}`;
+}
 let WebChatService = class WebChatService {
-    constructor(webChatUserModel) {
+    constructor(webChatUserModel, paymentProofs) {
         this.webChatUserModel = webChatUserModel;
+        this.paymentProofs = paymentProofs;
     }
     async getState(webUserId, clientId) {
         const normalizedWebUserId = this.requireNonEmpty(webUserId, 'webUserId');
@@ -68692,6 +69002,7 @@ let WebChatService = class WebChatService {
             highestPaid: doc?.highestPaid ?? 0,
             callCredits: doc?.callCredits ?? 0,
             watchedVideos: Array.isArray(doc?.watchedVideos) ? doc.watchedVideos : [],
+            blocked: Boolean(doc?.blocked),
             linkedMobile: doc?.linkedMobile,
         };
     }
@@ -68699,6 +69010,7 @@ let WebChatService = class WebChatService {
         const normalizedWebUserId = this.requireNonEmpty(dto?.webUserId, 'webUserId');
         const normalizedClientId = this.requireNonEmpty(dto?.clientId, 'clientId').toLowerCase();
         const setFields = {
+            webChatId: webChatIdOf(normalizedWebUserId),
             lastSeenAt: new Date(),
         };
         const setOnInsertFields = {
@@ -68745,6 +69057,7 @@ let WebChatService = class WebChatService {
             highestPaid: updated?.highestPaid ?? 0,
             callCredits: updated?.callCredits ?? 0,
             watchedVideos: Array.isArray(updated?.watchedVideos) ? updated.watchedVideos : [],
+            blocked: Boolean(updated?.blocked),
             linkedMobile: updated?.linkedMobile,
         };
     }
@@ -68755,6 +69068,7 @@ let WebChatService = class WebChatService {
             .findOneAndUpdate({
             webUserId: normalizedWebUserId,
             clientId: normalizedClientId,
+            blocked: { $ne: true },
             callCredits: { $gt: 0 },
         }, {
             $inc: { callCredits: -1 },
@@ -68764,6 +69078,156 @@ let WebChatService = class WebChatService {
         return {
             ok: Boolean(updated),
             callCredits: updated?.callCredits ?? 0,
+        };
+    }
+    async blockUser(dto) {
+        const webUserId = this.requireNonEmpty(dto?.webUserId, 'webUserId');
+        const clientId = this.requireNonEmpty(dto?.clientId, 'clientId').toLowerCase();
+        const operator = this.requireNonEmpty(dto?.operator, 'operator').slice(0, 64);
+        const reason = this.requireNonEmpty(dto?.reason, 'reason').slice(0, 200);
+        const now = new Date();
+        const webChatId = webChatIdOf(webUserId);
+        const updated = await this.webChatUserModel
+            .findOneAndUpdate({ webUserId, clientId }, {
+            $set: {
+                webChatId,
+                blocked: true,
+                blockedReason: reason,
+                blockedAt: now,
+                blockedBy: operator,
+                lastSeenAt: now,
+            },
+            $setOnInsert: {
+                webUserId,
+                clientId,
+                stage: 'blocked',
+                totalPaid: 0,
+                highestPaid: 0,
+                callCredits: 0,
+                paidUtrs: [],
+                paidImageHashes: [],
+                watchedVideos: [],
+            },
+            $push: {
+                auditLog: {
+                    $each: [{ action: 'block', at: now, operator, reason }],
+                    $slice: -20,
+                },
+            },
+        }, { upsert: true, returnDocument: 'after', lean: true })
+            .exec();
+        await this.paymentProofs?.chatChanged(webChatId);
+        return {
+            ok: true,
+            webUserId,
+            clientId,
+            blocked: Boolean(updated?.blocked ?? true),
+            callCredits: updated?.callCredits ?? 0,
+            totalPaid: updated?.totalPaid ?? 0,
+        };
+    }
+    async unblockUser(dto) {
+        const webUserId = this.requireNonEmpty(dto?.webUserId, 'webUserId');
+        const clientId = this.requireNonEmpty(dto?.clientId, 'clientId').toLowerCase();
+        const operator = this.requireNonEmpty(dto?.operator, 'operator').slice(0, 64);
+        const reason = this.requireNonEmpty(dto?.reason, 'reason').slice(0, 200);
+        const now = new Date();
+        const webChatId = webChatIdOf(webUserId);
+        const updated = await this.webChatUserModel
+            .findOneAndUpdate({ webUserId, clientId }, {
+            $set: {
+                webChatId,
+                blocked: false,
+                fakeAttempts: 0,
+                unblockedAt: now,
+                unblockedBy: operator,
+                lastSeenAt: now,
+            },
+            $unset: {
+                blockedReason: '',
+                blockedAt: '',
+                blockedBy: '',
+            },
+            $push: {
+                auditLog: {
+                    $each: [{ action: 'unblock', at: now, operator, reason }],
+                    $slice: -20,
+                },
+            },
+        }, { returnDocument: 'after', lean: true })
+            .exec();
+        if (updated)
+            await this.paymentProofs?.chatChanged(webChatId);
+        return {
+            ok: Boolean(updated),
+            webUserId,
+            clientId,
+            blocked: Boolean(updated?.blocked ?? false),
+            callCredits: updated?.callCredits ?? 0,
+            totalPaid: updated?.totalPaid ?? 0,
+        };
+    }
+    async uncreditUser(dto) {
+        const webUserId = this.requireNonEmpty(dto?.webUserId, 'webUserId');
+        const clientId = this.requireNonEmpty(dto?.clientId, 'clientId').toLowerCase();
+        const operator = this.requireNonEmpty(dto?.operator, 'operator').slice(0, 64);
+        const reason = this.requireNonEmpty(dto?.reason, 'reason').slice(0, 200);
+        const creditsToRevoke = dto?.credits === undefined ? 1 : Math.max(0, Math.trunc(Number(dto.credits) || 0));
+        const amountToRevoke = dto?.amount === undefined ? 0 : Math.max(0, Math.round(Number(dto.amount) || 0));
+        const shouldBlock = Boolean(dto?.block);
+        const now = new Date();
+        const webChatId = webChatIdOf(webUserId);
+        const auditEntry = {
+            action: 'uncredit',
+            at: now,
+            operator,
+            reason,
+            deltaCredits: -creditsToRevoke,
+            deltaAmount: -amountToRevoke,
+        };
+        const pipelineSet = {
+            webChatId,
+            callCredits: {
+                $max: [0, { $subtract: [{ $ifNull: ['$callCredits', 0] }, creditsToRevoke] }],
+            },
+            totalPaid: {
+                $max: [0, { $subtract: [{ $ifNull: ['$totalPaid', 0] }, amountToRevoke] }],
+            },
+            lastSeenAt: now,
+            auditLog: {
+                $slice: [
+                    { $concatArrays: [{ $ifNull: ['$auditLog', []] }, [auditEntry]] },
+                    -20,
+                ],
+            },
+        };
+        if (shouldBlock) {
+            pipelineSet.blocked = true;
+            pipelineSet.blockedReason = reason;
+            pipelineSet.blockedAt = now;
+            pipelineSet.blockedBy = operator;
+        }
+        const updated = await this.webChatUserModel
+            .findOneAndUpdate({ webUserId, clientId }, [{ $set: pipelineSet }], { returnDocument: 'after', lean: true })
+            .exec();
+        if (!updated) {
+            return {
+                ok: false,
+                webUserId,
+                clientId,
+                blocked: false,
+                callCredits: 0,
+                totalPaid: 0,
+            };
+        }
+        await this.paymentProofs?.chatChanged(webChatId);
+        return {
+            ok: true,
+            webUserId,
+            clientId,
+            blocked: Boolean(updated.blocked ?? shouldBlock),
+            callCredits: updated.callCredits ?? 0,
+            totalPaid: updated.totalPaid ?? 0,
         };
     }
     requireNonEmpty(value, field) {
@@ -68777,7 +69241,9 @@ exports.WebChatService = WebChatService;
 exports.WebChatService = WebChatService = __decorate([
     (0, common_1.Injectable)(),
     __param(0, (0, mongoose_1.InjectModel)(web_chat_user_schema_1.WebChatUser.name)),
-    __metadata("design:paramtypes", [mongoose_2.Model])
+    __param(1, (0, common_1.Optional)()),
+    __metadata("design:paramtypes", [mongoose_2.Model,
+        payment_proofs_service_1.PaymentProofsService])
 ], WebChatService);
 
 
@@ -71675,7 +72141,8 @@ const ORIGIN_ONLY_PATHS = [
     /^\/folders(?:$|[/?])/i,
     /^\/tgsignup(?:$|[/?])/i,
     /^\/push(?:$|[/?])/i,
-    /^\/web-chat(?:$|[/?])/i,
+    /^\/web-chat\/state(?:$|[/?])/i,
+    /^\/web-chat\/consume-credit(?:$|[/?])/i,
 ];
 const ORIGIN_READ_ONLY_PATHS = [
     /^\/upi-ids(?:$|[/?])/i,
