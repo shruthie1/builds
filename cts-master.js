@@ -1497,6 +1497,7 @@ const payment_health_module_1 = __webpack_require__(/*! ./components/payment-hea
 const file_module_1 = __webpack_require__(/*! ./components/files/file.module */ "./src/components/files/file.module.ts");
 const client_channels_module_1 = __webpack_require__(/*! ./components/client-channels/client-channels.module */ "./src/components/client-channels/client-channels.module.ts");
 const web_push_module_1 = __webpack_require__(/*! ./components/web-push/web-push.module */ "./src/components/web-push/web-push.module.ts");
+const web_chat_module_1 = __webpack_require__(/*! ./components/web-chat/web-chat.module */ "./src/components/web-chat/web-chat.module.ts");
 const app_service_1 = __webpack_require__(/*! ./app.service */ "./src/app.service.ts");
 const runtime_config_service_1 = __webpack_require__(/*! ./control-plane/config/runtime-config.service */ "./src/control-plane/config/runtime-config.service.ts");
 const scheduled_jobs_service_1 = __webpack_require__(/*! ./control-plane/jobs/scheduled-jobs.service */ "./src/control-plane/jobs/scheduled-jobs.service.ts");
@@ -1544,6 +1545,7 @@ exports.AppModule = AppModule = __decorate([
             collection_insights_module_1.CollectionInsightsModule,
             client_channels_module_1.ClientChannelsModule,
             web_push_module_1.WebPushModule,
+            web_chat_module_1.WebChatModule,
             file_module_1.FileModule.register(),
         ],
         providers: [
@@ -68453,6 +68455,889 @@ function accountCallTotals(callLog) {
 
 /***/ },
 
+/***/ "./src/components/web-chat/schemas/web-chat-user.schema.ts"
+/*!*****************************************************************!*\
+  !*** ./src/components/web-chat/schemas/web-chat-user.schema.ts ***!
+  \*****************************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.WebChatUserSchema = exports.WebChatUser = void 0;
+const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
+let WebChatUser = class WebChatUser {
+};
+exports.WebChatUser = WebChatUser;
+__decorate([
+    (0, mongoose_1.Prop)({ required: true, trim: true }),
+    __metadata("design:type", String)
+], WebChatUser.prototype, "webUserId", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ required: true, trim: true, lowercase: true }),
+    __metadata("design:type", String)
+], WebChatUser.prototype, "clientId", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ default: 'chat', trim: true }),
+    __metadata("design:type", String)
+], WebChatUser.prototype, "stage", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ default: 0 }),
+    __metadata("design:type", Number)
+], WebChatUser.prototype, "totalPaid", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ default: 0 }),
+    __metadata("design:type", Number)
+], WebChatUser.prototype, "highestPaid", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ default: 0 }),
+    __metadata("design:type", Number)
+], WebChatUser.prototype, "callCredits", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ trim: true }),
+    __metadata("design:type", String)
+], WebChatUser.prototype, "linkedMobile", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ type: [String], default: [] }),
+    __metadata("design:type", Array)
+], WebChatUser.prototype, "paidUtrs", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ type: [String], default: [] }),
+    __metadata("design:type", Array)
+], WebChatUser.prototype, "paidImageHashes", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ type: Date, default: () => new Date() }),
+    __metadata("design:type", Date)
+], WebChatUser.prototype, "lastSeenAt", void 0);
+exports.WebChatUser = WebChatUser = __decorate([
+    (0, mongoose_1.Schema)({
+        collection: 'webChatUsers',
+        timestamps: true,
+        versionKey: false,
+    })
+], WebChatUser);
+exports.WebChatUserSchema = mongoose_1.SchemaFactory.createForClass(WebChatUser);
+exports.WebChatUserSchema.index({ webUserId: 1, clientId: 1 }, { unique: true });
+exports.WebChatUserSchema.index({ paidUtrs: 1 }, { unique: true, sparse: true });
+exports.WebChatUserSchema.index({ paidImageHashes: 1 }, { unique: true, sparse: true });
+
+
+/***/ },
+
+/***/ "./src/components/web-chat/web-chat.controller.ts"
+/*!********************************************************!*\
+  !*** ./src/components/web-chat/web-chat.controller.ts ***!
+  \********************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+var __param = (this && this.__param) || function (paramIndex, decorator) {
+    return function (target, key) { decorator(target, key, paramIndex); }
+};
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.WebChatController = void 0;
+const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
+const swagger_1 = __webpack_require__(/*! @nestjs/swagger */ "@nestjs/swagger");
+const send_rate_limit_guard_1 = __webpack_require__(/*! ../../guards/send-rate-limit.guard */ "./src/guards/send-rate-limit.guard.ts");
+const web_chat_service_1 = __webpack_require__(/*! ./web-chat.service */ "./src/components/web-chat/web-chat.service.ts");
+let WebChatController = class WebChatController {
+    constructor(webChatService) {
+        this.webChatService = webChatService;
+    }
+    getState(webUserId, clientId) {
+        return this.webChatService.getState(webUserId, clientId);
+    }
+    upsertState(body) {
+        return this.webChatService.upsertState(body);
+    }
+    verifyPayment(body) {
+        return this.webChatService.verifyPayment(body);
+    }
+    consumeCredit(body) {
+        return this.webChatService.consumeCredit(body);
+    }
+};
+exports.WebChatController = WebChatController;
+__decorate([
+    (0, common_1.Get)('state'),
+    (0, swagger_1.ApiOperation)({ summary: 'Get anonymous web-chat user state for a client' }),
+    __param(0, (0, common_1.Query)('webUserId')),
+    __param(1, (0, common_1.Query)('clientId')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String, String]),
+    __metadata("design:returntype", void 0)
+], WebChatController.prototype, "getState", null);
+__decorate([
+    (0, common_1.Post)('state'),
+    (0, swagger_1.ApiOperation)({ summary: 'Create or update anonymous web-chat user state' }),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", void 0)
+], WebChatController.prototype, "upsertState", null);
+__decorate([
+    (0, common_1.Post)('verify-payment'),
+    (0, common_1.UseGuards)(send_rate_limit_guard_1.SendRateLimitGuard),
+    (0, swagger_1.ApiOperation)({ summary: 'Verify a UPI payment screenshot for a web-chat user' }),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", void 0)
+], WebChatController.prototype, "verifyPayment", null);
+__decorate([
+    (0, common_1.Post)('consume-credit'),
+    (0, swagger_1.ApiOperation)({ summary: 'Atomically consume one call credit for a web-chat user' }),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", void 0)
+], WebChatController.prototype, "consumeCredit", null);
+exports.WebChatController = WebChatController = __decorate([
+    (0, swagger_1.ApiTags)('WebChat'),
+    (0, common_1.Controller)('web-chat'),
+    __metadata("design:paramtypes", [web_chat_service_1.WebChatService])
+], WebChatController);
+
+
+/***/ },
+
+/***/ "./src/components/web-chat/web-chat.module.ts"
+/*!****************************************************!*\
+  !*** ./src/components/web-chat/web-chat.module.ts ***!
+  \****************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.WebChatModule = void 0;
+const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
+const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
+const payment_proof_schema_1 = __webpack_require__(/*! ../payment-proofs/schemas/payment-proof.schema */ "./src/components/payment-proofs/schemas/payment-proof.schema.ts");
+const web_chat_user_schema_1 = __webpack_require__(/*! ./schemas/web-chat-user.schema */ "./src/components/web-chat/schemas/web-chat-user.schema.ts");
+const web_chat_controller_1 = __webpack_require__(/*! ./web-chat.controller */ "./src/components/web-chat/web-chat.controller.ts");
+const web_chat_service_1 = __webpack_require__(/*! ./web-chat.service */ "./src/components/web-chat/web-chat.service.ts");
+let WebChatModule = class WebChatModule {
+};
+exports.WebChatModule = WebChatModule;
+exports.WebChatModule = WebChatModule = __decorate([
+    (0, common_1.Module)({
+        imports: [
+            mongoose_1.MongooseModule.forFeature([
+                { name: web_chat_user_schema_1.WebChatUser.name, schema: web_chat_user_schema_1.WebChatUserSchema },
+                {
+                    name: payment_proof_schema_1.PAYMENT_PROOF_MODEL,
+                    schema: payment_proof_schema_1.PaymentProofSchema,
+                    collection: payment_proof_schema_1.PAYMENT_PROOF_COLLECTION,
+                },
+            ]),
+        ],
+        controllers: [web_chat_controller_1.WebChatController],
+        providers: [web_chat_service_1.WebChatService],
+        exports: [web_chat_service_1.WebChatService],
+    })
+], WebChatModule);
+
+
+/***/ },
+
+/***/ "./src/components/web-chat/web-chat.service.ts"
+/*!*****************************************************!*\
+  !*** ./src/components/web-chat/web-chat.service.ts ***!
+  \*****************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+var __param = (this && this.__param) || function (paramIndex, decorator) {
+    return function (target, key) { decorator(target, key, paramIndex); }
+};
+var WebChatService_1;
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.WebChatService = exports.OUR_PAYEE_NAMES = void 0;
+exports.normalizePaymentRef = normalizePaymentRef;
+exports.maskUtrLast4 = maskUtrLast4;
+const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
+const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
+const crypto = __importStar(__webpack_require__(/*! crypto */ "crypto"));
+const mongoose_2 = __webpack_require__(/*! mongoose */ "mongoose");
+const payment_proof_schema_1 = __webpack_require__(/*! ../payment-proofs/schemas/payment-proof.schema */ "./src/components/payment-proofs/schemas/payment-proof.schema.ts");
+const upi_ids_service_1 = __webpack_require__(/*! ../upi-ids/upi-ids.service */ "./src/components/upi-ids/upi-ids.service.ts");
+const web_chat_user_schema_1 = __webpack_require__(/*! ./schemas/web-chat-user.schema */ "./src/components/web-chat/schemas/web-chat-user.schema.ts");
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MIN_PAYMENT_AMOUNT = 30;
+const MAX_PAYMENT_AMOUNT = 5000;
+const OCR_TIMEOUT_MS = 15_000;
+exports.OUR_PAYEE_NAMES = [
+    'Ravva Lakshmi',
+    'Lakshmi Stores',
+    'Girls Community',
+    'Reddy Girl',
+    'Shetty Saikumar',
+    'Shetty Srinivas',
+];
+const PAYEE_NAME_FORMS = exports.OUR_PAYEE_NAMES.flatMap((name) => {
+    const words = name.toLowerCase().split(' ');
+    return [words.join(''), [...words].reverse().join('')];
+});
+const GEMINI_VISION_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+const GROQ_VISION_MODELS = ['meta-llama/llama-4-scout-17b-16e-instruct'];
+const OCR_PROMPT = 'Analyze this image. Is it an Indian UPI payment screenshot/receipt? ' +
+    'Return ONLY a strict JSON object with these exact keys: ' +
+    '{"isPaymentReceipt": boolean, "status": "success"|"pending"|"failed"|"unknown", ' +
+    '"amount": number|null, "utr": string|null, "txnId": string|null, ' +
+    '"payeeUpiId": string|null, "payeeName": string|null, "looksEdited": boolean}. ' +
+    'Set looksEdited to true if fonts, alignment, amounts, timestamps, or UI elements appear tampered/photoshopped. ' +
+    'No markdown, no commentary, JSON only.';
+const VALID_REF_PATTERNS = [
+    /^\d{12}$/,
+    /^\d{18}$/,
+    /^T\d{20,24}$/,
+];
+function normalizePaymentRef(raw) {
+    if (typeof raw !== 'string' && typeof raw !== 'number')
+        return null;
+    const cleaned = String(raw).replace(/\s+/g, '').trim().toUpperCase();
+    if (!cleaned)
+        return null;
+    if (!VALID_REF_PATTERNS.some((re) => re.test(cleaned)))
+        return null;
+    if (/^T?0+$/.test(cleaned))
+        return null;
+    if (/(.)\1{7,}/.test(cleaned))
+        return null;
+    return cleaned;
+}
+function maskUtrLast4(ref) {
+    if (!ref || typeof ref !== 'string')
+        return undefined;
+    const trimmed = ref.trim();
+    if (!trimmed)
+        return undefined;
+    return trimmed.slice(-4);
+}
+function normalizePayeeText(value) {
+    return String(value ?? '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '');
+}
+function matchesOurPayeeName(payeeName) {
+    const compacted = normalizePayeeText(payeeName);
+    if (!compacted)
+        return false;
+    return PAYEE_NAME_FORMS.some((form) => compacted.includes(form));
+}
+function extractLiveUpiIds(doc) {
+    if (!doc || typeof doc !== 'object')
+        return [];
+    const ids = new Set();
+    for (const [key, value] of Object.entries(doc)) {
+        if (key === '_id' || key === 'updatedAt' || key === 'createdAt')
+            continue;
+        if (typeof value === 'string') {
+            const normalized = value.trim().toLowerCase();
+            if (normalized.includes('@'))
+                ids.add(normalized);
+        }
+        else if (Array.isArray(value)) {
+            for (const item of value) {
+                if (typeof item === 'string') {
+                    const normalized = item.trim().toLowerCase();
+                    if (normalized.includes('@'))
+                        ids.add(normalized);
+                }
+            }
+        }
+    }
+    return Array.from(ids);
+}
+function matchesOurUpiId(payeeUpiId, ownUpiIds) {
+    const normalized = String(payeeUpiId ?? '').trim().toLowerCase();
+    if (!normalized || ownUpiIds.length === 0)
+        return false;
+    if (ownUpiIds.includes(normalized))
+        return true;
+    if (!normalized.includes('@')) {
+        return ownUpiIds.some((id) => id.split('@')[0] === normalized);
+    }
+    return false;
+}
+function isSuccessStatus(status) {
+    const normalized = String(status ?? '').trim().toLowerCase();
+    return ['success', 'succeeded', 'successful', 'completed', 'paid', 'settled', 'done'].includes(normalized);
+}
+function collectProviderKeys(env = process.env) {
+    const geminiSet = new Set();
+    for (const key of String(env.GEMINI_API_KEYS ?? '').split(/[,\s]+/)) {
+        if (key.trim())
+            geminiSet.add(key.trim());
+    }
+    if (env.GEMINI_API_KEY?.trim()) {
+        geminiSet.add(env.GEMINI_API_KEY.trim());
+    }
+    for (const [name, value] of Object.entries(env)) {
+        if (name.startsWith('GEMINI_KEY_') && value?.trim()) {
+            geminiSet.add(value.trim());
+        }
+    }
+    const groqSet = new Set();
+    for (const key of String(env.GROQ_API_KEYS ?? '').split(/[,\s]+/)) {
+        if (key.trim())
+            groqSet.add(key.trim());
+    }
+    if (env.GROQ_API_KEY?.trim()) {
+        groqSet.add(env.GROQ_API_KEY.trim());
+    }
+    return {
+        gemini: Array.from(geminiSet),
+        groq: Array.from(groqSet),
+    };
+}
+function parseExtractedReceipt(raw) {
+    const cleaned = raw
+        .replace(/<think>[\s\S]*?<\/think>/g, '')
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start < 0 || end <= start)
+        return null;
+    try {
+        const parsed = JSON.parse(cleaned.slice(start, end + 1));
+        if (typeof parsed.isPaymentReceipt !== 'boolean')
+            return null;
+        const rawAmount = parsed.amount;
+        let amount = null;
+        if (typeof rawAmount === 'number' && Number.isFinite(rawAmount)) {
+            amount = rawAmount;
+        }
+        else if (typeof rawAmount === 'string' && rawAmount.trim()) {
+            const n = Number(rawAmount.replace(/[^\d.]/g, ''));
+            if (Number.isFinite(n))
+                amount = n;
+        }
+        return {
+            isPaymentReceipt: parsed.isPaymentReceipt,
+            status: typeof parsed.status === 'string' ? parsed.status : 'unknown',
+            amount,
+            utr: typeof parsed.utr === 'string' ? parsed.utr : typeof parsed.utr === 'number' ? String(parsed.utr) : null,
+            txnId: typeof parsed.txnId === 'string'
+                ? parsed.txnId
+                : typeof parsed.txnId === 'number'
+                    ? String(parsed.txnId)
+                    : null,
+            payeeUpiId: typeof parsed.payeeUpiId === 'string' ? parsed.payeeUpiId : null,
+            payeeName: typeof parsed.payeeName === 'string' ? parsed.payeeName : null,
+            looksEdited: parsed.looksEdited === true,
+        };
+    }
+    catch {
+        return null;
+    }
+}
+let WebChatService = WebChatService_1 = class WebChatService {
+    constructor(webChatUserModel, paymentProofModel, upiIdService) {
+        this.webChatUserModel = webChatUserModel;
+        this.paymentProofModel = paymentProofModel;
+        this.upiIdService = upiIdService;
+        this.logger = new common_1.Logger(WebChatService_1.name);
+        this.inFlightRefs = new Set();
+        this.geminiKeyIdx = 0;
+        this.groqKeyIdx = 0;
+    }
+    async getState(webUserId, clientId) {
+        const normalizedWebUserId = this.requireNonEmpty(webUserId, 'webUserId');
+        const normalizedClientId = this.requireNonEmpty(clientId, 'clientId').toLowerCase();
+        const doc = await this.webChatUserModel
+            .findOne({ webUserId: normalizedWebUserId, clientId: normalizedClientId })
+            .lean()
+            .exec();
+        return {
+            webUserId: normalizedWebUserId,
+            clientId: normalizedClientId,
+            stage: doc?.stage ?? 'chat',
+            totalPaid: doc?.totalPaid ?? 0,
+            highestPaid: doc?.highestPaid ?? 0,
+            callCredits: doc?.callCredits ?? 0,
+            linkedMobile: doc?.linkedMobile,
+        };
+    }
+    async upsertState(dto) {
+        const normalizedWebUserId = this.requireNonEmpty(dto?.webUserId, 'webUserId');
+        const normalizedClientId = this.requireNonEmpty(dto?.clientId, 'clientId').toLowerCase();
+        const setFields = {
+            lastSeenAt: new Date(),
+        };
+        const setOnInsertFields = {
+            webUserId: normalizedWebUserId,
+            clientId: normalizedClientId,
+            totalPaid: 0,
+            highestPaid: 0,
+            callCredits: 0,
+            paidUtrs: [],
+            paidImageHashes: [],
+        };
+        if (typeof dto.stage === 'string' && dto.stage.trim()) {
+            setFields.stage = dto.stage.trim();
+        }
+        else {
+            setOnInsertFields.stage = 'chat';
+        }
+        if (typeof dto.linkedMobile === 'string' && dto.linkedMobile.trim()) {
+            setFields.linkedMobile = dto.linkedMobile.trim();
+        }
+        const updated = await this.webChatUserModel
+            .findOneAndUpdate({ webUserId: normalizedWebUserId, clientId: normalizedClientId }, {
+            $set: setFields,
+            $setOnInsert: setOnInsertFields,
+        }, { upsert: true, returnDocument: 'after', lean: true })
+            .exec();
+        return {
+            webUserId: normalizedWebUserId,
+            clientId: normalizedClientId,
+            stage: updated?.stage ?? 'chat',
+            totalPaid: updated?.totalPaid ?? 0,
+            highestPaid: updated?.highestPaid ?? 0,
+            callCredits: updated?.callCredits ?? 0,
+            linkedMobile: updated?.linkedMobile,
+        };
+    }
+    async consumeCredit(dto) {
+        const normalizedWebUserId = this.requireNonEmpty(dto?.webUserId, 'webUserId');
+        const normalizedClientId = this.requireNonEmpty(dto?.clientId, 'clientId').toLowerCase();
+        const updated = await this.webChatUserModel
+            .findOneAndUpdate({
+            webUserId: normalizedWebUserId,
+            clientId: normalizedClientId,
+            callCredits: { $gt: 0 },
+        }, {
+            $inc: { callCredits: -1 },
+            $set: { lastSeenAt: new Date() },
+        }, { new: true, lean: true })
+            .exec();
+        return {
+            ok: Boolean(updated),
+            callCredits: updated?.callCredits ?? 0,
+        };
+    }
+    async verifyPayment(dto) {
+        const normalizedWebUserId = this.requireNonEmpty(dto?.webUserId, 'webUserId');
+        const normalizedClientId = this.requireNonEmpty(dto?.clientId, 'clientId').toLowerCase();
+        const { mimeType, base64Data, buffer } = this.decodeAndValidateImage(dto?.imageBase64);
+        const imageSha256 = crypto.createHash('sha256').update(buffer).digest('hex');
+        const claimedKeys = [];
+        const claimInFlight = (keys) => {
+            if (keys.some((k) => this.inFlightRefs.has(k))) {
+                return false;
+            }
+            for (const k of keys) {
+                this.inFlightRefs.add(k);
+                claimedKeys.push(k);
+            }
+            return true;
+        };
+        try {
+            if (!claimInFlight([`img:${imageSha256}`])) {
+                this.logger.warn(`[web-chat] verifyPayment duplicate (in-flight image) clientId=${normalizedClientId}`);
+                return {
+                    decision: 'duplicate',
+                    unlockCall: false,
+                    replyText: 'This payment screenshot has already been used. Please share a fresh payment screenshot.',
+                };
+            }
+            const [existingImageWebUser, existingImageProof] = await Promise.all([
+                this.webChatUserModel
+                    .findOne({ paidImageHashes: imageSha256 })
+                    .select({ _id: 1 })
+                    .lean()
+                    .exec(),
+                this.paymentProofModel
+                    .findOne({ servedSha: imageSha256 })
+                    .select({ _id: 1 })
+                    .lean()
+                    .exec(),
+            ]);
+            if (existingImageWebUser || existingImageProof) {
+                this.logger.warn(`[web-chat] verifyPayment duplicate (pre-vision imageSha256) clientId=${normalizedClientId}`);
+                return {
+                    decision: 'duplicate',
+                    unlockCall: false,
+                    replyText: 'This payment screenshot has already been used. Please share a fresh payment screenshot.',
+                };
+            }
+            const extracted = await this.extractReceiptViaVision(mimeType, base64Data);
+            if (!extracted) {
+                this.logger.warn(`[web-chat] verifyPayment service_unavailable clientId=${normalizedClientId}`);
+                return {
+                    decision: 'service_unavailable',
+                    unlockCall: false,
+                    replyText: 'I could not verify that right now — tap below to verify quickly on Telegram!',
+                };
+            }
+            if (!extracted.isPaymentReceipt) {
+                return {
+                    decision: 'not_a_receipt',
+                    unlockCall: false,
+                    replyText: 'That does not look like a UPI payment screenshot. Please upload the payment receipt screenshot.',
+                };
+            }
+            if (extracted.looksEdited) {
+                this.logger.warn(`[web-chat] verifyPayment fake_suspected clientId=${normalizedClientId}`);
+                return {
+                    decision: 'fake_suspected',
+                    unlockCall: false,
+                    replyText: 'This screenshot could not be verified as an original payment receipt. Please send the original unedited receipt.',
+                };
+            }
+            if (!isSuccessStatus(extracted.status)) {
+                return {
+                    decision: 'pending_or_failed',
+                    unlockCall: false,
+                    replyText: 'Your payment appears pending or failed. Please upload a completed payment screenshot.',
+                };
+            }
+            const amount = extracted.amount;
+            if (amount === null ||
+                !Number.isFinite(amount) ||
+                amount < MIN_PAYMENT_AMOUNT ||
+                amount > MAX_PAYMENT_AMOUNT) {
+                return {
+                    decision: 'invalid_amount',
+                    unlockCall: false,
+                    replyText: `Payment amount must be between ₹${MIN_PAYMENT_AMOUNT} and ₹${MAX_PAYMENT_AMOUNT}.`,
+                };
+            }
+            let ownUpiIds = [];
+            try {
+                const upiDoc = await this.upiIdService.findOne();
+                ownUpiIds = extractLiveUpiIds(upiDoc);
+            }
+            catch {
+                this.logger.warn('[web-chat] failed to load live UPI IDs; falling back to payee names');
+            }
+            const payeeUpiId = extracted.payeeUpiId?.trim().toLowerCase() || '';
+            const payeeName = extracted.payeeName?.trim() || '';
+            const hasPayeeFields = Boolean(payeeUpiId || payeeName);
+            if (!hasPayeeFields) {
+                this.logger.warn(`[web-chat] verifyPayment unreadable (missing payee) clientId=${normalizedClientId}`);
+                return {
+                    decision: 'unreadable',
+                    unlockCall: false,
+                    replyText: 'I could not read the payee UPI ID or name on that screenshot — please upload the full receipt showing who you paid.',
+                };
+            }
+            const upiMatches = matchesOurUpiId(payeeUpiId, ownUpiIds);
+            const nameMatches = matchesOurPayeeName(payeeName);
+            const isForeignCompleteVpa = Boolean(payeeUpiId) &&
+                payeeUpiId.includes('@') &&
+                ownUpiIds.length > 0 &&
+                !upiMatches;
+            if (isForeignCompleteVpa || !(upiMatches || nameMatches)) {
+                this.logger.warn(`[web-chat] verifyPayment wrong_payee clientId=${normalizedClientId}`);
+                return {
+                    decision: 'wrong_payee',
+                    unlockCall: false,
+                    replyText: 'This payment does not appear to be sent to our UPI ID. Please pay to the UPI shown and share that screenshot.',
+                };
+            }
+            const refs = Array.from(new Set([normalizePaymentRef(extracted.utr), normalizePaymentRef(extracted.txnId)].filter((ref) => Boolean(ref))));
+            if (refs.length === 0) {
+                this.logger.warn(`[web-chat] verifyPayment unreadable (missing UTR/TxnID) clientId=${normalizedClientId}`);
+                return {
+                    decision: 'unreadable',
+                    unlockCall: false,
+                    replyText: 'I could not read the UTR / Transaction ID on that screenshot — please upload the full receipt showing the UTR number.',
+                };
+            }
+            const primaryUtr = refs[0];
+            const utrMasked = maskUtrLast4(primaryUtr);
+            if (!claimInFlight(refs.map((r) => `ref:${r}`))) {
+                this.logger.warn(`[web-chat] verifyPayment duplicate (in-flight UTR) clientId=${normalizedClientId} utrLast4=${utrMasked ?? 'none'}`);
+                return {
+                    decision: 'duplicate',
+                    unlockCall: false,
+                    replyText: 'This payment screenshot has already been used. Please share a fresh payment screenshot.',
+                };
+            }
+            const [existingWebUser, existingProof] = await Promise.all([
+                this.webChatUserModel
+                    .findOne({
+                    $or: [{ paidUtrs: { $in: refs } }, { paidImageHashes: imageSha256 }],
+                })
+                    .select({ _id: 1 })
+                    .lean()
+                    .exec(),
+                this.paymentProofModel
+                    .findOne({
+                    $or: [{ servedRefs: { $in: refs } }, { servedSha: imageSha256 }],
+                })
+                    .select({ _id: 1 })
+                    .lean()
+                    .exec(),
+            ]);
+            if (existingWebUser || existingProof) {
+                this.logger.warn(`[web-chat] verifyPayment duplicate clientId=${normalizedClientId} utrLast4=${utrMasked ?? 'none'}`);
+                return {
+                    decision: 'duplicate',
+                    unlockCall: false,
+                    replyText: 'This payment screenshot has already been used. Please share a fresh payment screenshot.',
+                };
+            }
+            let updated = null;
+            try {
+                updated = await this.webChatUserModel
+                    .findOneAndUpdate({
+                    webUserId: normalizedWebUserId,
+                    clientId: normalizedClientId,
+                    paidUtrs: { $nin: refs },
+                    paidImageHashes: { $ne: imageSha256 },
+                }, {
+                    $inc: { totalPaid: amount, callCredits: 1 },
+                    $max: { highestPaid: amount },
+                    $addToSet: {
+                        paidImageHashes: imageSha256,
+                        paidUtrs: { $each: refs },
+                    },
+                    $set: { stage: 'paid', lastSeenAt: new Date() },
+                    $setOnInsert: {
+                        webUserId: normalizedWebUserId,
+                        clientId: normalizedClientId,
+                    },
+                }, { upsert: true, returnDocument: 'after', lean: true })
+                    .exec();
+            }
+            catch (err) {
+                if (err?.code === 11000) {
+                    this.logger.warn(`[web-chat] verifyPayment duplicate (11000 race) clientId=${normalizedClientId} utrLast4=${utrMasked ?? 'none'}`);
+                    return {
+                        decision: 'duplicate',
+                        unlockCall: false,
+                        replyText: 'This payment screenshot has already been used. Please share a fresh payment screenshot.',
+                    };
+                }
+                throw err;
+            }
+            const totalPaid = updated?.totalPaid ?? amount;
+            const highestPaid = updated?.highestPaid ?? amount;
+            const callCredits = updated?.callCredits ?? 1;
+            this.logger.log(`[web-chat] verifyPayment accepted clientId=${normalizedClientId} amount=${amount} utrLast4=${utrMasked ?? 'none'}`);
+            return {
+                decision: 'accepted',
+                amount,
+                utrMasked,
+                totalPaid,
+                highestPaid,
+                callCredits,
+                unlockCall: true,
+                replyText: `Payment of ₹${amount} verified! Your call credit is unlocked.`,
+            };
+        }
+        finally {
+            for (const key of claimedKeys) {
+                this.inFlightRefs.delete(key);
+            }
+        }
+    }
+    requireNonEmpty(value, field) {
+        if (typeof value !== 'string' || !value.trim()) {
+            throw new common_1.BadRequestException(`${field} is required`);
+        }
+        return value.trim();
+    }
+    decodeAndValidateImage(imageBase64) {
+        if (typeof imageBase64 !== 'string' || !imageBase64.trim()) {
+            throw new common_1.BadRequestException('imageBase64 is required');
+        }
+        let mimeType = 'image/jpeg';
+        let rawBase64 = imageBase64.trim();
+        const dataUriMatch = rawBase64.match(/^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i);
+        if (dataUriMatch) {
+            mimeType = dataUriMatch[1].toLowerCase();
+            rawBase64 = dataUriMatch[2];
+        }
+        const cleaned = rawBase64.replace(/\s+/g, '');
+        if (!cleaned || !/^[A-Za-z0-9+/=]+$/.test(cleaned)) {
+            throw new common_1.BadRequestException('imageBase64 must be valid base64 data');
+        }
+        const buffer = Buffer.from(cleaned, 'base64');
+        if (buffer.length === 0) {
+            throw new common_1.BadRequestException('imageBase64 decoded to empty payload');
+        }
+        if (buffer.length > MAX_IMAGE_BYTES) {
+            throw new common_1.BadRequestException('Image exceeds maximum allowed size of 5 MB');
+        }
+        return { mimeType, base64Data: cleaned, buffer };
+    }
+    async extractReceiptViaVision(mimeType, base64Data) {
+        const keys = collectProviderKeys();
+        if (keys.gemini.length === 0 && keys.groq.length === 0) {
+            return null;
+        }
+        for (const model of GEMINI_VISION_MODELS) {
+            if (keys.gemini.length === 0)
+                break;
+            const key = keys.gemini[this.geminiKeyIdx++ % keys.gemini.length];
+            try {
+                const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+                    method: 'POST',
+                    signal: AbortSignal.timeout(OCR_TIMEOUT_MS),
+                    headers: {
+                        'x-goog-api-key': key,
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        contents: [
+                            {
+                                role: 'user',
+                                parts: [
+                                    { text: OCR_PROMPT },
+                                    { inline_data: { mime_type: mimeType, data: base64Data } },
+                                ],
+                            },
+                        ],
+                        generationConfig: {
+                            responseMimeType: 'application/json',
+                            temperature: 0,
+                            maxOutputTokens: 512,
+                        },
+                    }),
+                });
+                if (!response.ok)
+                    continue;
+                const data = (await response.json());
+                const text = (data.candidates?.[0]?.content?.parts ?? [])
+                    .filter((part) => !part.thought)
+                    .map((part) => part.text ?? '')
+                    .join('');
+                const parsed = parseExtractedReceipt(text);
+                if (parsed)
+                    return parsed;
+            }
+            catch {
+            }
+        }
+        for (const model of GROQ_VISION_MODELS) {
+            if (keys.groq.length === 0)
+                break;
+            const key = keys.groq[this.groqKeyIdx++ % keys.groq.length];
+            try {
+                const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+                    method: 'POST',
+                    signal: AbortSignal.timeout(OCR_TIMEOUT_MS),
+                    headers: {
+                        Authorization: `Bearer ${key}`,
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        model,
+                        temperature: 0,
+                        max_tokens: 512,
+                        response_format: { type: 'json_object' },
+                        messages: [
+                            {
+                                role: 'user',
+                                content: [
+                                    { type: 'text', text: OCR_PROMPT },
+                                    {
+                                        type: 'image_url',
+                                        image_url: { url: `data:${mimeType};base64,${base64Data}` },
+                                    },
+                                ],
+                            },
+                        ],
+                    }),
+                });
+                if (!response.ok)
+                    continue;
+                const data = (await response.json());
+                const text = String(data.choices?.[0]?.message?.content ?? '');
+                const parsed = parseExtractedReceipt(text);
+                if (parsed)
+                    return parsed;
+            }
+            catch {
+            }
+        }
+        return null;
+    }
+};
+exports.WebChatService = WebChatService;
+exports.WebChatService = WebChatService = WebChatService_1 = __decorate([
+    (0, common_1.Injectable)(),
+    __param(0, (0, mongoose_1.InjectModel)(web_chat_user_schema_1.WebChatUser.name)),
+    __param(1, (0, mongoose_1.InjectModel)(payment_proof_schema_1.PAYMENT_PROOF_MODEL)),
+    __metadata("design:paramtypes", [mongoose_2.Model,
+        mongoose_2.Model,
+        upi_ids_service_1.UpiIdService])
+], WebChatService);
+
+
+/***/ },
+
 /***/ "./src/components/web-push/push-messages.ts"
 /*!**************************************************!*\
   !*** ./src/components/web-push/push-messages.ts ***!
@@ -71345,6 +72230,7 @@ const ORIGIN_ONLY_PATHS = [
     /^\/folders(?:$|[/?])/i,
     /^\/tgsignup(?:$|[/?])/i,
     /^\/push(?:$|[/?])/i,
+    /^\/web-chat(?:$|[/?])/i,
 ];
 const ORIGIN_READ_ONLY_PATHS = [
     /^\/upi-ids(?:$|[/?])/i,
@@ -71981,6 +72867,7 @@ const processListeners_1 = __webpack_require__(/*! ./processListeners */ "./src/
 (0, processListeners_1.setProcessListeners)();
 __webpack_require__(/*! reflect-metadata */ "reflect-metadata");
 const core_1 = __webpack_require__(/*! @nestjs/core */ "@nestjs/core");
+const express = __importStar(__webpack_require__(/*! express */ "express"));
 const app_module_1 = __webpack_require__(/*! ./app.module */ "./src/app.module.ts");
 const swagger_1 = __webpack_require__(/*! @nestjs/swagger */ "@nestjs/swagger");
 const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
@@ -71991,7 +72878,9 @@ const apiKey_1 = __webpack_require__(/*! ./utils/apiKey */ "./src/utils/apiKey.t
 const mongoose_debug_1 = __webpack_require__(/*! ./mongoose-debug */ "./src/mongoose-debug.ts");
 async function bootstrap() {
     try {
-        const app = await core_1.NestFactory.create(app_module_1.AppModule);
+        const app = await core_1.NestFactory.create(app_module_1.AppModule, { bodyParser: false });
+        app.use(express.json({ limit: '6mb' }));
+        app.use(express.urlencoded({ extended: true, limit: '6mb' }));
         const config = new swagger_1.DocumentBuilder()
             .setTitle('NestJS and Express API')
             .setDescription('API documentation')
@@ -75919,6 +76808,16 @@ module.exports = require("class-transformer");
 (module) {
 
 module.exports = require("class-validator");
+
+/***/ },
+
+/***/ "express"
+/*!**************************!*\
+  !*** external "express" ***!
+  \**************************/
+(module) {
+
+module.exports = require("express");
 
 /***/ },
 
