@@ -66529,8 +66529,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "f62a8b4dba0e608a73724fccb0a4ec3a382d948b" : 0;
-    const builtAt =  true ? "2026-12-15T06:42:44.575Z" : 0;
+    const sha =  true ? "294debcb6dc0d6805a0aa77659572f76ce06459e" : 0;
+    const builtAt =  true ? "2026-12-15T07:00:41.629Z" : 0;
     return { sha, builtAt };
 }
 
@@ -92816,8 +92816,65 @@ function createWebChatVerifyHandler(overrides = {}) {
                     return;
                 }
             }
-            // 4.7 Atomic credit write on tgclients.webChatUsers
-            const nowDate = new Date(deps.now());
+            // 4.7 Claim in paymentProofs first so Telegram tg-aut cannot double-credit the same receipt
+            const nowMs = deps.now();
+            const nowDate = new Date(nowMs);
+            if (paymentProofs?.insert && paymentProofs?.markServed) {
+                const webMsgId = -Math.max(1, Math.floor(nowMs));
+                const proofKey = {
+                    chatId: `web:${webUserId}`,
+                    profile: clientId,
+                    clientId,
+                    telegramMsgId: webMsgId,
+                };
+                const inserted = await paymentProofs.insert({
+                    ...proofKey,
+                    ...(ext.utr ? { utr: ext.utr } : {}),
+                    ...(ext.payeeUpiId ? { payeeUpiId: ext.payeeUpiId } : {}),
+                    ...(ext.payeeName ? { payeeName: ext.payeeName } : {}),
+                    amount,
+                    decision: "ACCEPT",
+                    reasons: ["web_chat_verified"],
+                    mode: "enforce",
+                    provider: ext.provider || "vision",
+                    source: "remote",
+                    imageSha256: fp.sha256,
+                    ...(fp.dHash ? { imageHash: fp.dHash } : {}),
+                    createdAt: nowDate,
+                });
+                if (!inserted) {
+                    logger.warn(`[web-chat] paymentProofs.insert failed client=${clientId} user=${webUserId}`);
+                    respond(res, 200, {
+                        decision: "service_unavailable",
+                        unlockCall: false,
+                        replyText: "Verification service is temporarily unavailable. Please try again in a moment.",
+                    });
+                    return;
+                }
+                const marked = await paymentProofs.markServed(proofKey, "demo", amount, undefined, {
+                    ...(ext.utr ? { utr: ext.utr } : {}),
+                    ...(txnId ? { txnId } : {}),
+                });
+                if (marked === "duplicate" || marked === "already_served") {
+                    logger.log(`[web-chat] paymentProofs.markServed duplicate (${marked}) client=${clientId} user=${webUserId} utr=${maskUtr(refs[0])}`);
+                    respond(res, 200, {
+                        decision: "duplicate",
+                        unlockCall: false,
+                        replyText: "This payment has already been used.",
+                    });
+                    return;
+                }
+                if (marked !== "served") {
+                    logger.warn(`[web-chat] paymentProofs.markServed failed (${marked}) client=${clientId} user=${webUserId}`);
+                    respond(res, 200, {
+                        decision: "service_unavailable",
+                        unlockCall: false,
+                        replyText: "Verification service is temporarily unavailable. Please try again in a moment.",
+                    });
+                    return;
+                }
+            }
+            // 4.8 Atomic credit write on tgclients.webChatUsers
             let updated = null;
             try {
                 updated = await webChatUsers.findOneAndUpdate({
@@ -92834,6 +92891,7 @@ function createWebChatVerifyHandler(overrides = {}) {
                     },
                     $set: {
                         stage: "paid",
+                        lastPaidAt: nowDate,
                         lastSeenAt: nowDate,
                         updatedAt: nowDate,
                     },
