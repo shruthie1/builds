@@ -66529,8 +66529,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "48470c40bb3c171e8e8bc4a6db0593f7d045d5cc" : 0;
-    const builtAt =  true ? "2026-12-15T19:59:34.561Z" : 0;
+    const sha =  true ? "06ad4d0070ee5514ca4c7e16fa6abb0df49eaeae" : 0;
+    const builtAt =  true ? "2026-12-16T20:07:35.985Z" : 0;
     return { sha, builtAt };
 }
 
@@ -112447,7 +112447,7 @@ const FRAUD_GRACE_MS = 15 * MINUTE_MS;
 /** An open request can be answered for this long (also after the block). */
 const ASK_ANSWER_WINDOW_MS = 24 * 60 * MINUTE_MS;
 /** old_time reasons only a real reference answers (confirmsAsk). FAKE_STREAK / CHAT_PROVEN_FAKE: chat-fakes.ts holds. */
-const NEEDS_REAL_REFERENCE_REASONS = new Set(['IMPOSSIBLE_REFERENCE', 'NO_UTR_NO_TIME_SAME_AMOUNT', 'FAKE_STREAK', 'CHAT_PROVEN_FAKE', 'NO_UTR_VELOCITY', 'MODEL_DOUBT', 'COPY_ACROSS_PERSONAS', 'STATUS_UNKNOWN', 'SAME_MINUTE_OTHER_AMOUNT', 'PRINTED_BEFORE_CALL_NO_UTR', 'COPIED_REFERENCE']);
+const NEEDS_REAL_REFERENCE_REASONS = new Set(['IMPOSSIBLE_REFERENCE', 'NO_UTR_NO_TIME_SAME_AMOUNT', 'FAKE_STREAK', 'CHAT_PROVEN_FAKE', 'NO_UTR_VELOCITY', 'NAME_ONLY_HIGH_AMOUNT', 'MODEL_DOUBT', 'COPY_ACROSS_PERSONAS', 'STATUS_UNKNOWN', 'SAME_MINUTE_OTHER_AMOUNT', 'PRINTED_BEFORE_CALL_NO_UTR', 'COPIED_REFERENCE']);
 /** Uppercase, separators removed. Null for masked ("XXXX", "****"), too short, or no digits at all. */
 function normalizeUtr(raw) {
     if (typeof raw !== 'string')
@@ -114191,6 +114191,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   COPIED_REFERENCE: () => (/* binding */ COPIED_REFERENCE),
 /* harmony export */   COPY_ACROSS_PERSONAS: () => (/* binding */ COPY_ACROSS_PERSONAS),
+/* harmony export */   NAME_ONLY_HIGH_AMOUNT: () => (/* binding */ NAME_ONLY_HIGH_AMOUNT),
 /* harmony export */   NO_HOLDS: () => (/* binding */ NO_HOLDS),
 /* harmony export */   NO_UTR_NO_TIME_SAME_AMOUNT: () => (/* binding */ NO_UTR_NO_TIME_SAME_AMOUNT),
 /* harmony export */   NO_UTR_VELOCITY: () => (/* binding */ NO_UTR_VELOCITY),
@@ -114199,6 +114200,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   clockLagVouch: () => (/* binding */ clockLagVouch),
 /* harmony export */   copiedReferenceRow: () => (/* binding */ copiedReferenceRow),
 /* harmony export */   historyVerdict: () => (/* binding */ historyVerdict),
+/* harmony export */   isNameOnlyHighAmount: () => (/* binding */ isNameOnlyHighAmount),
 /* harmony export */   noUtrVelocityHold: () => (/* binding */ noUtrVelocityHold),
 /* harmony export */   sameMinuteOtherAmount: () => (/* binding */ sameMinuteOtherAmount)
 /* harmony export */ });
@@ -114206,7 +114208,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _resend__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ./resend */ "./src/payments/proof-gate/resend.ts");
 /* harmony import */ var _chat_fakes__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ./chat-fakes */ "./src/payments/proof-gate/chat-fakes.ts");
 /* harmony import */ var _reference_reuse__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ./reference-reuse */ "./src/payments/proof-gate/reference-reuse.ts");
-/* harmony import */ var _tg_db_collections_payment_proofs_repository__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! @tg/db/collections/payment-proofs.repository */ "../../packages/tg-db/src/collections/payment-proofs.repository.ts");
+/* harmony import */ var _ladder__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ../ladder */ "./src/payments/ladder.ts");
+/* harmony import */ var _tg_db_collections_payment_proofs_repository__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @tg/db/collections/payment-proofs.repository */ "../../packages/tg-db/src/collections/payment-proofs.repository.ts");
 /**
  * What this user's history says about one payment screenshot: ONE pure decision over ONE read batch (gate.ts check()).
  * Order (rewrite 2026-11-14, docs/PAYMENT-SCREENSHOT-FLOW.md section 0): the same payment credited before, or held by the gate in
@@ -114220,6 +114223,7 @@ __webpack_require__.r(__webpack_exports__);
 
 
 
+
 /**
  * The served rows the classic rules (classifyAgainstServed: file, UTR, picture, payee minute) may judge: a row inside
  * the 7-day recent window (or with no readable createdAt), or an older one that shares this screenshot's file or UTR. An older row found only through
@@ -114227,7 +114231,7 @@ __webpack_require__.r(__webpack_exports__);
  * screenshot EDITED_PICTURE (codex review 2026-12-01).
  */
 function classicMatches(f, served, nowMs) {
-    const since = nowMs - _tg_db_collections_payment_proofs_repository__WEBPACK_IMPORTED_MODULE_4__.PAYMENT_PROOF_RECENT_MS;
+    const since = nowMs - _tg_db_collections_payment_proofs_repository__WEBPACK_IMPORTED_MODULE_5__.PAYMENT_PROOF_RECENT_MS;
     return served.filter((m) => {
         // No readable createdAt: judged as before (only a known-old row is narrowed).
         const created = m.doc.createdAt === undefined ? NaN : new Date(m.doc.createdAt).getTime();
@@ -114238,10 +114242,22 @@ function classicMatches(f, served, nowMs) {
         return !!f.utr && (0,_decide__WEBPACK_IMPORTED_MODULE_0__.normalizeUtr)(m.doc.utr) === f.utr;
     });
 }
-/** R1 (owner 2026-11-14): credited no-UTR ₹ of this chat in 24 h (any persona, this one included) that holds a no-UTR credit. */
-const NO_UTR_VELOCITY_LIMIT = 600;
+/** R1 (owner 2026-11-14; tightened 2026-12-17): credited no-UTR ₹ of this chat in 24 h (any persona, this one included) that holds a no-UTR credit. */
+const NO_UTR_VELOCITY_LIMIT = 300;
 const NO_UTR_VELOCITY_WINDOW_MS = 24 * 60 * 60000;
 const NO_UTR_VELOCITY = 'NO_UTR_VELOCITY';
+/** High-value name-only receipt (>= FULL_SHOW_MIN, no payee UPI ID or masked VPA in text): details page decides (2026-12-17). */
+const NAME_ONLY_HIGH_AMOUNT = 'NAME_ONLY_HIGH_AMOUNT';
+const MASKED_VPA_RE = /[a-z0-9._*•·-]{3,}@[a-z]{2,15}\b/i;
+function isNameOnlyHighAmount(f) {
+    if ((Number(f.amount) || 0) < _ladder__WEBPACK_IMPORTED_MODULE_4__.FULL_SHOW_MIN)
+        return false;
+    if (typeof f.payeeUpiId === 'string' && f.payeeUpiId.trim().includes('@'))
+        return false;
+    if (typeof f.timeText === 'string' && MASKED_VPA_RE.test(f.timeText))
+        return false;
+    return typeof f.payeeName === 'string' && f.payeeName.trim().length > 0;
+}
 /** R1 stickiness ends this long after the newest held screenshot (review 2026-11-14: a genuine payer is never held forever). */
 const NO_UTR_VELOCITY_STICKY_MS = 24 * 60 * 60000;
 /** R2 (owner 2026-11-14): the same amount credited on another persona of this chat, printed within 2 min. */
@@ -114378,7 +114394,7 @@ function clockLagVouch(f, credited, nowMs) {
 }
 /**
  * R1: this screenshot has no UTR, and this chat's credited no-UTR ₹ in the last 24 h (any persona) plus this amount is
- * ₹600 or more; or a NO_UTR_VELOCITY ask was raised after the newest UTR-bearing credit and within 24 h (sticky, owner
+ * ₹300 or more; or a NO_UTR_VELOCITY ask was raised after the newest UTR-bearing credit and within 24 h (sticky, owner
  * 2026-11-14; review F4: the hold ends at a UTR credit OR 24 h after the newest held screenshot, whichever is first).
  */
 function noUtrVelocityHold(f, credited, open, recent, nowMs) {
@@ -114634,7 +114650,8 @@ const OPS_SUMMARY = {
     IMPOSSIBLE_REFERENCE: 'Reference has an impossible length (real ones have 12 digits).',
     FAKE_STREAK: 'FAKE_STREAK: 2+ fake screenshots since the open fake warning; the details page decides.',
     CHAT_PROVEN_FAKE: 'CHAT_PROVEN_FAKE: no UTR, and this chat sent a proven fake before; the details page decides.',
-    [_history__WEBPACK_IMPORTED_MODULE_1__.NO_UTR_VELOCITY]: 'NO_UTR_VELOCITY: no UTR, and this chat\'s no-UTR credits in 24 h reach ₹600; the details page decides.',
+    [_history__WEBPACK_IMPORTED_MODULE_1__.NO_UTR_VELOCITY]: 'NO_UTR_VELOCITY: no UTR, and this chat\'s no-UTR credits in 24 h reach ₹300; the details page decides.',
+    [_history__WEBPACK_IMPORTED_MODULE_1__.NAME_ONLY_HIGH_AMOUNT]: 'NAME_ONLY_HIGH_AMOUNT: receipt is ₹200+ with payee name only (no UPI ID); the details page decides.',
     [_history__WEBPACK_IMPORTED_MODULE_1__.SAME_MINUTE_OTHER_AMOUNT]: 'SAME_MINUTE_OTHER_AMOUNT: a payment printed in the same minute with another amount was credited on this chat in 48 h; the details page decides.',
     [_history__WEBPACK_IMPORTED_MODULE_1__.COPIED_REFERENCE]: 'COPIED_REFERENCE: the UTR is an edit of one this chat already sent (at most 9 apart, or the same last 4 with 1-2 digits changed); the details page decides.',
     [_history__WEBPACK_IMPORTED_MODULE_1__.COPY_ACROSS_PERSONAS]: 'COPY_ACROSS_PERSONAS: the same amount, printed within 2 min, was credited on another persona of this chat; the details page decides.',
@@ -114655,6 +114672,7 @@ const HOLD_WORDING = {
     FAKE_STREAK: 'again',
     CHAT_PROVEN_FAKE: 'again',
     [_history__WEBPACK_IMPORTED_MODULE_1__.NO_UTR_VELOCITY]: 'again',
+    [_history__WEBPACK_IMPORTED_MODULE_1__.NAME_ONLY_HIGH_AMOUNT]: 'copy',
     [STATUS_UNKNOWN]: 'copy',
     [_history__WEBPACK_IMPORTED_MODULE_1__.SAME_MINUTE_OTHER_AMOUNT]: 'copy',
     [_history__WEBPACK_IMPORTED_MODULE_1__.COPIED_REFERENCE]: 'copy',
@@ -114713,6 +114731,8 @@ function decideGate(e) {
         return holdAsk(STATUS_UNKNOWN);
     if (e.holds.noUtrVelocity)
         return holdAsk(_history__WEBPACK_IMPORTED_MODULE_1__.NO_UTR_VELOCITY);
+    if ((0,_history__WEBPACK_IMPORTED_MODULE_1__.isNameOnlyHighAmount)(e.facts))
+        return holdAsk(_history__WEBPACK_IMPORTED_MODULE_1__.NAME_ONLY_HIGH_AMOUNT);
     // Same printed minute, other amount (owner 2026-11-15): looks like a credited receipt with its amount edited. Not proven
     // fake (owner: ask when unproven); the neutral details-page ask, which only a real reference answers.
     if (e.holds.sameMinute)
