@@ -66529,8 +66529,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "06ad4d0070ee5514ca4c7e16fa6abb0df49eaeae" : 0;
-    const builtAt =  true ? "2026-12-16T20:07:35.985Z" : 0;
+    const sha =  true ? "8aa24c2b9d1b874debda1a1b8c5a2fb1ac7c32da" : 0;
+    const builtAt =  true ? "2026-12-17T14:03:00.478Z" : 0;
     return { sha, builtAt };
 }
 
@@ -93063,10 +93063,13 @@ function createWebChatVerifyHandler(overrides = {}) {
                 });
                 return;
             }
-            // 4.5 Canonical UTR / TxnID via servedRefsOf
+            // 4.5 Canonical UTR / TxnID via servedRefsOf.
+            // Align with tg-aut: allow first-time < SECOND_SHOW_MIN (₹30-₹99 demo) summary screens without UTR
+            // (already verified OURS, not fake, not old, and image-deduped); ₹100+ and repeat payers still require a UTR.
             const txnId = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_14__.txnIdOf)(rawText) ?? null;
             const refs = (0,_tg_db_collections_payment_reference__WEBPACK_IMPORTED_MODULE_2__.servedRefsOf)({ utr: ext.utr, txnId });
-            if (refs.length === 0) {
+            const allowNoUtrDemo = refs.length === 0 && amount < _payments_ladder__WEBPACK_IMPORTED_MODULE_15__.SECOND_SHOW_MIN && (priorUser?.totalPaid ?? 0) === 0;
+            if (refs.length === 0 && !allowNoUtrDemo) {
                 await archiveAttempt({
                     outcome: "other",
                     reasons: ["MISSING_UTR"],
@@ -93085,34 +93088,36 @@ function createWebChatVerifyHandler(overrides = {}) {
                 return;
             }
             // 4.6 Post-Vision dedupe
-            for (const ref of refs) {
-                const refKey = `ref:${ref}`;
-                if (deps.inFlightKeys.has(refKey)) {
-                    logger.log(`[web-chat] post-vision duplicate (in-flight ref) client=${clientId} user=${webUserId} utr=${maskUtr(ref)}`);
+            if (refs.length > 0) {
+                for (const ref of refs) {
+                    const refKey = `ref:${ref}`;
+                    if (deps.inFlightKeys.has(refKey)) {
+                        logger.log(`[web-chat] post-vision duplicate (in-flight ref) client=${clientId} user=${webUserId} utr=${maskUtr(ref)}`);
+                        respond(res, 200, {
+                            decision: "duplicate",
+                            unlockCall: false,
+                            replyText: "This payment has already been submitted.",
+                        });
+                        return;
+                    }
+                }
+                for (const ref of refs) {
+                    const refKey = `ref:${ref}`;
+                    deps.inFlightKeys.add(refKey);
+                    acquiredKeys.push(refKey);
+                }
+                const existingRef = await webChatUsers.findOne({ paidUtrs: { $in: refs } }, { projection: { _id: 1 } });
+                if (existingRef) {
+                    logger.log(`[web-chat] post-vision duplicate (webChatUsers utr) client=${clientId} user=${webUserIdMasked} utr=${maskUtr(refs[0])}`);
+                    await archiveAttempt({ outcome: "repeat", reasons: ["WEB_CHAT_UTR_DUPLICATE"], payee: payeeClass, paymentMs, vision, rawText, amount });
                     respond(res, 200, {
                         decision: "duplicate",
                         unlockCall: false,
-                        replyText: "This payment has already been submitted.",
+                        proofId,
+                        replyText: "This payment has already been used.",
                     });
                     return;
                 }
-            }
-            for (const ref of refs) {
-                const refKey = `ref:${ref}`;
-                deps.inFlightKeys.add(refKey);
-                acquiredKeys.push(refKey);
-            }
-            const existingRef = await webChatUsers.findOne({ paidUtrs: { $in: refs } }, { projection: { _id: 1 } });
-            if (existingRef) {
-                logger.log(`[web-chat] post-vision duplicate (webChatUsers utr) client=${clientId} user=${webUserIdMasked} utr=${maskUtr(refs[0])}`);
-                await archiveAttempt({ outcome: "repeat", reasons: ["WEB_CHAT_UTR_DUPLICATE"], payee: payeeClass, paymentMs, vision, rawText, amount });
-                respond(res, 200, {
-                    decision: "duplicate",
-                    unlockCall: false,
-                    proofId,
-                    replyText: "This payment has already been used.",
-                });
-                return;
             }
             if (paymentProofs) {
                 const postMatches = await paymentProofs.servedCandidates({
@@ -93136,7 +93141,7 @@ function createWebChatVerifyHandler(overrides = {}) {
                     return;
                 }
                 if (postMatches.length > 0) {
-                    logger.log(`[web-chat] post-vision duplicate (paymentProofs ${postMatches[0].by}) client=${clientId} user=${webUserIdMasked} utr=${maskUtr(refs[0])}`);
+                    logger.log(`[web-chat] post-vision duplicate (paymentProofs ${postMatches[0].by}) client=${clientId} user=${webUserIdMasked} utr=${refs[0] ? maskUtr(refs[0]) : "none"}`);
                     await archiveAttempt({ outcome: "repeat", reasons: [`PROOF_DUP_${String(postMatches[0].by || "UTR").toUpperCase()}`], payee: payeeClass, paymentMs, vision, rawText, amount });
                     respond(res, 200, {
                         decision: "duplicate",
@@ -93189,7 +93194,7 @@ function createWebChatVerifyHandler(overrides = {}) {
                     ...(txnId ? { txnId } : {}),
                 });
                 if (marked === "duplicate" || marked === "already_served") {
-                    logger.log(`[web-chat] paymentProofs.markServed duplicate (${marked}) client=${clientId} user=${webUserIdMasked} utr=${maskUtr(refs[0])}`);
+                    logger.log(`[web-chat] paymentProofs.markServed duplicate (${marked}) client=${clientId} user=${webUserIdMasked} utr=${refs[0] ? maskUtr(refs[0]) : "none"}`);
                     await archiveAttempt({ outcome: "repeat", reasons: ["MARK_SERVED_DUPLICATE"], payee: payeeClass, paymentMs, vision, rawText, amount });
                     respond(res, 200, {
                         decision: "duplicate",
@@ -93216,13 +93221,13 @@ function createWebChatVerifyHandler(overrides = {}) {
                     webUserId,
                     clientId,
                     blocked: { $ne: true },
-                    paidUtrs: { $nin: refs },
+                    ...(refs.length > 0 ? { paidUtrs: { $nin: refs } } : { totalPaid: { $not: { $gt: 0 } } }),
                     paidImageHashes: { $ne: fp.sha256 },
                 }, {
                     $inc: { totalPaid: amount, callCredits: creditsToAdd },
                     $max: { highestPaid: amount },
                     $addToSet: {
-                        paidUtrs: { $each: refs },
+                        ...(refs.length > 0 ? { paidUtrs: { $each: refs } } : {}),
                         paidImageHashes: fp.sha256,
                     },
                     $set: {
@@ -93241,7 +93246,7 @@ function createWebChatVerifyHandler(overrides = {}) {
             }
             catch (err) {
                 if (err?.code === 11000) {
-                    logger.log(`[web-chat] atomic credit 11000 duplicate client=${clientId} user=${webUserIdMasked} utr=${maskUtr(refs[0])}`);
+                    logger.log(`[web-chat] atomic credit 11000 duplicate client=${clientId} user=${webUserIdMasked} utr=${refs[0] ? maskUtr(refs[0]) : "none"}`);
                     respond(res, 200, {
                         decision: "duplicate",
                         unlockCall: false,
@@ -93253,7 +93258,7 @@ function createWebChatVerifyHandler(overrides = {}) {
                 throw err;
             }
             if (!updated) {
-                logger.log(`[web-chat] atomic credit no-match duplicate client=${clientId} user=${webUserIdMasked} utr=${maskUtr(refs[0])}`);
+                logger.log(`[web-chat] atomic credit no-match duplicate client=${clientId} user=${webUserIdMasked} utr=${refs[0] ? maskUtr(refs[0]) : "none"}`);
                 respond(res, 200, {
                     decision: "duplicate",
                     unlockCall: false,
@@ -93262,13 +93267,13 @@ function createWebChatVerifyHandler(overrides = {}) {
                 });
                 return;
             }
-            const utrMasked = maskUtr(refs[0]);
+            const utrMasked = refs[0] ? maskUtr(refs[0]) : "none";
             const totalPaid = typeof updated.totalPaid === "number" ? updated.totalPaid : amount;
             const highestPaid = typeof updated.highestPaid === "number" ? updated.highestPaid : amount;
             const callCredits = typeof updated.callCredits === "number" ? updated.callCredits : creditsToAdd;
             await archiveAttempt({
                 outcome: "credited",
-                reasons: ["WEB_CHAT_VERIFIED"],
+                reasons: allowNoUtrDemo ? ["WEB_CHAT_VERIFIED", "WEB_CHAT_DEMO_NO_UTR"] : ["WEB_CHAT_VERIFIED"],
                 payee: payeeClass,
                 paymentMs,
                 vision,
