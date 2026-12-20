@@ -66529,8 +66529,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "a5977ed0b17316261d4cc7372e38eabc9ce7531a" : 0;
-    const builtAt =  true ? "2026-12-20T07:22:07.480Z" : 0;
+    const sha =  true ? "7b3fac7881a5e649cce61c92dc3212e4616e6d81" : 0;
+    const builtAt =  true ? "2026-12-20T07:42:43.029Z" : 0;
     return { sha, builtAt };
 }
 
@@ -115375,10 +115375,12 @@ const COMPLETED_SUCCESSFULLY = /\bhas\s+been\s+completed\s+successfully\b/i;
  * "Transfer Details" was credited on Telegram from 2026-12-14, and the web chat never checked it. Used by
  * fabricatedTextReasons (the shared fake list) and screenshot/screen-verdict.ts (the shared screen decision), never copied.
  */
-// Any "success" word ("Transaction Successful", OCR "Successfull", "paid successfully", "Success") or "Paid to"; not "unsuccessful".
-const PHONEPE_SUCCESS_WORDS = /\bpaid to\b|\bsuccess/;
-// Failed / pending words; above "Payment to" they mark PhonePe's own failed / pending page.
-const PHONEPE_FAILED_WORDS = /\bfail|\bpending\b|\bdeclined\b|\bunsuccessful\b|\bnot debited\b/;
+// Any "success" word ("Transaction Successful", "paid successfully", "Success") or "Paid to", with the OCR misreads seen
+// on genuine receipts: "Succesful" / "Sucessful" / "Successfull" (suc+es), "Pald to" / "Pa1d to" / "Pa|d to" (review
+// 2026-12-20: a genuine "Transaction Succesful ... Pald to" receipt was flagged fake). Not "unsuccessful" (no \b before s).
+const PHONEPE_SUCCESS_WORDS = /\bpa[il1|]d to\b|\bsuc+es/;
+// Failed / pending words, "unsuccessful" with the same misreads; above "Payment to" they mark PhonePe's own failed page.
+const PHONEPE_FAILED_WORDS = /\bfail|\bpending\b|\bdeclined\b|\bunsuc+es|\bnot debited\b/;
 function isPhonePePaymentToScreen(text) {
     const t = String(text ?? '').toLowerCase().replace(/\s+/g, ' ');
     const at = t.indexOf('payment to');
