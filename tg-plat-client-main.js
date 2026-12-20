@@ -66529,8 +66529,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "4b32c7ff266fa23ab8a1fddfdecc0a5335f68325" : 0;
-    const builtAt =  true ? "2026-12-20T13:50:50.922Z" : 0;
+    const sha =  true ? "c69366e87babb7937d236e11c9eea5ca94f9b3b0" : 0;
+    const builtAt =  true ? "2026-12-20T14:52:50.549Z" : 0;
     return { sha, builtAt };
 }
 
@@ -92472,15 +92472,17 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _payments_upi__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ../../payments/upi */ "./src/payments/upi.ts");
 /* harmony import */ var _payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ../../payments/proof-check/upi-ownership */ "./src/payments/proof-check/upi-ownership.ts");
 /* harmony import */ var _payments_proof_check__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../../payments/proof-check */ "./src/payments/proof-check/index.ts");
-/* harmony import */ var _payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../../payments/proof-gate/signals */ "./src/payments/proof-gate/signals.ts");
-/* harmony import */ var _payments_payment_time__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../../payments/payment-time */ "./src/payments/payment-time.ts");
-/* harmony import */ var _payments_proof_archive_recorder__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../../payments/proof-archive/recorder */ "./src/payments/proof-archive/recorder.ts");
-/* harmony import */ var _payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../../payments/proof-archive/verdict */ "./src/payments/proof-archive/verdict.ts");
-/* harmony import */ var _payments_ladder__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ../../payments/ladder */ "./src/payments/ladder.ts");
-/* harmony import */ var _payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ../../payments/screenshot/paid-to-us */ "./src/payments/screenshot/paid-to-us.ts");
-/* harmony import */ var _payments_screenshot_image_details__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ../../payments/screenshot/image-details */ "./src/payments/screenshot/image-details.ts");
-/* harmony import */ var _payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! ../../payments/screenshot/parse-image */ "./src/payments/screenshot/parse-image.ts");
-/* harmony import */ var _payments_screenshot_screen_verdict__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(/*! ../../payments/screenshot/screen-verdict */ "./src/payments/screenshot/screen-verdict.ts");
+/* harmony import */ var _payments_proof_gate_flow__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../../payments/proof-gate/flow */ "./src/payments/proof-gate/flow.ts");
+/* harmony import */ var _payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../../payments/proof-gate/signals */ "./src/payments/proof-gate/signals.ts");
+/* harmony import */ var _payments_payment_time__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../../payments/payment-time */ "./src/payments/payment-time.ts");
+/* harmony import */ var _payments_proof_archive_recorder__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../../payments/proof-archive/recorder */ "./src/payments/proof-archive/recorder.ts");
+/* harmony import */ var _payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ../../payments/proof-archive/verdict */ "./src/payments/proof-archive/verdict.ts");
+/* harmony import */ var _payments_ladder__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ../../payments/ladder */ "./src/payments/ladder.ts");
+/* harmony import */ var _payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ../../payments/screenshot/paid-to-us */ "./src/payments/screenshot/paid-to-us.ts");
+/* harmony import */ var _payments_screenshot_image_details__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! ../../payments/screenshot/image-details */ "./src/payments/screenshot/image-details.ts");
+/* harmony import */ var _payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(/*! ../../payments/screenshot/parse-image */ "./src/payments/screenshot/parse-image.ts");
+/* harmony import */ var _payments_screenshot_screen_verdict__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(/*! ../../payments/screenshot/screen-verdict */ "./src/payments/screenshot/screen-verdict.ts");
+
 
 
 
@@ -92644,7 +92646,7 @@ function createWebChatVerifyHandler(overrides = {}) {
             const askSince = new Date(nowMs - SERVED_ASK_WINDOW_MS);
             const webChatId = webChatIdOf(webUserId);
             const webMsgId = webMsgIdOf(nowMs);
-            const proofId = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_16__.proofIdOf)(clientId, webChatId, webMsgId) ?? undefined;
+            const proofId = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_17__.proofIdOf)(clientId, webChatId, webMsgId) ?? undefined;
             const webUserIdMasked = maskUtr(webUserId);
             // 1b. Pre-Vision user block check (keyed on webUserId+clientId, never shared IP; 0 Vision calls)
             const priorUser = await webChatUsers.findOne({ webUserId, clientId }, { projection: { totalPaid: 1, watchedVideos: 1, blocked: 1, fakeAttempts: 1 } });
@@ -92691,7 +92693,7 @@ function createWebChatVerifyHandler(overrides = {}) {
                     return;
                 try {
                     const extInfo = opts.vision?.extraction;
-                    const record = new _payments_proof_archive_recorder__WEBPACK_IMPORTED_MODULE_15__.ProofRecord({
+                    const record = new _payments_proof_archive_recorder__WEBPACK_IMPORTED_MODULE_16__.ProofRecord({
                         chatId: webChatId,
                         msgId: webMsgId,
                         clientId,
@@ -92841,8 +92843,8 @@ function createWebChatVerifyHandler(overrides = {}) {
             // to" screen paid to us is a fake (4.3); status unknown needs a UTR (4.5). The web chat also refuses the model's
             // own failed / pending status (owner 2026-12-20; Telegram credits a status-unknown page with a real reference), but
             // never before the fake screen (owner 2026-12-20: a "Payment to" page with failed words stays a fraud).
-            const details = (0,_payments_screenshot_image_details__WEBPACK_IMPORTED_MODULE_19__.imageDetailsOf)(vision, nowMs);
-            const screen = (0,_payments_screenshot_screen_verdict__WEBPACK_IMPORTED_MODULE_21__.screenVerdictOf)(details, { ...(0,_payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_20__.parseImage)(details), localFailed: (0,_payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_20__.isLocalFailed)(details) });
+            const details = (0,_payments_screenshot_image_details__WEBPACK_IMPORTED_MODULE_20__.imageDetailsOf)(vision, nowMs);
+            const screen = (0,_payments_screenshot_screen_verdict__WEBPACK_IMPORTED_MODULE_22__.screenVerdictOf)(details, { ...(0,_payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_21__.parseImage)(details), localFailed: (0,_payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_21__.isLocalFailed)(details) });
             const visionNotDone = screen !== "fake_screen" && (ext.status === "failed" || ext.status === "pending");
             if (screen === "failed" || screen === "unfinished" || visionNotDone) {
                 await archiveAttempt({
@@ -92890,10 +92892,10 @@ function createWebChatVerifyHandler(overrides = {}) {
             }
             const amount = Math.round(ext.amount);
             // ONE text for every check below and the screen verdict above (image-details.ts screenTextOf; ocrText first, as Telegram).
-            const rawText = (0,_payments_screenshot_image_details__WEBPACK_IMPORTED_MODULE_19__.screenTextOf)(details);
+            const rawText = (0,_payments_screenshot_image_details__WEBPACK_IMPORTED_MODULE_20__.screenTextOf)(details);
             const personaNames = deps.getPersonaNames();
             // 4.3 Authenticity / fake-score / fabricated-text / payee check via tg-aut proof-check + proof-gate
-            const payeeResult = (0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_18__.payeeVerdict)({
+            const payeeResult = (0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_19__.payeeVerdict)({
                 text: rawText,
                 payeeName: ext.payeeName,
                 payeeUpiId: ext.payeeUpiId,
@@ -92904,7 +92906,7 @@ function createWebChatVerifyHandler(overrides = {}) {
                 personaNames,
                 upiListLoaded: ownUpiIds.length > 0,
             });
-            const payeeClass = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_16__.payeeClassOf)(payeeResult);
+            const payeeClass = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_17__.payeeClassOf)(payeeResult);
             const gateDecision = (0,_payments_proof_check__WEBPACK_IMPORTED_MODULE_12__.proofCheck)({
                 vision,
                 ctx: {
@@ -92919,7 +92921,7 @@ function createWebChatVerifyHandler(overrides = {}) {
                 ownUpiIds,
                 personaNames,
             });
-            const hardFakeReasons = (0,_payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_13__.fakeReasonsOf)({
+            const hardFakeReasons = (0,_payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_14__.fakeReasonsOf)({
                 fakeText: false,
                 details: { text: rawText, time: ext.time?.raw ?? null },
                 arrivalMs: nowMs,
@@ -92929,11 +92931,17 @@ function createWebChatVerifyHandler(overrides = {}) {
                 && gateDecision.reasons.some((r) => r !== "UPI_NOT_OURS");
             // PhonePe's "Payment to" screen paid to us is a fake by itself (screen-verdict.ts), whatever the fake list says.
             const screenFakeReasons = screen === "fake_screen" ? ["PHONEPE_PAYMENT_TO_SCREEN"] : [];
-            const isConclusiveFake = gateDecision.decision === "BLOCK"
+            // A proof BLOCK proves a fake only when it rests on printed text (TEXT_PROVEN_BLOCKS, the set Telegram uses in
+            // processImage handleProofBlockedImage). A model-only BLOCK (LLM_FAKE_*) is a doubt (review 2026-12-20 F2): the
+            // screenshot is refused with the same "could not be verified" answer, never counted, blocked or marked.
+            const textProvenBlock = gateDecision.decision === "BLOCK"
+                && gateDecision.reasons.some((r) => _payments_proof_gate_flow__WEBPACK_IMPORTED_MODULE_13__.TEXT_PROVEN_BLOCKS.has(r));
+            const isConclusiveFake = textProvenBlock
                 || payeeResult.verdict === "TAMPERED"
                 || hardFakeReasons.length > 0
                 || screenFakeReasons.length > 0;
             const isSuspectedFake = isConclusiveFake
+                || gateDecision.decision === "BLOCK"
                 || nonPayeeGateAsk
                 || ext.authenticity?.verdict === "fake"
                 || vision.secondOpinion?.authenticity?.verdict === "fake";
@@ -92946,14 +92954,13 @@ function createWebChatVerifyHandler(overrides = {}) {
                 ]));
                 logger.warn(`[web-chat] fake_suspected client=${clientId} user=${webUserIdMasked} conclusive=${isConclusiveFake} payee=${payeeResult.verdict} reasons=${allReasons.join(",")}`);
                 // Fair auto-block: NEVER auto-block on a single uncertain or model-only detection or shared IP.
-                // Only auto-block the specific webUserId on deterministic fraud (non-LLM BLOCK / TAMPERED) or >=2 fake attempts.
+                // Only auto-block the specific webUserId on printed-text fraud (text-proven BLOCK / TAMPERED) or the 2nd proven
+                // fake (fakeAttempts counts proven fakes only).
                 let shouldAutoBlock = false;
                 if (isConclusiveFake) {
                     const nextFakeAttempts = (priorUser?.fakeAttempts ?? 0) + 1;
-                    const isDeterministicBlock = gateDecision.decision === "BLOCK"
-                        && gateDecision.reasons.some((r) => !r.startsWith("LLM_FAKE_"));
                     shouldAutoBlock =
-                        isDeterministicBlock
+                        textProvenBlock
                             || payeeResult.verdict === "TAMPERED"
                             || nextFakeAttempts >= 2;
                     await webChatUsers.findOneAndUpdate({ webUserId, clientId }, {
@@ -93001,13 +93008,11 @@ function createWebChatVerifyHandler(overrides = {}) {
                             }
                             : {}),
                     }, { upsert: true });
+                    // Fired, not awaited (review 2026-12-20 F4): the answer must not wait on CMS (payment-local gives up at 28 s).
                     if (shouldAutoBlock) {
-                        try {
-                            await deps.markFake(webChatId, allReasons.length ? allReasons : ["FAKE_PROOF"]);
-                        }
-                        catch (err) {
-                            logger.warn(`fake-mark failed chat=${webChatId.slice(-4)} status=${err instanceof Error ? err.name : "error"}`);
-                        }
+                        void Promise.resolve()
+                            .then(() => deps.markFake(webChatId, allReasons.length ? allReasons : ["FAKE_PROOF"]))
+                            .catch((err) => logger.warn(`fake-mark failed chat=${webChatId.slice(-4)} status=${err instanceof Error ? err.name : "error"}`));
                     }
                 }
                 await archiveAttempt({
@@ -93080,11 +93085,11 @@ function createWebChatVerifyHandler(overrides = {}) {
             }
             // 4.4b Receipt time check (pure payment-time helpers — no live ops alerts, never auto-blocks)
             const timeRawStr = ext.time?.raw ?? null;
-            const parsedTimeDate = timeRawStr ? (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_14__.parsePaymentTime)(timeRawStr, nowDate, rawText) : null;
-            const paymentMs = (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_14__.phonePeTxnTimeMs)(rawText)
+            const parsedTimeDate = timeRawStr ? (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_15__.parsePaymentTime)(timeRawStr, nowDate, rawText) : null;
+            const paymentMs = (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_15__.phonePeTxnTimeMs)(rawText)
                 ?? (typeof ext.time?.epochMs === "number" && Number.isFinite(ext.time.epochMs) ? ext.time.epochMs : null)
                 ?? (parsedTimeDate ? parsedTimeDate.getTime() : null);
-            if (paymentMs !== null && ((0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_14__.paymentDay)(paymentMs, nowMs) === "old" || nowMs - paymentMs > _payments_payment_time__WEBPACK_IMPORTED_MODULE_14__.REFERENCE_MAX_AGE_MS)) {
+            if (paymentMs !== null && ((0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_15__.paymentDay)(paymentMs, nowMs) === "old" || nowMs - paymentMs > _payments_payment_time__WEBPACK_IMPORTED_MODULE_15__.REFERENCE_MAX_AGE_MS)) {
                 logger.log(`[web-chat] old_receipt client=${clientId} user=${webUserIdMasked} ageMin=${Math.round((nowMs - paymentMs) / 60000)}`);
                 await archiveAttempt({
                     outcome: "old_time",
@@ -93106,13 +93111,13 @@ function createWebChatVerifyHandler(overrides = {}) {
             // 4.5 Canonical UTR / TxnID via servedRefsOf.
             // Align with tg-aut: allow first-time < SECOND_SHOW_MIN (₹30-₹99 demo) summary screens without UTR
             // (already verified OURS, not fake, not old, and image-deduped); ₹100+ and repeat payers still require a UTR.
-            const txnId = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_16__.txnIdOf)(rawText) ?? null;
+            const txnId = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_17__.txnIdOf)(rawText) ?? null;
             const refs = (0,_tg_db_collections_payment_reference__WEBPACK_IMPORTED_MODULE_2__.servedRefsOf)({ utr: ext.utr, txnId });
             // The no-UTR demo is once per user across all clients: a user who paid on any client needs a UTR. A status-unknown
             // page always needs one (Telegram: proof-gate STATUS_UNKNOWN ask).
             const allowNoUtrDemo = refs.length === 0
                 && screen !== "status_unknown"
-                && amount < _payments_ladder__WEBPACK_IMPORTED_MODULE_17__.SECOND_SHOW_MIN
+                && amount < _payments_ladder__WEBPACK_IMPORTED_MODULE_18__.SECOND_SHOW_MIN
                 && (priorUser?.totalPaid ?? 0) === 0
                 && (await webChatUsers.findOne({ webUserId, totalPaid: { $gt: 0 } }, { projection: { clientId: 1 } })) === null;
             if (refs.length === 0 && !allowNoUtrDemo) {
@@ -93201,8 +93206,8 @@ function createWebChatVerifyHandler(overrides = {}) {
             // 4.7 Determine prior demo / paid state so upfront ₹100+ payers receive demo + paid show credits
             const hasPriorDemo = Boolean((priorUser?.watchedVideos && priorUser.watchedVideos.length > 0)
                 || (typeof priorUser?.totalPaid === "number" && priorUser.totalPaid > 0));
-            const creditsToAdd = !hasPriorDemo && amount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_17__.SECOND_SHOW_MIN ? 2 : 1;
-            const servedService = amount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_17__.FULL_SHOW_MIN ? "full-show" : amount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_17__.SECOND_SHOW_MIN ? "second-show" : "demo";
+            const creditsToAdd = !hasPriorDemo && amount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_18__.SECOND_SHOW_MIN ? 2 : 1;
+            const servedService = amount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_18__.FULL_SHOW_MIN ? "full-show" : amount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_18__.SECOND_SHOW_MIN ? "second-show" : "demo";
             // 4.8 Claim in paymentProofs first so Telegram tg-aut cannot double-credit the same receipt
             if (paymentProofs?.insert && paymentProofs?.markServed) {
                 const proofKey = {
@@ -94731,8 +94736,10 @@ function paymentFlowWith(client, chatId, db, amountRead, proof) {
         fraudWarned: () => (0,_payments_payment_chat_guard__WEBPACK_IMPORTED_MODULE_1__.noteFraudWarning)(chatId),
         fraudCleared: () => (0,_payments_payment_chat_guard__WEBPACK_IMPORTED_MODULE_1__.clearFraudWarning)(chatId),
         block: () => blockOnEveryPersona(db, chatId),
-        // Proven fake, blocked: the operator's mark through CMS (owner 2026-12-20); unmark is by hand in tg-chats.
+        // Proven fake, blocked: the operator's mark through CMS (owner 2026-12-20); otherwise unmark is by hand in tg-chats.
         markFake: (reasons) => (0,_payments_fake_mark__WEBPACK_IMPORTED_MODULE_7__.markFakeViaCms)(chatId, reasons),
+        // A genuine credit lifted this flow's block: its own mark goes too (never an operator's; review 2026-12-20 F3).
+        unmarkFake: () => (0,_payments_fake_mark__WEBPACK_IMPORTED_MODULE_7__.unmarkOwnFakeViaCms)(chatId),
         unblock: () => db.update(chatId, { canReply: 1, limitTime: 0 }),
         readCanReply: async () => (await db.read(chatId))?.canReply,
         schedule: (task, delayMs, context) => scheduleProcessImageTask(task, delayMs, context),
@@ -109103,7 +109110,8 @@ function legacyScreenshotCreditKey(msgId) {
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   AUTO_FAKE_MARK_BY: () => (/* binding */ AUTO_FAKE_MARK_BY),
-/* harmony export */   markFakeViaCms: () => (/* binding */ markFakeViaCms)
+/* harmony export */   markFakeViaCms: () => (/* binding */ markFakeViaCms),
+/* harmony export */   unmarkOwnFakeViaCms: () => (/* binding */ unmarkOwnFakeViaCms)
 /* harmony export */ });
 /* harmony import */ var axios__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! axios */ "axios");
 /* harmony import */ var axios__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(axios__WEBPACK_IMPORTED_MODULE_0__);
@@ -109114,8 +109122,10 @@ __webpack_require__.r(__webpack_exports__);
  * Proven-fake automatic blocks mark the payer fake through the same CMS endpoint operators use (owner 2026-12-20):
  * POST {CMS}/fake-payment/:chatId/mark. CMS stamps fakePaymentAt on every persona row (or blocks every webChatUsers
  * row of a `web_*` chat) and runs the Postgres fake_payment_mark; tg-aut never writes those itself. Idempotent on CMS.
- * No proofIds: CMS marks every payment of the chat without them. Unmark is by hand in tg-chats.
- * A failed mark never breaks the block or the reply: one log line, no retry.
+ * No proofIds: CMS marks every payment of the chat without them. Unmark is by hand in tg-chats, except one case:
+ * a genuine credit that lands after the flow's own block (unmarkOwnFakeViaCms, review 2026-12-20 F3).
+ * A failed mark never breaks the block or the reply: one log line, no retry. Callers never await it (F4: the reply and
+ * the web answer must not wait on CMS).
  */
 
 
@@ -109126,8 +109136,17 @@ const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_2__.Logger('tg
 const AUTO_FAKE_MARK_BY = 'system:proof-gate';
 const MARK_TIMEOUT_MS = 15000;
 const MAX_REASON = 300;
+// This process's marks still in flight, by chatId: the unmark waits for them so it never lands before its mark.
+const pendingMarks = new Map();
 /** Marks `chatId` fake on CMS. Never throws; true only when CMS answered 2xx. */
-async function markFakeViaCms(chatId, reasons) {
+function markFakeViaCms(chatId, reasons) {
+    const pending = postMark(chatId, reasons);
+    pendingMarks.set(chatId, pending);
+    void pending.finally(() => { if (pendingMarks.get(chatId) === pending)
+        pendingMarks.delete(chatId); });
+    return pending;
+}
+async function postMark(chatId, reasons) {
     const masked = String(chatId).slice(-4);
     const base = (0,_config_runtime_config__WEBPACK_IMPORTED_MODULE_3__.getRuntimeConfigBaseOrNull)();
     if (!base) {
@@ -109149,6 +109168,49 @@ async function markFakeViaCms(chatId, reasons) {
         const e = error;
         logger.warn(`fake-mark failed chat=${masked} status=${e?.response?.status ?? e?.code ?? 'error'}`);
         return false;
+    }
+}
+/**
+ * A genuine credit after the flow's own block (finalise lifts that block): remove the flow's own mark too (review
+ * 2026-12-20 F3). Waits for this process's mark of the chat still in flight, then reads GET /fake-payment/:chatId and
+ * unmarks (POST /fake-payment/:chatId/unmark, by system:proof-gate) only when every marked row was marked by the proof
+ * gate: an operator's mark (or a mix) is never touched. CMS restores canReply only on rows still at 0, so the flow's
+ * unblock (canReply 1) and this unmark end at canReply 1 in either order. Never throws.
+ */
+async function unmarkOwnFakeViaCms(chatId) {
+    const masked = String(chatId).slice(-4);
+    await pendingMarks.get(chatId);
+    const base = (0,_config_runtime_config__WEBPACK_IMPORTED_MODULE_3__.getRuntimeConfigBaseOrNull)();
+    if (!base) {
+        logger.warn(`fake-unmark failed chat=${masked} status=no_cms_base`);
+        return 'failed';
+    }
+    const url = `${base}/fake-payment/${encodeURIComponent(chatId)}`;
+    const headers = { 'Content-Type': 'application/json', 'x-api-key': (0,_tg_core_utils_apiKey__WEBPACK_IMPORTED_MODULE_1__.getApiKey)() };
+    try {
+        const res = await axios__WEBPACK_IMPORTED_MODULE_0___default().get(url, { headers, timeout: MARK_TIMEOUT_MS });
+        const marked = (res?.data?.mongo?.personas ?? []).filter((p) => p?.fakePaymentAt != null);
+        if (marked.length === 0) {
+            logger.log(`fake-unmark skipped chat=${masked} reason=not_marked`);
+            return 'not_marked';
+        }
+        if (marked.some((p) => p.fakePaymentBy !== AUTO_FAKE_MARK_BY)) {
+            logger.warn(`fake-unmark skipped chat=${masked} reason=operator_mark`);
+            return 'not_ours';
+        }
+        const post = await axios__WEBPACK_IMPORTED_MODULE_0___default().post(`${url}/unmark`, { by: AUTO_FAKE_MARK_BY, reason: 'GENUINE_CREDIT_AFTER_BLOCK' }, { headers, timeout: MARK_TIMEOUT_MS });
+        const status = Number(post?.status) || 0;
+        if (status < 200 || status >= 300) {
+            logger.warn(`fake-unmark failed chat=${masked} status=${status}`);
+            return 'failed';
+        }
+        logger.log(`fake-unmark ok chat=${masked}`);
+        return 'unmarked';
+    }
+    catch (error) {
+        const e = error;
+        logger.warn(`fake-unmark failed chat=${masked} status=${e?.response?.status ?? e?.code ?? 'error'}`);
+        return 'failed';
     }
 }
 
@@ -113391,7 +113453,7 @@ class PaymentFlow {
             this.note('fake_blocked', [...reasons, 'SECOND_FAKE']);
             await this.io.reply(this.pick(_messages__WEBPACK_IMPORTED_MODULE_3__.FRAUD_BLOCKED_MESSAGES));
             await this.io.block();
-            await this.markFake(chatId, [...reasons, 'SECOND_FAKE']);
+            this.markFake(chatId, [...reasons, 'SECOND_FAKE']);
             this.io.fraudCleared?.();
             await this.io.notifyOps({ title: 'Fake pay blocked', fields: [{ label: 'Reason', value: label, code: false }] });
             return;
@@ -113408,16 +113470,17 @@ class PaymentFlow {
         }
         this.io.schedule(() => this.fraudBlockDue(due), _decide__WEBPACK_IMPORTED_MODULE_0__.FRAUD_GRACE_MS, `paymentGate.fraudBlock.${chatId}`);
     }
-    /** Proven fake, blocked: mark the payer fake on CMS. A failure never breaks the block or the reply. */
-    async markFake(chatId, reasons) {
-        if (!this.io.markFake)
+    /**
+     * Proven fake, blocked: mark the payer fake on CMS. Fired, not awaited (review 2026-12-20 F4: a slow CMS must not
+     * hold the "blocked" reply); a failure never breaks the block or the reply.
+     */
+    markFake(chatId, reasons) {
+        const mark = this.io.markFake;
+        if (!mark)
             return;
-        try {
-            await this.io.markFake(reasons);
-        }
-        catch (err) {
-            this.io.warn(`fake-mark failed chat=${chatId.slice(-4)} status=${err instanceof Error ? err.name : 'error'}`);
-        }
+        void Promise.resolve()
+            .then(() => mark.call(this.io, reasons))
+            .catch((err) => this.io.warn(`fake-mark failed chat=${chatId.slice(-4)} status=${err instanceof Error ? err.name : 'error'}`));
     }
     /** The warning's grace period is over: block unless the user is already blocked or a real payment closed it. */
     async fraudBlockDue(due) {
@@ -113444,7 +113507,7 @@ class PaymentFlow {
         if (!(await this.gate.markAskBlocked(key)))
             return;
         await this.io.block();
-        await this.markFake(chatId, [...label.split(',').filter(Boolean), 'NO_PAY_IN_15_MIN']);
+        this.markFake(chatId, [...label.split(',').filter(Boolean), 'NO_PAY_IN_15_MIN']);
         this.io.fraudCleared?.();
         // Fired by a touch on another persona than the one that warned: block silently there (that persona never warned).
         if (!due.quiet)
@@ -113711,6 +113774,16 @@ class PaymentFlow {
             this.io.fraudCleared?.();
             const unblock = blocked && (!!asks?.gateBlocked || !!confirmed?.ask?.blockedAt);
             let unblocked = false;
+            // The flow's own block is lifted: its CMS mark goes too (review 2026-12-20 F3: a credit that landed after the
+            // 15-min block). Fired, not awaited: the service must not wait on CMS; the unmark waits for a mark still in
+            // flight and leaves an operator's mark alone. CMS restores canReply only where it is still 0, so this unblock
+            // and the unmark end at canReply 1 in either order.
+            if (unblock && this.io.unmarkFake) {
+                const unmark = this.io.unmarkFake;
+                void Promise.resolve()
+                    .then(() => unmark.call(this.io))
+                    .catch((err) => this.io.warn(`fake-unmark failed chat=${session.facts.chatId.slice(-4)} status=${err instanceof Error ? err.name : 'error'}`));
+            }
             if (unblock)
                 unblocked = (await attempt('unblock', async () => { await this.io.unblock(); return true; })) === true;
             if (closed > 0 || unblocked) {
@@ -115468,12 +115541,18 @@ const COMPLETED_SUCCESSFULLY = /\bhas\s+been\s+completed\s+successfully\b/i;
 // Any "success" word ("Transaction Successful", "paid successfully", "Success") or "Paid to", with the OCR misreads seen
 // on genuine receipts: "Succesful" / "Sucessful" / "Successfull" (suc+es), "Pald to" / "Pa1d to" / "Pa|d to" (review
 // 2026-12-20: a genuine "Transaction Succesful ... Pald to" receipt was flagged fake). Not "unsuccessful" (no \b before s).
-const PHONEPE_SUCCESS_WORDS = /\bpa[il1|]d to\b|\bsuc+es/;
+// Review 2026-12-20 (fifth pass): "Completed" is a success word too (parse-image.ts isValidPayment counts it; a GPay
+// "Payment to ... Completed" page and PhonePe "Payment Completed" are genuine). Not "debited": the fake page prints
+// "Debited from". More misreads: "Succe55ful" (5 for s), "Suceessful" (e+), "Paidto" / "Pa id to" / "Paid t0".
+const PHONEPE_SUCCESS_WORDS = /\bpa ?[il1|] ?d ?t[o0]\b|\bsuc+e+[s5]|\bcompleted\b/;
 // Failed / pending words, "unsuccessful" with the same misreads; above "Payment to" they mark PhonePe's own failed page.
-const PHONEPE_FAILED_WORDS = /\bfail|\bpending\b|\bdeclined\b|\bunsuc+es|\bnot debited\b/;
+const PHONEPE_FAILED_WORDS = /\bfail|\bpending\b|\bdeclined\b|\bunsuc+e+[s5]|\bnot debited\b/;
+// The page's own "Payment to" line: a whole phrase ("repayment to", "payment total" are not it) and not a bank's
+// "UPI payment to <payee> via PhonePe" (debit SMS / bank-app transaction details of a genuine payment, review 2026-12-20).
+const PAYMENT_TO_LINE = /(?<!\bupi )\bpayment to\b/;
 function isPhonePePaymentToScreen(text) {
     const t = String(text ?? '').toLowerCase().replace(/\s+/g, ' ');
-    const at = t.indexOf('payment to');
+    const at = t.search(PAYMENT_TO_LINE);
     return at >= 0 && (t.includes('phonepe') || t.includes('transfer details'))
         && !PHONEPE_SUCCESS_WORDS.test(t) && !PHONEPE_FAILED_WORDS.test(t.slice(0, at));
 }
