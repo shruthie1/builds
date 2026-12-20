@@ -44454,7 +44454,7 @@ class ParkedChatsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_0_
     /**
      * userData facts of (persona, chatId) rows that exist (P4 review; P4 re-review B1-B3). THROWS on a store error.
      * One query: this persona's rows (msgCount, canReply, payAmount, lastMsgTimeStamp, limitTime) plus ANY persona's
-     * row carrying the fake-payment mark (`fakePaymentAt` not null; MIRROR UserDataRepository.hasFakePaymentRow).
+     * row carrying the fake-payment mark (`fakePaymentAt` not null; MIRROR UserDataRepository.fakePaymentMarkers).
      * Duplicates fold fail-safe: canReply 0 on any row wins, max msgCount / payAmount / lastMsgTimeStamp / limitTime.
      * A chat whose only row is another persona's fake-marked row comes back as `{ msgCount: 0, fakePaid: true }`
      * (the runner skips it as blocked, so it never counts as a pre-existing customer).
@@ -47099,11 +47099,15 @@ class UserDataRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_2__.B
         return !!(await this.collection.findOne({ chatId, canReply: 0 }, { projection: { _id: 1 } }));
     }
     /**
-     * True when ANY persona row for chatId carries the operator's fake-payment mark (tg-aut payments/fake-payer.ts:
-     * `fakePaymentAt` not null). Deliberately unscoped, like hasBlockedRow: the mark is per user, not per persona. Throws.
+     * `fakePaymentBy` of every persona row of chatId that carries the fake-payment mark (tg-aut payments/fake-payer.ts:
+     * `fakePaymentAt` not null; a missing marker is null). Empty = not marked. Deliberately unscoped, like hasBlockedRow:
+     * the mark is per user, not per persona. Throws.
      */
-    async hasFakePaymentRow(chatId) {
-        return !!(await this.collection.findOne({ chatId, fakePaymentAt: { $ne: null } }, { projection: { _id: 1 } }));
+    async fakePaymentMarkers(chatId) {
+        const rows = await this.collection
+            .find({ chatId, fakePaymentAt: { $ne: null } }, { projection: { _id: 0, fakePaymentBy: 1 } })
+            .toArray();
+        return rows.map((r) => (typeof r.fakePaymentBy === 'string' ? r.fakePaymentBy : null));
     }
     /** chatId's rows under OTHER personas (full docs). Throws. */
     async findInOtherPersonas(chatId, identity) {
@@ -66529,8 +66533,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "bc88c56c92258d700ee364d059824adfe2b80426" : 0;
-    const builtAt =  true ? "2026-12-20T15:45:12.943Z" : 0;
+    const sha =  true ? "e9cbb5c4c65feb1fe3fbd1475f498d3ac5d3cd38" : 0;
+    const builtAt =  true ? "2026-12-20T17:35:53.538Z" : 0;
     return { sha, builtAt };
 }
 
@@ -77911,10 +77915,12 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _greetings_send_greetings__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ../../greetings/send-greetings */ "./src/greetings/send-greetings.ts");
 /* harmony import */ var _state_user_state__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../state/user-state */ "./src/conversation/state/user-state.ts");
 /* harmony import */ var _imageUtils_processImage__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../../imageUtils/processImage */ "./src/imageUtils/processImage.ts");
+/* harmony import */ var _payments_open_ask__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../../payments/open-ask */ "./src/payments/open-ask.ts");
 /**
  * Private Message Handler
  * Main handler for private messages from users
  */
+
 
 
 
@@ -77948,7 +77954,12 @@ async function handlePrivateMessage(event) {
     // whole chat: ignored here, before the existing-user path (whose per-row canReply 0 branch has a photo bypass and
     // the 5-day auto-unblock) and before the new-user path (which would create a row and greet). Covers a persona row
     // created after the mark and a row unblocked by hand (review 2026-11-02). The only inbound read of the mark.
-    if (await db.isFakePayer(chatId)) {
+    // One exception (owner 2026-12-20, "read real payments"): a chat marked by the proof gate alone sends a photo while
+    // the flow's blocked fake warning is open. It goes on to the existing-user photo bypass (same condition), so a genuine
+    // payment page is credited, unmarked and unblocked. Its texts stay ignored, so the 5-day auto-unblock and the
+    // new-persona greeting never run for a marked chat.
+    const fakeMark = await db.fakePaymentMark(chatId);
+    if (fakeMark !== "none" && !(fakeMark === "system" && await photoAnswersFlowBlock(event, db, chatId, userDetails))) {
         (0,_inbound_decision__WEBPACK_IMPORTED_MODULE_7__.markInbound)(event, "ignored", "canReply=0 (fake-payment mark)");
         return;
     }
@@ -77981,6 +77992,16 @@ async function handlePrivateMessage(event) {
     // keeps it held for the next text.
     if (!event.message.media && (0,_greetings_send_greetings__WEBPACK_IMPORTED_MODULE_11__.hasHeldGreetingVoice)(chatId) && !_state_user_state__WEBPACK_IMPORTED_MODULE_12__.stateManager.getUserState(chatId).events)
         await (0,_greetings_send_greetings__WEBPACK_IMPORTED_MODULE_11__.sendHeldGreetingVoice)(chatId);
+}
+/**
+ * A photo on an existing persona row of a chat whose fake warning blocked it and is still open: the existing-user photo
+ * bypass's condition (existing-user-handler.ts), checked before the fake-mark gate lets a system-marked chat through.
+ */
+async function photoAnswersFlowBlock(event, db, chatId, userDetails) {
+    return event.message.media?.className === "MessageMediaPhoto"
+        && !!userDetails && userDetails.msgCount !== 0
+        && userDetails.canReply === 0
+        && (await (0,_payments_open_ask__WEBPACK_IMPORTED_MODULE_14__.hasOpenPaymentAsk)(db, chatId, "gate-blocked"));
 }
 /**
  * Check if should handle private message
@@ -86448,6 +86469,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _tg_persona_persona_timestamps__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! @tg/persona/persona-timestamps */ "../../packages/tg-persona/src/persona-timestamps.ts");
 /* harmony import */ var _tg_channel_state__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! @tg/channel-state */ "../../packages/tg-channel-state/src/index.ts");
 /* harmony import */ var _payments_ladder__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ../payments/ladder */ "./src/payments/ladder.ts");
+/* harmony import */ var _payments_fake_payer__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../payments/fake-payer */ "./src/payments/fake-payer.ts");
+
 
 
 
@@ -86770,9 +86793,9 @@ class UserDataDtoCrud {
             return { count: 1, list: [], lastDay: [], lastHour: [] };
         }
     }
-    /** Some persona row of this chat carries the operator's fake-payment mark (payments/fake-payer.ts). Throws on DB failure. */
-    async isFakePayer(chatId) {
-        return this.userDataRepository().hasFakePaymentRow(String(chatId));
+    /** The chat's fake-payment mark on any persona row: none, system (proof gate only) or operator (payments/fake-payer.ts). Throws on DB failure. */
+    async fakePaymentMark(chatId) {
+        return (0,_payments_fake_payer__WEBPACK_IMPORTED_MODULE_12__.fakeMarkKind)(await this.userDataRepository().fakePaymentMarkers(String(chatId)));
     }
     /** This user's rows on OTHER personas (read-only; throws on DB failure). Used by in-house calls. */
     async readOtherPersonaRows(chatId) {
@@ -95525,10 +95548,16 @@ async function processImage(event) {
         // no reply, no unblock, no ops notice (owner 2026-11-02: owed nothing; 2026-10-13: no notices for blocked users).
         // First, before the download and the vision call (no cost), the analysis-outage hold and the proof-blocked notices,
         // and before the block-answering gate below, whose genuine payment page would otherwise unblock and credit.
-        if (await db.isFakePayer(chatId)) {
+        // A mark by the proof gate alone (a proven-fake auto-block) does not silence screenshots (owner 2026-12-20, "read
+        // real payments"): the block-answering gate below checks the page; a genuine one is credited, and finalise unmarks
+        // and unblocks before the call. Anything else stays ignored there.
+        const fakeMark = await db.fakePaymentMark(chatId);
+        if (fakeMark === "operator") {
             logger.warn(`[ProcessImage] ${chatId} is fake-payment marked: screenshot ignored (no analysis, credit or call)`);
             return;
         }
+        if (fakeMark === "system")
+            logger.log(`[ProcessImage] ${chatId} is fake-payment marked by the proof gate: screenshot checked`);
         const photoBuffer = await (0,_payments_screenshot_download_media__WEBPACK_IMPORTED_MODULE_29__.downloadMedia)(event);
         // In-process tg-vision analysis (payments/vision-shadow.ts); an outage comes back as analysisUnavailable.
         const imageDetails = await (0,_payments_vision_shadow__WEBPACK_IMPORTED_MODULE_18__.analyzeImage)(photoBuffer, {
@@ -109109,7 +109138,7 @@ function legacyScreenshotCreditKey(msgId) {
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   AUTO_FAKE_MARK_BY: () => (/* binding */ AUTO_FAKE_MARK_BY),
+/* harmony export */   AUTO_FAKE_MARK_BY: () => (/* reexport safe */ _fake_payer__WEBPACK_IMPORTED_MODULE_4__.AUTO_FAKE_MARK_BY),
 /* harmony export */   markFakeViaCms: () => (/* binding */ markFakeViaCms),
 /* harmony export */   unmarkOwnFakeViaCms: () => (/* binding */ unmarkOwnFakeViaCms)
 /* harmony export */ });
@@ -109118,6 +109147,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _tg_core_utils_apiKey__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! @tg/core/utils/apiKey */ "../../packages/tg-core/src/utils/apiKey.ts");
 /* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
 /* harmony import */ var _config_runtime_config__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ../config/runtime-config */ "./src/config/runtime-config.ts");
+/* harmony import */ var _fake_payer__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ./fake-payer */ "./src/payments/fake-payer.ts");
 /**
  * Proven-fake automatic blocks mark the payer fake through the same CMS endpoint operators use (owner 2026-12-20):
  * POST {CMS}/fake-payment/:chatId/mark. CMS stamps fakePaymentAt on every persona row (or blocks every webChatUsers
@@ -109131,9 +109161,9 @@ __webpack_require__.r(__webpack_exports__);
 
 
 
+
 const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_2__.Logger('tg-aut:fake-mark');
-/** Who marks: the proof gate (Telegram flow and web chat). */
-const AUTO_FAKE_MARK_BY = 'system:proof-gate';
+
 const MARK_TIMEOUT_MS = 15000;
 const MAX_REASON = 300;
 // This process's marks still in flight, by chatId: the unmark waits for them so it never lands before its mark.
@@ -109155,7 +109185,7 @@ async function postMark(chatId, reasons) {
     }
     const reason = ([...new Set(reasons.filter(Boolean))].join(',') || 'FAKE_PROOF').slice(0, MAX_REASON);
     try {
-        const res = await axios__WEBPACK_IMPORTED_MODULE_0___default().post(`${base}/fake-payment/${encodeURIComponent(chatId)}/mark`, { by: AUTO_FAKE_MARK_BY, reason }, { headers: { 'Content-Type': 'application/json', 'x-api-key': (0,_tg_core_utils_apiKey__WEBPACK_IMPORTED_MODULE_1__.getApiKey)() }, timeout: MARK_TIMEOUT_MS });
+        const res = await axios__WEBPACK_IMPORTED_MODULE_0___default().post(`${base}/fake-payment/${encodeURIComponent(chatId)}/mark`, { by: _fake_payer__WEBPACK_IMPORTED_MODULE_4__.AUTO_FAKE_MARK_BY, reason }, { headers: { 'Content-Type': 'application/json', 'x-api-key': (0,_tg_core_utils_apiKey__WEBPACK_IMPORTED_MODULE_1__.getApiKey)() }, timeout: MARK_TIMEOUT_MS });
         const status = Number(res?.status) || 0;
         if (status < 200 || status >= 300) {
             logger.warn(`fake-mark failed chat=${masked} status=${status}`);
@@ -109196,11 +109226,11 @@ async function unmarkOwnFakeViaCms(chatId) {
             logger.log(`fake-unmark skipped chat=${masked} reason=not_marked`);
             return 'not_marked';
         }
-        if (marked.some((p) => p.fakePaymentBy !== AUTO_FAKE_MARK_BY)) {
+        if ((0,_fake_payer__WEBPACK_IMPORTED_MODULE_4__.fakeMarkKind)(marked.map((p) => p.fakePaymentBy)) !== 'system') {
             logger.warn(`fake-unmark skipped chat=${masked} reason=operator_mark`);
             return 'not_ours';
         }
-        const post = await axios__WEBPACK_IMPORTED_MODULE_0___default().post(`${url}/unmark`, { by: AUTO_FAKE_MARK_BY, reason: 'GENUINE_CREDIT_AFTER_BLOCK' }, { headers, timeout: MARK_TIMEOUT_MS });
+        const post = await axios__WEBPACK_IMPORTED_MODULE_0___default().post(`${url}/unmark`, { by: _fake_payer__WEBPACK_IMPORTED_MODULE_4__.AUTO_FAKE_MARK_BY, reason: 'GENUINE_CREDIT_AFTER_BLOCK' }, { headers, timeout: MARK_TIMEOUT_MS });
         const status = Number(post?.status) || 0;
         if (status < 200 || status >= 300) {
             logger.warn(`fake-unmark failed chat=${masked} status=${status}`);
@@ -109228,7 +109258,9 @@ async function unmarkOwnFakeViaCms(chatId) {
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   AUTO_FAKE_MARK_BY: () => (/* binding */ AUTO_FAKE_MARK_BY),
 /* harmony export */   anyFakePaymentMark: () => (/* binding */ anyFakePaymentMark),
+/* harmony export */   fakeMarkKind: () => (/* binding */ fakeMarkKind),
 /* harmony export */   fakePaymentMarked: () => (/* binding */ fakePaymentMarked)
 /* harmony export */ });
 /**
@@ -109248,8 +109280,20 @@ __webpack_require__.r(__webpack_exports__);
  * never a fake-payment signal. Nothing here reads it, and the mark never writes it.
  *
  * The Mongo filter for the same predicate is `{ fakePaymentAt: { $ne: null } }` (tg-db UserDataRepository
- * hasFakePaymentRow / listPaidChatIds): a missing or null field is "not marked".
+ * fakePaymentMarkers / listPaidChatIds): a missing or null field is "not marked".
+ *
+ * Who marked matters for inbound screenshots only (owner 2026-12-20, "read real payments"): a chat marked by the proof
+ * gate alone (fake-mark.ts, a proven-fake auto-block) still has its payment screenshots checked, so a genuine page is
+ * credited, unmarked and unblocked (proof-gate/flow.ts finalise). Any other marker silences everything, as before.
  */
+/** Who marks automatically: the proof gate (Telegram flow and web chat; payments/fake-mark.ts). */
+const AUTO_FAKE_MARK_BY = 'system:proof-gate';
+/** The mark's kind from the `fakePaymentBy` of every MARKED row of the chat. A missing marker counts as an operator's. */
+function fakeMarkKind(markers) {
+    if (markers.length === 0)
+        return 'none';
+    return markers.every((by) => by === AUTO_FAKE_MARK_BY) ? 'system' : 'operator';
+}
 /** The row carries the operator's fake-payment mark. */
 function fakePaymentMarked(row) {
     return row?.fakePaymentAt != null;
@@ -113758,6 +113802,12 @@ class PaymentFlow {
                     return undefined;
                 }
             };
+            // Read the open asks again before closing them (review 2920): the warning's 15-min block can land after
+            // check() read them; with the stale copy this credit would never lift that block or its mark. Only when
+            // check() saw an open fake warning (gate.ts reloadOpenAsks): a plain credit reads nothing more.
+            if ((await attempt('read_asks', () => session.reloadOpenAsks())) === false)
+                fail('read_asks', 'store_failed');
+            const confirmedNow = confirmed ? session.latest(confirmed) : null;
             if (confirmed) {
                 const resolved = await attempt('resolve_confirmed', () => session.resolve(confirmed));
                 if (resolved === null)
@@ -113774,22 +113824,37 @@ class PaymentFlow {
                 fail('close_fraud_asks', 'store_failed');
             const closed = asks?.closed ?? 0;
             this.io.fraudCleared?.();
-            const unblock = blocked && (!!asks?.gateBlocked || !!confirmed?.ask?.blockedAt);
+            // `blocked` is the caller's read, taken after the vision call: the warning's 15-min block can land between that
+            // read and this credit (review 2026-12-20). When this payment answered a warning that blocked, read it again.
+            const flowBlocked = !!asks?.gateBlocked || !!confirmedNow?.ask?.blockedAt;
+            const blockedNow = blocked || (flowBlocked && (await attempt('read_block', () => this.io.readCanReply())) === 0);
+            const unblock = blockedNow && flowBlocked;
             let unblocked = false;
             // The flow's own block is lifted: its CMS mark goes too (review 2026-12-20 F3: a credit that landed after the
             // 15-min block). Awaited before finalise returns (review c693 F2): the service starts right after finalise,
             // and callBlock refuses the call while fakePaymentAt is set. Bounded by fake-mark.ts timeouts (a mark still in
             // flight, then GET and POST, 15 s each); a failure is one log line and the service goes on (the call may then
             // be refused). It leaves an operator's mark alone. CMS restores canReply only where it is still 0, so this
-            // unblock and the unmark end at canReply 1 in either order.
+            // unblock and the unmark end at canReply 1 in either order. A mark that stays (failed, an operator's mark,
+            // timeout) refuses the call: ops hear it once, no retry.
             const unmarking = unblock && this.io.unmarkFake
                 ? Promise.resolve()
                     .then(() => this.io.unmarkFake?.())
-                    .catch((err) => this.io.warn(`fake-unmark failed chat=${session.facts.chatId.slice(-4)} status=${err instanceof Error ? err.name : 'error'}`))
+                    .catch((err) => {
+                    const status = err instanceof Error ? err.name : 'error';
+                    this.io.warn(`fake-unmark failed chat=${session.facts.chatId.slice(-4)} status=${status}`);
+                    return status;
+                })
                 : undefined;
             if (unblock)
                 unblocked = (await attempt('unblock', async () => { await this.io.unblock(); return true; })) === true;
-            await unmarking;
+            const unmarkStatus = await unmarking;
+            if (typeof unmarkStatus === 'string' && unmarkStatus !== 'unmarked' && unmarkStatus !== 'not_marked') {
+                await attempt('notify', () => this.io.notifyOps({
+                    title: 'Unmark failed',
+                    summary: `Payment credited for chat ${session.facts.chatId.slice(-4)} but the system fake mark could not be removed (${unmarkStatus}): call refused, unmark and unblock by hand in tg-chats.`,
+                }));
+            }
             if (closed > 0 || unblocked) {
                 this.io.warn(`[payment-gate] ${session.facts.chatId}: real payment credited, ${closed} fake warning(s) closed${unblocked ? ', unblocked' : ''}`);
                 await attempt('notify', () => this.io.notifyOps({ title: unblocked ? 'Unblocked' : 'Warning closed', fields: [{ label: 'Warnings closed', value: closed, code: false }] }));
@@ -113797,7 +113862,8 @@ class PaymentFlow {
             if (failedSteps.length === 0)
                 return;
             // Ops restore it by hand (a resend hits the kept claim and does not retry it).
-            const stillBlocked = failedSteps.includes('unblock');
+            // A failed canReply read skips the unblock too (review 2920): the user may still be blocked.
+            const stillBlocked = failedSteps.includes('unblock') || failedSteps.includes('read_block');
             try {
                 await this.io.notifyOps({ title: 'Finalise failed', summary: `Payment credited, but step '${[...new Set(failedSteps)].join("', '")}' failed${stillBlocked ? ': the user is still blocked, unblock by hand' : ''}.` });
             }
@@ -114031,6 +114097,30 @@ class GateSession {
         if (this.openRows === undefined)
             this.openRows = await this.readOpenAsks();
         return this.openRows ?? [];
+    }
+    /**
+     * Read the open asks again (review 2920): the warning's 15-min block (markAskBlocked) can land after check() read
+     * them, and Mongo hands back copies, so the rows check() read would still say "never blocked". That block needs an
+     * open fake warning of this user at check() time (its deadline is per warning), so without one nothing is read
+     * (true). false = the read failed; the rows check() read stay.
+     */
+    async reloadOpenAsks() {
+        if (!this.hadOpenFraudAsk())
+            return true;
+        const fresh = await this.readOpenAsks();
+        if (fresh === null)
+            return false;
+        this.openRows = fresh;
+        return true;
+    }
+    /** check() read an open fake warning of this user (not this screenshot's own row). */
+    hadOpenFraudAsk() {
+        return (this.openRows ?? []).some((r) => r.ask?.kind === 'fraud' && r.ask?.state === 'open' && !this.isOwnRow(r));
+    }
+    /** The newest copy of `row` among the open asks as last read (same chat, persona, message, client), else `row`. */
+    latest(row) {
+        return (this.openRows ?? []).find((r) => r.chatId === row.chatId && r.profile === row.profile
+            && r.telegramMsgId === row.telegramMsgId && (r.clientId ?? null) === (row.clientId ?? null)) ?? row;
     }
     /** An earlier fake/edited warning from this user (any persona) is still in its grace period. */
     async fraudGraceOpen() {
