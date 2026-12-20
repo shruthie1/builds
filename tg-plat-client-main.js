@@ -66529,8 +66529,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "7a5ff3664a4f9a27159f75466f0fe932475217e4" : 0;
-    const builtAt =  true ? "2026-12-20T05:22:13.853Z" : 0;
+    const sha =  true ? "a5977ed0b17316261d4cc7372e38eabc9ce7531a" : 0;
+    const builtAt =  true ? "2026-12-20T07:22:07.480Z" : 0;
     return { sha, builtAt };
 }
 
@@ -115343,8 +115343,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   phonePeTxnTimeMs: () => (/* reexport safe */ _payment_time__WEBPACK_IMPORTED_MODULE_0__.phonePeTxnTimeMs),
 /* harmony export */   txnIdDateReasons: () => (/* binding */ txnIdDateReasons),
 /* harmony export */   txnIdSequentialReasons: () => (/* binding */ txnIdSequentialReasons),
-/* harmony export */   upiRefTooLongReasons: () => (/* binding */ upiRefTooLongReasons),
-/* harmony export */   withoutStatusBar: () => (/* binding */ withoutStatusBar)
+/* harmony export */   upiRefTooLongReasons: () => (/* binding */ upiRefTooLongReasons)
 /* harmony export */ });
 /* harmony import */ var _payment_time__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../payment-time */ "./src/payments/payment-time.ts");
 
@@ -115363,40 +115362,28 @@ const SAMPLE_PAYMENT = /\bsample\s+payment\b/i;
  */
 const COMPLETED_SUCCESSFULLY = /\bhas\s+been\s+completed\s+successfully\b/i;
 /**
- * THE rule for PhonePe's "Payment to" screen (owner 2026-12-20: such a screen is fake). A PhonePe page whose text STARTS
- * with "Payment to", names PhonePe or its "Transfer Details" block, and prints no success line. Live proof sidecars 2026-11-20..12-20: every such page had "Debited
- * from" and a UTR but no success word; genuine PhonePe receipts open with "Transaction Successful" / "Paid to". A success
- * line anywhere keeps it genuine; a GPay page ("Payment to RAVVA ... Paid •") has no "phonepe". History: the 2026-06
- * rule was startsWith("payment to") + "phonepe" or "transfer details"; 17137e2a (2026-11-07) narrowed it to "payment to" + "transfer details"
- * as a FAILED page (K5 reply "payment failed"), so the variant without "Transfer Details" was credited on Telegram from
- * 2026-12-14, and the web chat never checked it. Used by fabricatedTextReasons (the shared fake list) and
- * screenshot/screen-verdict.ts (the shared screen decision), never copied.
+ * THE rule for PhonePe's "Payment to" screen (owner 2026-12-20: such a screen is fake). A page with "Payment to" that
+ * names PhonePe or its "Transfer Details" block, prints no success line, and has no failed words before "Payment to".
+ * Live proof sidecars 2026-11-20..12-20: every such page had "Debited from" and a UTR but no success word; genuine
+ * PhonePe receipts print "Transaction Successful" / "Paid to". A success line anywhere keeps it genuine; a GPay page
+ * ("Payment to RAVVA ... Paid •") has no "phonepe". PhonePe's own failed page opens with "Transaction Failed" above
+ * "Payment to": a failed payment (screen-verdict). Failed words after "Payment to" do not save the fake page.
+ * Position-free on purpose (review 2026-12-20): any status-bar text before "Payment to" ("Jio 4G", "0.2KB/s",
+ * "10:15:32", "< Back") hid the page from the old starts-with check.
+ * History: the 2026-06 rule was startsWith("payment to") + "phonepe" or "transfer details"; 17137e2a (2026-11-07)
+ * narrowed it to "payment to" + "transfer details" as a FAILED page (K5 reply "payment failed"), so the variant without
+ * "Transfer Details" was credited on Telegram from 2026-12-14, and the web chat never checked it. Used by
+ * fabricatedTextReasons (the shared fake list) and screenshot/screen-verdict.ts (the shared screen decision), never copied.
  */
 // Any "success" word ("Transaction Successful", OCR "Successfull", "paid successfully", "Success") or "Paid to"; not "unsuccessful".
 const PHONEPE_SUCCESS_WORDS = /\bpaid to\b|\bsuccess/;
-// Failed / pending words that keep a page whose text does not START with "Payment to" a failed payment.
+// Failed / pending words; above "Payment to" they mark PhonePe's own failed / pending page.
 const PHONEPE_FAILED_WORDS = /\bfail|\bpending\b|\bdeclined\b|\bunsuccessful\b|\bnot debited\b/;
-/**
- * One status-bar token at the very start of a screenshot's text: a clock ("1:17", "12:50 pm", "9.41 am"), a network
- * label ("4G", "LTE", "VoLTE", "Wi-Fi"), a battery level ("85%"), or a run of glyphs (back arrow, signal / battery bars).
- * Review 2026-12-20: "1:17\nPayment to ..." and "←\nPayment to ..." defeated the start check.
- */
-const STATUS_BAR_TOKEN = /^(?:\s+|\d{1,2}:\d{2}(?:\s?[ap]\.?m\b\.?)?(?![\d:])|\d{1,2}\.\d{2}\s?[ap]\.?m\b\.?|\d{1,3}\s?%|(?:vo)?(?:lte|[2-5]g\+?|wi-?fi)\b|[^\p{L}\p{N}\s₹]+)/u;
-/** The text with its leading status-bar tokens removed (lower-cased, spaces folded): what the page itself starts with. */
-function withoutStatusBar(text) {
-    let t = String(text ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
-    for (let m = STATUS_BAR_TOKEN.exec(t); m && m[0].length > 0; m = STATUS_BAR_TOKEN.exec(t))
-        t = t.slice(m[0].length);
-    return t;
-}
 function isPhonePePaymentToScreen(text) {
-    const t = withoutStatusBar(text);
-    // The "Transfer Details" page also matches anywhere (HEAD's K5 rule): status-bar text the strip does not know
-    // ("Jio 4G", "0.2KB/s", "Vo LTE", "10:15:32") must not hide it (review 2026-12-20, second pass). Not when the page
-    // prints failed words: PhonePe's own "Transaction Failed ... Payment to" page stays a failed payment (screen-verdict).
-    const paymentToPage = t.startsWith('payment to') ? (t.includes('phonepe') || t.includes('transfer details'))
-        : (t.includes('payment to') && t.includes('transfer details') && !PHONEPE_FAILED_WORDS.test(t));
-    return paymentToPage && !PHONEPE_SUCCESS_WORDS.test(t);
+    const t = String(text ?? '').toLowerCase().replace(/\s+/g, ' ');
+    const at = t.indexOf('payment to');
+    return at >= 0 && (t.includes('phonepe') || t.includes('transfer details'))
+        && !PHONEPE_SUCCESS_WORDS.test(t) && !PHONEPE_FAILED_WORDS.test(t.slice(0, at));
 }
 /**
  * Owner 2026-12-20 (payee rule 5 wins): the "Payment to" screen is a fake only when the page is paid to us. Nothing of
