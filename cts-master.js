@@ -43521,6 +43521,7 @@ function readRestrictedChannels(rows) {
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.ATTRIBUTION_RULE = exports.DEAD_CHANNEL_RULE = exports.REST_RULE = exports.ROUTED_COLUMNS = exports.REACTION_COLUMNS = void 0;
 exports.paymentRowsSql = paymentRowsSql;
+exports.upiPaymentRowsSql = upiPaymentRowsSql;
 exports.dailyClientSql = dailyClientSql;
 exports.routedDailySql = routedDailySql;
 exports.routedColumnsSql = routedColumnsSql;
@@ -43560,6 +43561,12 @@ function paymentRowsSql(name, start, end) {
     return q(name, `SELECT client_id, ts, chat_id, amount, owner_amount, cheat_flagged
 FROM payment_event_owner
 WHERE ${range} AND amount > 0`, params);
+}
+function upiPaymentRowsSql(start, end) {
+    return q('upi_pay', `SELECT p.client_id, p.ts, p.chat_id, p.amount, p.proof_id, o.owner_amount, o.cheat_flagged, (o.id IS NULL) AS voided
+FROM payment_event p
+LEFT JOIN payment_event_owner o ON o.id = p.id
+WHERE p.ts >= $1::timestamptz AND p.ts < $2::timestamptz AND p.amount > 0`, [iso(start), iso(end)]);
 }
 exports.REACTION_COLUMNS = ['reactions_success', 'reactions_restricted', 'reactions_failed', 'reactions_floods'];
 const REACTION_SUMS = exports.REACTION_COLUMNS.map((c) => `, coalesce(sum(${c}), 0) AS ${c}`).join('');
@@ -43952,6 +43959,8 @@ exports.mainQrIds = mainQrIds;
 exports.bankingTag = bankingTag;
 exports.accountsOfIds = accountsOfIds;
 exports.nameMatchedId = nameMatchedId;
+exports.proofKeyOf = proofKeyOf;
+exports.upiRowsFromLedger = upiRowsFromLedger;
 exports.creditOf = creditOf;
 exports.foldUpiRevenue = foldUpiRevenue;
 exports.foldUpiRevenueWithCredits = foldUpiRevenueWithCredits;
@@ -44153,6 +44162,58 @@ function nameMatchedId(tag, client, accounts) {
     }
     const ids = [...accounts.entries()].filter(([, t]) => t === tag).map(([id]) => id);
     return ids.length === 1 ? ids[0] : null;
+}
+function proofKeyOf(p) {
+    if (typeof p.proofId === 'string' && p.proofId)
+        return p.proofId;
+    if (p.clientId && p.chatId && p.telegramMsgId)
+        return `${p.clientId}-${String(p.chatId)}-${p.telegramMsgId}`;
+    return null;
+}
+function upiRowsFromLedger(rows, proofs) {
+    const byKey = new Map();
+    for (const p of proofs) {
+        const k = proofKeyOf(p);
+        if (k && !byKey.has(k))
+            byKey.set(k, p);
+    }
+    const out = [];
+    const fakeChats = new Set();
+    const unmatched = { rupees: 0, credits: 0 };
+    let voidedCredits = 0;
+    for (const r of rows) {
+        if (r.voided === true) {
+            voidedCredits++;
+            continue;
+        }
+        const amount = Number(r.amount);
+        if (!Number.isFinite(amount) || amount <= 0)
+            continue;
+        const chat = String(r.chat_id ?? '');
+        if (r.cheat_flagged === true)
+            fakeChats.add(chat);
+        const proof = r.proof_id ? byKey.get(r.proof_id) : undefined;
+        if (!proof && r.cheat_flagged !== true && amount < exports.UPI_BIG_CREDIT) {
+            unmatched.rupees += amount;
+            unmatched.credits++;
+        }
+        out.push({
+            payeeUpiId: proof?.payeeUpiId ?? null,
+            payeeName: proof?.payeeName ?? null,
+            proofId: r.proof_id ?? null,
+            profile: proof?.profile ?? null,
+            telegramMsgId: proof?.telegramMsgId ?? null,
+            createdAt: proof?.createdAt ?? null,
+            verdict: proof?.verdict ?? null,
+            chatId: chat,
+            clientId: r.client_id ?? proof?.clientId ?? undefined,
+            creditAmount: amount,
+            amount,
+            servedAt: proof?.servedAt ?? r.ts,
+            uncredited: null,
+        });
+    }
+    return { proofs: out, fakeChats, voidedCredits, unmatched };
 }
 function creditOf(r) {
     const v = Number(r.creditAmount ?? r.amount ?? 0);
@@ -44939,7 +45000,7 @@ const monitor_mongo_1 = __webpack_require__(/*! ./monitor-mongo */ "./src/compon
 const monitor_sql_1 = __webpack_require__(/*! ./monitor-sql */ "./src/components/monitor/monitor-sql.ts");
 const monitor_parked_1 = __webpack_require__(/*! ./monitor-parked */ "./src/components/monitor/monitor-parked.ts");
 const monitor_upi_1 = __webpack_require__(/*! ./monitor-upi */ "./src/components/monitor/monitor-upi.ts");
-const web_fake_1 = __webpack_require__(/*! ../fake-payment/web-fake */ "./src/components/fake-payment/web-fake.ts");
+const payment_proofs_classify_1 = __webpack_require__(/*! ../payment-proofs/payment-proofs.classify */ "./src/components/payment-proofs/payment-proofs.classify.ts");
 const monitor_time_1 = __webpack_require__(/*! ./monitor-time */ "./src/components/monitor/monitor-time.ts");
 const monitor_history_1 = __webpack_require__(/*! ./monitor-history */ "./src/components/monitor/monitor-history.ts");
 const monitor_enrich_1 = __webpack_require__(/*! ./monitor-enrich */ "./src/components/monitor/monitor-enrich.ts");
@@ -47142,8 +47203,10 @@ let MonitorService = MonitorService_1 = class MonitorService {
         return {
             ...meta,
             ...snap.fold,
+            source: 'payment_event_owner',
+            noProof: snap.unmatched,
             notes: [
-                'Excludes proofs voided by Uncredit, every credit of chats marked fake, and any credit of ₹1,000 or more.',
+                'Same credits as the revenue cards (Postgres payment_event_owner): excludes voided payments, every credit of chats marked fake, and any credit of ₹1,000 or more.',
                 "Name-matched: no UPI id read, so the banking name read picks the id (the client's qrId, else gpayId, on that account; else the account's one id).",
                 ...(snap.labelsFailed ? [exports.UPI_LABELS_FAILED_NOTE] : []),
             ],
@@ -47178,7 +47241,8 @@ let MonitorService = MonitorService_1 = class MonitorService {
                 const start = (0, monitor_time_1.istDayStart)(from);
                 const end = new Date((0, monitor_time_1.istDayStart)((0, monitor_time_1.addDays)(today, 1)));
                 let labelsFailed = false;
-                const [proofs7, upiDocs, clients, labels] = await Promise.all([
+                const [ledger, proofs7, upiDocs, clients, labels] = await Promise.all([
+                    this.pgRows((0, monitor_sql_1.upiPaymentRowsSql)(start, end.getTime()), timings, false),
                     this.mongoFind('paymentProofs', { servedAt: { $gte: new Date((0, monitor_time_1.istDayStart)(from7)), $lt: end } }, monitor_upi_1.UPI_PROOF_PROJECTION, 'mongo.paymentProofs_upi', timings),
                     this.mongoFind('upi-ids', {}, {}, 'mongo.upiIds', timings),
                     this.mongoFind('clients', {}, { clientId: 1, qrId: 1, gpayId: 1, repl: 1 }, 'mongo.clients_upi', timings),
@@ -47189,32 +47253,28 @@ let MonitorService = MonitorService_1 = class MonitorService {
                         return [];
                     }),
                 ]);
-                const proofs = proofs7.filter((p) => new Date(p.servedAt).getTime() >= start);
-                const chats = [...new Set(proofs.map((p) => String(p.chatId ?? '')).filter(Boolean))];
-                const fakeChats = new Set();
-                const tgChats = chats.filter((c) => !(0, web_fake_1.isWebChatId)(c));
-                const webChats = chats.filter((c) => (0, web_fake_1.isWebChatId)(c));
-                for (let i = 0; i < tgChats.length; i += monitor_parked_1.PARKED_CHAT_CHUNK) {
-                    const docs = await this.mongoFind('userData', { chatId: { $in: tgChats.slice(i, i + monitor_parked_1.PARKED_CHAT_CHUNK) }, fakePaymentAt: { $ne: null } }, { chatId: 1 }, 'mongo.userData_fake_upi', timings);
-                    for (const d of docs)
-                        fakeChats.add(String(d.chatId));
+                const have = new Set(proofs7.map((p) => (0, monitor_upi_1.proofKeyOf)(p)).filter(Boolean));
+                const missing = [...new Set(ledger.map((r) => r.proof_id).filter((id) => !!id && !have.has(id)))]
+                    .map((id) => (0, payment_proofs_classify_1.parseProofId)(id)).filter((k) => k !== null);
+                const extra = [];
+                for (let i = 0; i < missing.length; i += monitor_parked_1.PARKED_CHAT_CHUNK) {
+                    const or = missing.slice(i, i + monitor_parked_1.PARKED_CHAT_CHUNK).map((k) => ({ chatId: k.chatId, telegramMsgId: k.telegramMsgId }));
+                    extra.push(...(await this.mongoFind('paymentProofs', { $or: or }, monitor_upi_1.UPI_PROOF_PROJECTION, 'mongo.paymentProofs_upi_byid', timings)));
                 }
-                for (let i = 0; i < webChats.length; i += monitor_parked_1.PARKED_CHAT_CHUNK) {
-                    const docs = await this.mongoFind(web_fake_1.WEB_CHAT_USERS, (0, web_fake_1.webFakeFilter)(webChats.slice(i, i + monitor_parked_1.PARKED_CHAT_CHUNK)), { webChatId: 1, blocked: 1 }, 'mongo.webChatUsers_fake_upi', timings);
-                    for (const d of docs)
-                        if ((0, web_fake_1.isWebChatFake)(d))
-                            fakeChats.add(String(d.webChatId));
-                }
+                const { proofs, fakeChats, voidedCredits, unmatched } = (0, monitor_upi_1.upiRowsFromLedger)(ledger, [...proofs7, ...extra]);
                 const hosts = new Map();
                 for (const c of clients)
                     if (typeof c.clientId === 'string' && typeof c.repl === 'string' && c.repl)
                         hosts.set(c.clientId, c.repl);
                 const { fold, credits } = (0, monitor_upi_1.foldUpiRevenueWithCredits)({ proofs, accountProofs: proofs7, fakeChats, upiDocs, clients, labels });
+                fold.excluded.voidedCredits = voidedCredits;
+                if (unmatched.credits)
+                    this.logger.warn(`upi-revenue kind=no_proof window=${window} credits=${unmatched.credits} rupees=${unmatched.rupees}`);
                 const labelRows = fold.rows.filter((r) => r.kind === 'label').length;
                 const unlabelled = fold.rows.filter((r) => r.kind !== 'label' && r.kind !== 'laxmi' && r.kind !== 'other').length;
                 const laxmiCredits = fold.rows.find((r) => r.kind === 'laxmi')?.credits ?? 0;
                 this.logger.log(`upi-labels kind=fold window=${window} labels=${labels.length} labelRows=${labelRows} unlabelled=${unlabelled} laxmiCredits=${laxmiCredits}`);
-                return { value: { fold, credits, hosts, labelsFailed }, asOf, timings };
+                return { value: { fold, credits, hosts, labelsFailed, unmatched }, asOf, timings };
             }, (0, monitor_time_1.istDayStart)((0, monitor_time_1.addDays)(today, 1)));
             const v = res.value;
             return { meta: { window, from, to: today, tz: 'Asia/Kolkata', asOf: v.asOf }, snap: v.value };
@@ -49754,11 +49814,40 @@ let PaymentUncreditService = PaymentUncreditService_1 = class PaymentUncreditSer
         let failedAt = null;
         let failure = '';
         try {
-            if (isWeb) {
-                if (!journal.undo.pg) {
-                    journal.undo.pg = { status: 'no_row', linked: false, paymentId: null, day: null, payersTaken: false };
-                    await this.setJournal(proof._id, { 'uncredited.undo.pg': journal.undo.pg });
+            if (!journal.undo.pg && isWeb && !this.pg.isEnabled()) {
+                journal.undo.pg = { status: 'no_row', linked: false, paymentId: null, day: null, payersTaken: false };
+                await this.setJournal(proof._id, { 'uncredited.undo.pg': journal.undo.pg });
+            }
+            if (!journal.undo.pg) {
+                const voidReason = note ? `${reason}: ${note}` : reason;
+                const pg = await this.pgCall(`SELECT status, payment_id::text AS payment_id, amount, day::text AS day, payers_taken, payers_mobile
+                       FROM payment_void($1, $2, $3, $4, $5::integer, $6::timestamptz, $7, $8)`, [proofId, proof.chatId, proof.clientId, proof.profile, A, new Date(proof.servedAt).toISOString(), voidReason, by]);
+                if (!pg.row)
+                    throw new StepError('postgres', pg.error ?? 'no row');
+                this.logger.warn(`[payment-void] ${pg.row.status} client ${proof.clientId} chat ****${String(proof.chatId).slice(-4)} msg ${proof.telegramMsgId} ₹${A} payment ${pg.row.payment_id ?? '-'} payers_taken=${!!pg.row.payers_taken}`);
+                if (pg.row.status === 'fake_marked') {
+                    await this.release(proof._id, journal);
+                    throw new common_1.ConflictException({ code: 'fake_marked', message: 'the chat is marked fake in Postgres: no payment of it counts already' });
                 }
+                if (pg.row.status === 'ambiguous') {
+                    await this.release(proof._id, journal);
+                    throw new common_1.ConflictException({ code: 'ambiguous_match', message: 'more than one revenue row matches this payment (same chat, amount and minute): not uncredited; fix it by hand' });
+                }
+                if (pg.row.status === 'already' && !resumed) {
+                    await this.release(proof._id, journal);
+                    throw new common_1.ConflictException({ code: 'already_voided', message: 'the revenue row of this payment is already voided outside tg-chats: not changed' });
+                }
+                if (pg.row.status === 'no_row' && nowMs - new Date(proof.servedAt).getTime() < exports.PG_ROW_GRACE_MS) {
+                    await this.release(proof._id, journal);
+                    throw new common_1.ConflictException({ code: 'pg_row_pending', message: 'the payment is not in Postgres yet (sink flush); try again in a few minutes' });
+                }
+                journal.undo.pg = {
+                    status: pg.row.status, linked: pg.row.status !== 'no_row', paymentId: pg.row.payment_id,
+                    day: pg.row.day, payersTaken: !!pg.row.payers_taken,
+                };
+                await this.setJournal(proof._id, { 'uncredited.undo.pg': journal.undo.pg });
+            }
+            if (isWeb) {
                 if (!journal.undo.stats2) {
                     journal.undo.stats2 = { result: 'unchanged' };
                     await this.setJournal(proof._id, { 'uncredited.undo.stats2': journal.undo.stats2 });
@@ -49770,35 +49859,6 @@ let PaymentUncreditService = PaymentUncreditService_1 = class PaymentUncreditSer
                 }
             }
             else {
-                if (!journal.undo.pg) {
-                    const voidReason = note ? `${reason}: ${note}` : reason;
-                    const pg = await this.pgCall(`SELECT status, payment_id::text AS payment_id, amount, day::text AS day, payers_taken, payers_mobile
-                           FROM payment_void($1, $2, $3, $4, $5::integer, $6::timestamptz, $7, $8)`, [proofId, proof.chatId, proof.clientId, proof.profile, A, new Date(proof.servedAt).toISOString(), voidReason, by]);
-                    if (!pg.row)
-                        throw new StepError('postgres', pg.error ?? 'no row');
-                    this.logger.warn(`[payment-void] ${pg.row.status} client ${proof.clientId} chat ****${String(proof.chatId).slice(-4)} msg ${proof.telegramMsgId} ₹${A} payment ${pg.row.payment_id ?? '-'} payers_taken=${!!pg.row.payers_taken}`);
-                    if (pg.row.status === 'fake_marked') {
-                        await this.release(proof._id, journal);
-                        throw new common_1.ConflictException({ code: 'fake_marked', message: 'the chat is marked fake in Postgres: no payment of it counts already' });
-                    }
-                    if (pg.row.status === 'ambiguous') {
-                        await this.release(proof._id, journal);
-                        throw new common_1.ConflictException({ code: 'ambiguous_match', message: 'more than one revenue row matches this payment (same chat, amount and minute): not uncredited; fix it by hand' });
-                    }
-                    if (pg.row.status === 'already' && !resumed) {
-                        await this.release(proof._id, journal);
-                        throw new common_1.ConflictException({ code: 'already_voided', message: 'the revenue row of this payment is already voided outside tg-chats: not changed' });
-                    }
-                    if (pg.row.status === 'no_row' && nowMs - new Date(proof.servedAt).getTime() < exports.PG_ROW_GRACE_MS) {
-                        await this.release(proof._id, journal);
-                        throw new common_1.ConflictException({ code: 'pg_row_pending', message: 'the payment is not in Postgres yet (sink flush); try again in a few minutes' });
-                    }
-                    journal.undo.pg = {
-                        status: pg.row.status, linked: pg.row.status !== 'no_row', paymentId: pg.row.payment_id,
-                        day: pg.row.day, payersTaken: !!pg.row.payers_taken,
-                    };
-                    await this.setJournal(proof._id, { 'uncredited.undo.pg': journal.undo.pg });
-                }
                 if (!journal.undo.stats2) {
                     journal.undo.stats2 = await this.stats2Void(proof, journal.undo.pg, A).catch((e) => { throw new StepError('stats2', e.message); });
                     await this.setJournal(proof._id, { 'uncredited.undo.stats2': journal.undo.stats2 });
