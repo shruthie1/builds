@@ -66529,8 +66529,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "c69366e87babb7937d236e11c9eea5ca94f9b3b0" : 0;
-    const builtAt =  true ? "2026-12-20T14:52:50.549Z" : 0;
+    const sha =  true ? "bc88c56c92258d700ee364d059824adfe2b80426" : 0;
+    const builtAt =  true ? "2026-12-20T15:45:12.943Z" : 0;
     return { sha, builtAt };
 }
 
@@ -94639,7 +94639,7 @@ function reachesPaymentGate(imageDetails, sanitizedData, caption) {
         && !sanitizedData.isFailedPayment && (!!imageDetails.isSuccess || (0,_payments_screenshot_screen_verdict__WEBPACK_IMPORTED_MODULE_17__.statusUnknownToUs)(imageDetails, sanitizedData))
         && !imageDetails.isFailed && !(0,_payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_16__.isLocalFailed)(imageDetails)
         && (!captionCheckApplies(imageDetails, sanitizedData) || (0,_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_34__.isNotQuestionable)(caption?.toLowerCase()))
-        && !(0,_payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_49__.isPhonePePaymentToScreen)(text)
+        && !(0,_payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_49__.isPhonePePaymentToScreen)(imageDetails.text) // the original case: an OCR-glued "Payment toLAKSHMI" needs it
         && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, [`${process.env.name} connecting`, "failed to connect"]);
 }
 const fact = (label, value) => ({ label, value, code: false });
@@ -109175,7 +109175,9 @@ async function postMark(chatId, reasons) {
  * 2026-12-20 F3). Waits for this process's mark of the chat still in flight, then reads GET /fake-payment/:chatId and
  * unmarks (POST /fake-payment/:chatId/unmark, by system:proof-gate) only when every marked row was marked by the proof
  * gate: an operator's mark (or a mix) is never touched. CMS restores canReply only on rows still at 0, so the flow's
- * unblock (canReply 1) and this unmark end at canReply 1 in either order. Never throws.
+ * unblock (canReply 1) and this unmark end at canReply 1 in either order. Never throws. The flow's finalise awaits it
+ * before the late payer's service (review c693 F2: callBlock refuses while fakePaymentAt is set); each step is bounded
+ * by MARK_TIMEOUT_MS (the pending mark, the GET, the POST), so the wait is at most about 45 s on a hung CMS.
  */
 async function unmarkOwnFakeViaCms(chatId) {
     const masked = String(chatId).slice(-4);
@@ -113775,17 +113777,19 @@ class PaymentFlow {
             const unblock = blocked && (!!asks?.gateBlocked || !!confirmed?.ask?.blockedAt);
             let unblocked = false;
             // The flow's own block is lifted: its CMS mark goes too (review 2026-12-20 F3: a credit that landed after the
-            // 15-min block). Fired, not awaited: the service must not wait on CMS; the unmark waits for a mark still in
-            // flight and leaves an operator's mark alone. CMS restores canReply only where it is still 0, so this unblock
-            // and the unmark end at canReply 1 in either order.
-            if (unblock && this.io.unmarkFake) {
-                const unmark = this.io.unmarkFake;
-                void Promise.resolve()
-                    .then(() => unmark.call(this.io))
-                    .catch((err) => this.io.warn(`fake-unmark failed chat=${session.facts.chatId.slice(-4)} status=${err instanceof Error ? err.name : 'error'}`));
-            }
+            // 15-min block). Awaited before finalise returns (review c693 F2): the service starts right after finalise,
+            // and callBlock refuses the call while fakePaymentAt is set. Bounded by fake-mark.ts timeouts (a mark still in
+            // flight, then GET and POST, 15 s each); a failure is one log line and the service goes on (the call may then
+            // be refused). It leaves an operator's mark alone. CMS restores canReply only where it is still 0, so this
+            // unblock and the unmark end at canReply 1 in either order.
+            const unmarking = unblock && this.io.unmarkFake
+                ? Promise.resolve()
+                    .then(() => this.io.unmarkFake?.())
+                    .catch((err) => this.io.warn(`fake-unmark failed chat=${session.facts.chatId.slice(-4)} status=${err instanceof Error ? err.name : 'error'}`))
+                : undefined;
             if (unblock)
                 unblocked = (await attempt('unblock', async () => { await this.io.unblock(); return true; })) === true;
+            await unmarking;
             if (closed > 0 || unblocked) {
                 this.io.warn(`[payment-gate] ${session.facts.chatId}: real payment credited, ${closed} fake warning(s) closed${unblocked ? ', unblocked' : ''}`);
                 await attempt('notify', () => this.io.notifyOps({ title: unblocked ? 'Unblocked' : 'Warning closed', fields: [{ label: 'Warnings closed', value: closed, code: false }] }));
@@ -115544,14 +115548,21 @@ const COMPLETED_SUCCESSFULLY = /\bhas\s+been\s+completed\s+successfully\b/i;
 // Review 2026-12-20 (fifth pass): "Completed" is a success word too (parse-image.ts isValidPayment counts it; a GPay
 // "Payment to ... Completed" page and PhonePe "Payment Completed" are genuine). Not "debited": the fake page prints
 // "Debited from". More misreads: "Succe55ful" (5 for s), "Suceessful" (e+), "Paidto" / "Pa id to" / "Paid t0".
-const PHONEPE_SUCCESS_WORDS = /\bpa ?[il1|] ?d ?t[o0]\b|\bsuc+e+[s5]|\bcompleted\b/;
+// Review c693 (2026-12-20): a success word glued to the word before it ("TransactionSuccessful", "Paymentsuccessful") and
+// "Succ3ssful" (3 for e) count; glued "unsuccessful" does not ((?<!un)). "Completed" counts only when not negated or
+// future within the 3 words before it: "could not be completed", "not completed", "will be completed shortly",
+// "couldn't be completed", "not yet completed" are no success line, so the fake "Payment to" page stays fake.
+const PHONEPE_SUCCESS_WORDS = /\bpa ?[il1|] ?d ?t[o0]\b|(?<!un)suc+[e3]+[s5]|(?<!(?:\bnot|n't|\bcannot|\bbe|\bwill|\byet)(?: \S+){0,2} |\bun-)\bcompleted\b/;
 // Failed / pending words, "unsuccessful" with the same misreads; above "Payment to" they mark PhonePe's own failed page.
 const PHONEPE_FAILED_WORDS = /\bfail|\bpending\b|\bdeclined\b|\bunsuc+e+[s5]|\bnot debited\b/;
 // The page's own "Payment to" line: a whole phrase ("repayment to", "payment total" are not it) and not a bank's
 // "UPI payment to <payee> via PhonePe" (debit SMS / bank-app transaction details of a genuine payment, review 2026-12-20).
 const PAYMENT_TO_LINE = /(?<!\bupi )\bpayment to\b/;
+// OCR glues the payee to the phrase ("Payment toLAKSHMI STORES", review c693): split it before lower-casing, only before
+// two capitals, so "Payment total" / "Payment towards" stay whole words. Needs the original case (callers pass it).
+const GLUED_PAYMENT_TO = /\b([Pp]ayment [Tt]o)(?=[A-Z]{2})/g;
 function isPhonePePaymentToScreen(text) {
-    const t = String(text ?? '').toLowerCase().replace(/\s+/g, ' ');
+    const t = String(text ?? '').replace(/\s+/g, ' ').replace(GLUED_PAYMENT_TO, '$1 ').toLowerCase();
     const at = t.search(PAYMENT_TO_LINE);
     return at >= 0 && (t.includes('phonepe') || t.includes('transfer details'))
         && !PHONEPE_SUCCESS_WORDS.test(t) && !PHONEPE_FAILED_WORDS.test(t.slice(0, at));
