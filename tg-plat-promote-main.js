@@ -37805,7 +37805,7 @@ class ParkedChatsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_0_
     /**
      * userData facts of (persona, chatId) rows that exist (P4 review; P4 re-review B1-B3). THROWS on a store error.
      * One query: this persona's rows (msgCount, canReply, payAmount, lastMsgTimeStamp, limitTime) plus ANY persona's
-     * row carrying the fake-payment mark (`fakePaymentAt` not null; MIRROR UserDataRepository.hasFakePaymentRow).
+     * row carrying the fake-payment mark (`fakePaymentAt` not null; MIRROR UserDataRepository.fakePaymentMarkers).
      * Duplicates fold fail-safe: canReply 0 on any row wins, max msgCount / payAmount / lastMsgTimeStamp / limitTime.
      * A chat whose only row is another persona's fake-marked row comes back as `{ msgCount: 0, fakePaid: true }`
      * (the runner skips it as blocked, so it never counts as a pre-existing customer).
@@ -40442,11 +40442,15 @@ class UserDataRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_2__.B
         return !!(await this.collection.findOne({ chatId, canReply: 0 }, { projection: { _id: 1 } }));
     }
     /**
-     * True when ANY persona row for chatId carries the operator's fake-payment mark (tg-aut payments/fake-payer.ts:
-     * `fakePaymentAt` not null). Deliberately unscoped, like hasBlockedRow: the mark is per user, not per persona. Throws.
+     * `fakePaymentBy` of every persona row of chatId that carries the fake-payment mark (tg-aut payments/fake-payer.ts:
+     * `fakePaymentAt` not null; a missing marker is null). Empty = not marked. Deliberately unscoped, like hasBlockedRow:
+     * the mark is per user, not per persona. Throws.
      */
-    async hasFakePaymentRow(chatId) {
-        return !!(await this.collection.findOne({ chatId, fakePaymentAt: { $ne: null } }, { projection: { _id: 1 } }));
+    async fakePaymentMarkers(chatId) {
+        const rows = await this.collection
+            .find({ chatId, fakePaymentAt: { $ne: null } }, { projection: { _id: 0, fakePaymentBy: 1 } })
+            .toArray();
+        return rows.map((r) => (typeof r.fakePaymentBy === 'string' ? r.fakePaymentBy : null));
     }
     /** chatId's rows under OTHER personas (full docs). Throws. */
     async findInOtherPersonas(chatId, identity) {
@@ -55711,8 +55715,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "6afecd8ae3518320c6fde620fcf4af423d5eb31c" : 0;
-    const builtAt =  true ? "2026-12-15T04:07:47.346Z" : 0;
+    const sha =  true ? "e9cbb5c4c65feb1fe3fbd1475f498d3ac5d3cd38" : 0;
+    const builtAt =  true ? "2026-12-20T17:35:56.063Z" : 0;
     return { sha, builtAt };
 }
 
