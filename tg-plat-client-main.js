@@ -66529,8 +66529,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "8aa24c2b9d1b874debda1a1b8c5a2fb1ac7c32da" : 0;
-    const builtAt =  true ? "2026-12-17T14:03:00.478Z" : 0;
+    const sha =  true ? "a1a3b1df6d2cbc0abccfaf90abd4c3ef22cf9ad4" : 0;
+    const builtAt =  true ? "2026-12-20T04:59:22.508Z" : 0;
     return { sha, builtAt };
 }
 
@@ -92475,6 +92475,12 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../../payments/proof-archive/verdict */ "./src/payments/proof-archive/verdict.ts");
 /* harmony import */ var _payments_ladder__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../../payments/ladder */ "./src/payments/ladder.ts");
 /* harmony import */ var _payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../../payments/screenshot/paid-to-us */ "./src/payments/screenshot/paid-to-us.ts");
+/* harmony import */ var _payments_screenshot_image_details__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ../../payments/screenshot/image-details */ "./src/payments/screenshot/image-details.ts");
+/* harmony import */ var _payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ../../payments/screenshot/parse-image */ "./src/payments/screenshot/parse-image.ts");
+/* harmony import */ var _payments_screenshot_screen_verdict__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ../../payments/screenshot/screen-verdict */ "./src/payments/screenshot/screen-verdict.ts");
+
+
+
 
 
 
@@ -92816,11 +92822,18 @@ function createWebChatVerifyHandler(overrides = {}) {
                 });
                 return;
             }
-            // 4.2 Status failed/pending
-            if (ext.status === "failed" || ext.status === "pending") {
+            // 4.2 The screen decision Telegram makes (payments/screenshot/screen-verdict.ts), on the same legacy details of this
+            // read: failed / pending (vision status or failed words) and unfinished pages are refused here; PhonePe's "Payment
+            // to" screen paid to us is a fake (4.3); status unknown needs a UTR (4.5). The web chat also refuses the model's
+            // own failed / pending status (owner 2026-12-20; Telegram credits a status-unknown page with a real reference), but
+            // never before the fake screen (owner 2026-12-20: a "Payment to" page with failed words stays a fraud).
+            const details = (0,_payments_screenshot_image_details__WEBPACK_IMPORTED_MODULE_17__.imageDetailsOf)(vision, nowMs);
+            const screen = (0,_payments_screenshot_screen_verdict__WEBPACK_IMPORTED_MODULE_19__.screenVerdictOf)(details, { ...(0,_payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_18__.parseImage)(details), localFailed: (0,_payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_18__.isLocalFailed)(details) });
+            const visionNotDone = screen !== "fake_screen" && (ext.status === "failed" || ext.status === "pending");
+            if (screen === "failed" || screen === "unfinished" || visionNotDone) {
                 await archiveAttempt({
                     outcome: "other",
-                    reasons: [ext.status === "failed" ? "STATUS_FAILED" : "STATUS_PENDING"],
+                    reasons: [screen === "unfinished" && !visionNotDone ? "NOT_FINISHED" : ext.status === "pending" ? "STATUS_PENDING" : "STATUS_FAILED"],
                     vision,
                 });
                 respond(res, 200, {
@@ -92862,7 +92875,8 @@ function createWebChatVerifyHandler(overrides = {}) {
                 return;
             }
             const amount = Math.round(ext.amount);
-            const rawText = ext.fullText || ext.ocrText || "";
+            // ONE text for every check below and the screen verdict above (image-details.ts screenTextOf; ocrText first, as Telegram).
+            const rawText = (0,_payments_screenshot_image_details__WEBPACK_IMPORTED_MODULE_17__.screenTextOf)(details);
             const personaNames = deps.getPersonaNames();
             // 4.3 Authenticity / fake-score / fabricated-text / payee check via tg-aut proof-check + proof-gate
             const payeeResult = (0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_16__.payeeVerdict)({
@@ -92899,9 +92913,12 @@ function createWebChatVerifyHandler(overrides = {}) {
             });
             const nonPayeeGateAsk = gateDecision.decision === "ASK_PROOF"
                 && gateDecision.reasons.some((r) => r !== "UPI_NOT_OURS");
+            // PhonePe's "Payment to" screen paid to us is a fake by itself (screen-verdict.ts), whatever the fake list says.
+            const screenFakeReasons = screen === "fake_screen" ? ["PHONEPE_PAYMENT_TO_SCREEN"] : [];
             const isConclusiveFake = gateDecision.decision === "BLOCK"
                 || payeeResult.verdict === "TAMPERED"
-                || hardFakeReasons.length > 0;
+                || hardFakeReasons.length > 0
+                || screenFakeReasons.length > 0;
             const isSuspectedFake = isConclusiveFake
                 || nonPayeeGateAsk
                 || ext.authenticity?.verdict === "fake"
@@ -92910,6 +92927,7 @@ function createWebChatVerifyHandler(overrides = {}) {
                 const allReasons = Array.from(new Set([
                     ...gateDecision.reasons,
                     ...hardFakeReasons,
+                    ...screenFakeReasons,
                     ...payeeResult.reasons,
                 ]));
                 logger.warn(`[web-chat] fake_suspected client=${clientId} user=${webUserIdMasked} conclusive=${isConclusiveFake} payee=${payeeResult.verdict} reasons=${allReasons.join(",")}`);
@@ -93068,7 +93086,13 @@ function createWebChatVerifyHandler(overrides = {}) {
             // (already verified OURS, not fake, not old, and image-deduped); ₹100+ and repeat payers still require a UTR.
             const txnId = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_14__.txnIdOf)(rawText) ?? null;
             const refs = (0,_tg_db_collections_payment_reference__WEBPACK_IMPORTED_MODULE_2__.servedRefsOf)({ utr: ext.utr, txnId });
-            const allowNoUtrDemo = refs.length === 0 && amount < _payments_ladder__WEBPACK_IMPORTED_MODULE_15__.SECOND_SHOW_MIN && (priorUser?.totalPaid ?? 0) === 0;
+            // The no-UTR demo is once per user across all clients: a user who paid on any client needs a UTR. A status-unknown
+            // page always needs one (Telegram: proof-gate STATUS_UNKNOWN ask).
+            const allowNoUtrDemo = refs.length === 0
+                && screen !== "status_unknown"
+                && amount < _payments_ladder__WEBPACK_IMPORTED_MODULE_15__.SECOND_SHOW_MIN
+                && (priorUser?.totalPaid ?? 0) === 0
+                && (await webChatUsers.findOne({ webUserId, totalPaid: { $gt: 0 } }, { projection: { clientId: 1 } })) === null;
             if (refs.length === 0 && !allowNoUtrDemo) {
                 await archiveAttempt({
                     outcome: "other",
@@ -93905,42 +93929,44 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../conversation/messages/pick-one */ "./src/conversation/messages/pick-one.ts");
 /* harmony import */ var _conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../conversation/messages/standard-messages */ "./src/conversation/messages/standard-messages.ts");
 /* harmony import */ var _payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../payments/screenshot/parse-image */ "./src/payments/screenshot/parse-image.ts");
-/* harmony import */ var _payments_vision_shadow__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../payments/vision-shadow */ "./src/payments/vision-shadow.ts");
-/* harmony import */ var _payments_proof_archive_recorder__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ../payments/proof-archive/recorder */ "./src/payments/proof-archive/recorder.ts");
-/* harmony import */ var _payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ../payments/proof-archive/verdict */ "./src/payments/proof-archive/verdict.ts");
-/* harmony import */ var _payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ../payments/proof-check/upi-ownership */ "./src/payments/proof-check/upi-ownership.ts");
-/* harmony import */ var _payments_payment_time__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! ../payments/payment-time */ "./src/payments/payment-time.ts");
-/* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
-/* harmony import */ var _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(/*! @tg/core/utils/TelegramBots.config */ "../../packages/tg-core/src/utils/TelegramBots.config.ts");
-/* harmony import */ var _telegram_file_sender__WEBPACK_IMPORTED_MODULE_23__ = __webpack_require__(/*! ../telegram/file-sender */ "./src/telegram/file-sender.ts");
-/* harmony import */ var _outbound_unwanted_photo__WEBPACK_IMPORTED_MODULE_24__ = __webpack_require__(/*! ../outbound/unwanted-photo */ "./src/outbound/unwanted-photo.ts");
-/* harmony import */ var _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_25__ = __webpack_require__(/*! ../conversation/state/user-state */ "./src/conversation/state/user-state.ts");
-/* harmony import */ var _conversation_abuse_detection__WEBPACK_IMPORTED_MODULE_26__ = __webpack_require__(/*! ../conversation/abuse-detection */ "./src/conversation/abuse-detection.ts");
-/* harmony import */ var _payments_screenshot_download_media__WEBPACK_IMPORTED_MODULE_27__ = __webpack_require__(/*! ../payments/screenshot/download-media */ "./src/payments/screenshot/download-media.ts");
-/* harmony import */ var _payments_screenshot_normalise_amount__WEBPACK_IMPORTED_MODULE_28__ = __webpack_require__(/*! ../payments/screenshot/normalise-amount */ "./src/payments/screenshot/normalise-amount.ts");
-/* harmony import */ var _calls_call_initiation__WEBPACK_IMPORTED_MODULE_29__ = __webpack_require__(/*! ../calls/call-initiation */ "./src/calls/call-initiation.ts");
-/* harmony import */ var _conversation_failed_message_followup__WEBPACK_IMPORTED_MODULE_30__ = __webpack_require__(/*! ../conversation/failed-message-followup */ "./src/conversation/failed-message-followup.ts");
-/* harmony import */ var _outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__ = __webpack_require__(/*! ../outbound/chat-notice */ "./src/outbound/chat-notice.ts");
-/* harmony import */ var _payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_32__ = __webpack_require__(/*! ../payments/screenshot/helpers */ "./src/payments/screenshot/helpers.ts");
-/* harmony import */ var _telegram_client_access__WEBPACK_IMPORTED_MODULE_33__ = __webpack_require__(/*! ../telegram/client-access */ "./src/telegram/client-access.ts");
-/* harmony import */ var _telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_34__ = __webpack_require__(/*! ../telegram/flood-safe-send */ "./src/telegram/flood-safe-send.ts");
-/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_35__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
-/* harmony import */ var _conversation_state_state_reset__WEBPACK_IMPORTED_MODULE_36__ = __webpack_require__(/*! ../conversation/state/state-reset */ "./src/conversation/state/state-reset.ts");
-/* harmony import */ var _payments_screenshot_detect_fake__WEBPACK_IMPORTED_MODULE_37__ = __webpack_require__(/*! ../payments/screenshot/detect-fake */ "./src/payments/screenshot/detect-fake.ts");
-/* harmony import */ var _tg_core_utils_timers__WEBPACK_IMPORTED_MODULE_38__ = __webpack_require__(/*! @tg/core/utils/timers */ "../../packages/tg-core/src/utils/timers.ts");
-/* harmony import */ var _calls_call_me__WEBPACK_IMPORTED_MODULE_39__ = __webpack_require__(/*! ../calls/call-me */ "./src/calls/call-me.ts");
-/* harmony import */ var _calls_inhouse_active__WEBPACK_IMPORTED_MODULE_40__ = __webpack_require__(/*! ../calls/inhouse-active */ "./src/calls/inhouse-active.ts");
-/* harmony import */ var _payments_proof_gate_gate__WEBPACK_IMPORTED_MODULE_41__ = __webpack_require__(/*! ../payments/proof-gate/gate */ "./src/payments/proof-gate/gate.ts");
-/* harmony import */ var _payments_proof_gate_decide__WEBPACK_IMPORTED_MODULE_42__ = __webpack_require__(/*! ../payments/proof-gate/decide */ "./src/payments/proof-gate/decide.ts");
-/* harmony import */ var _payments_proof_gate_flow__WEBPACK_IMPORTED_MODULE_43__ = __webpack_require__(/*! ../payments/proof-gate/flow */ "./src/payments/proof-gate/flow.ts");
-/* harmony import */ var _payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_44__ = __webpack_require__(/*! ../payments/proof-gate/messages */ "./src/payments/proof-gate/messages.ts");
-/* harmony import */ var _payments_open_ask__WEBPACK_IMPORTED_MODULE_45__ = __webpack_require__(/*! ../payments/open-ask */ "./src/payments/open-ask.ts");
-/* harmony import */ var _payments_proof_gate_outcome__WEBPACK_IMPORTED_MODULE_46__ = __webpack_require__(/*! ../payments/proof-gate/outcome */ "./src/payments/proof-gate/outcome.ts");
-/* harmony import */ var _payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_47__ = __webpack_require__(/*! ../payments/proof-gate/signals */ "./src/payments/proof-gate/signals.ts");
-/* harmony import */ var _payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_48__ = __webpack_require__(/*! ../payments/screenshot/paid-to-us */ "./src/payments/screenshot/paid-to-us.ts");
-/* harmony import */ var _payments_upi__WEBPACK_IMPORTED_MODULE_49__ = __webpack_require__(/*! ../payments/upi */ "./src/payments/upi.ts");
-/* harmony import */ var _tg_vision__WEBPACK_IMPORTED_MODULE_50__ = __webpack_require__(/*! @tg/vision */ "../../packages/tg-vision/src/index.ts");
-/* harmony import */ var _jobs_delayed__WEBPACK_IMPORTED_MODULE_51__ = __webpack_require__(/*! ../jobs/delayed */ "./src/jobs/delayed.ts");
+/* harmony import */ var _payments_screenshot_screen_verdict__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../payments/screenshot/screen-verdict */ "./src/payments/screenshot/screen-verdict.ts");
+/* harmony import */ var _payments_vision_shadow__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ../payments/vision-shadow */ "./src/payments/vision-shadow.ts");
+/* harmony import */ var _payments_proof_archive_recorder__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ../payments/proof-archive/recorder */ "./src/payments/proof-archive/recorder.ts");
+/* harmony import */ var _payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ../payments/proof-archive/verdict */ "./src/payments/proof-archive/verdict.ts");
+/* harmony import */ var _payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! ../payments/proof-check/upi-ownership */ "./src/payments/proof-check/upi-ownership.ts");
+/* harmony import */ var _payments_payment_time__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(/*! ../payments/payment-time */ "./src/payments/payment-time.ts");
+/* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
+/* harmony import */ var _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__ = __webpack_require__(/*! @tg/core/utils/TelegramBots.config */ "../../packages/tg-core/src/utils/TelegramBots.config.ts");
+/* harmony import */ var _telegram_file_sender__WEBPACK_IMPORTED_MODULE_24__ = __webpack_require__(/*! ../telegram/file-sender */ "./src/telegram/file-sender.ts");
+/* harmony import */ var _outbound_unwanted_photo__WEBPACK_IMPORTED_MODULE_25__ = __webpack_require__(/*! ../outbound/unwanted-photo */ "./src/outbound/unwanted-photo.ts");
+/* harmony import */ var _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_26__ = __webpack_require__(/*! ../conversation/state/user-state */ "./src/conversation/state/user-state.ts");
+/* harmony import */ var _conversation_abuse_detection__WEBPACK_IMPORTED_MODULE_27__ = __webpack_require__(/*! ../conversation/abuse-detection */ "./src/conversation/abuse-detection.ts");
+/* harmony import */ var _payments_screenshot_download_media__WEBPACK_IMPORTED_MODULE_28__ = __webpack_require__(/*! ../payments/screenshot/download-media */ "./src/payments/screenshot/download-media.ts");
+/* harmony import */ var _payments_screenshot_normalise_amount__WEBPACK_IMPORTED_MODULE_29__ = __webpack_require__(/*! ../payments/screenshot/normalise-amount */ "./src/payments/screenshot/normalise-amount.ts");
+/* harmony import */ var _calls_call_initiation__WEBPACK_IMPORTED_MODULE_30__ = __webpack_require__(/*! ../calls/call-initiation */ "./src/calls/call-initiation.ts");
+/* harmony import */ var _conversation_failed_message_followup__WEBPACK_IMPORTED_MODULE_31__ = __webpack_require__(/*! ../conversation/failed-message-followup */ "./src/conversation/failed-message-followup.ts");
+/* harmony import */ var _outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__ = __webpack_require__(/*! ../outbound/chat-notice */ "./src/outbound/chat-notice.ts");
+/* harmony import */ var _payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_33__ = __webpack_require__(/*! ../payments/screenshot/helpers */ "./src/payments/screenshot/helpers.ts");
+/* harmony import */ var _telegram_client_access__WEBPACK_IMPORTED_MODULE_34__ = __webpack_require__(/*! ../telegram/client-access */ "./src/telegram/client-access.ts");
+/* harmony import */ var _telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_35__ = __webpack_require__(/*! ../telegram/flood-safe-send */ "./src/telegram/flood-safe-send.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_36__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _conversation_state_state_reset__WEBPACK_IMPORTED_MODULE_37__ = __webpack_require__(/*! ../conversation/state/state-reset */ "./src/conversation/state/state-reset.ts");
+/* harmony import */ var _payments_screenshot_detect_fake__WEBPACK_IMPORTED_MODULE_38__ = __webpack_require__(/*! ../payments/screenshot/detect-fake */ "./src/payments/screenshot/detect-fake.ts");
+/* harmony import */ var _tg_core_utils_timers__WEBPACK_IMPORTED_MODULE_39__ = __webpack_require__(/*! @tg/core/utils/timers */ "../../packages/tg-core/src/utils/timers.ts");
+/* harmony import */ var _calls_call_me__WEBPACK_IMPORTED_MODULE_40__ = __webpack_require__(/*! ../calls/call-me */ "./src/calls/call-me.ts");
+/* harmony import */ var _calls_inhouse_active__WEBPACK_IMPORTED_MODULE_41__ = __webpack_require__(/*! ../calls/inhouse-active */ "./src/calls/inhouse-active.ts");
+/* harmony import */ var _payments_proof_gate_gate__WEBPACK_IMPORTED_MODULE_42__ = __webpack_require__(/*! ../payments/proof-gate/gate */ "./src/payments/proof-gate/gate.ts");
+/* harmony import */ var _payments_proof_gate_decide__WEBPACK_IMPORTED_MODULE_43__ = __webpack_require__(/*! ../payments/proof-gate/decide */ "./src/payments/proof-gate/decide.ts");
+/* harmony import */ var _payments_proof_gate_flow__WEBPACK_IMPORTED_MODULE_44__ = __webpack_require__(/*! ../payments/proof-gate/flow */ "./src/payments/proof-gate/flow.ts");
+/* harmony import */ var _payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_45__ = __webpack_require__(/*! ../payments/proof-gate/messages */ "./src/payments/proof-gate/messages.ts");
+/* harmony import */ var _payments_open_ask__WEBPACK_IMPORTED_MODULE_46__ = __webpack_require__(/*! ../payments/open-ask */ "./src/payments/open-ask.ts");
+/* harmony import */ var _payments_proof_gate_outcome__WEBPACK_IMPORTED_MODULE_47__ = __webpack_require__(/*! ../payments/proof-gate/outcome */ "./src/payments/proof-gate/outcome.ts");
+/* harmony import */ var _payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_48__ = __webpack_require__(/*! ../payments/proof-gate/signals */ "./src/payments/proof-gate/signals.ts");
+/* harmony import */ var _payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_49__ = __webpack_require__(/*! ../payments/screenshot/paid-to-us */ "./src/payments/screenshot/paid-to-us.ts");
+/* harmony import */ var _payments_upi__WEBPACK_IMPORTED_MODULE_50__ = __webpack_require__(/*! ../payments/upi */ "./src/payments/upi.ts");
+/* harmony import */ var _tg_vision__WEBPACK_IMPORTED_MODULE_51__ = __webpack_require__(/*! @tg/vision */ "../../packages/tg-vision/src/index.ts");
+/* harmony import */ var _jobs_delayed__WEBPACK_IMPORTED_MODULE_52__ = __webpack_require__(/*! ../jobs/delayed */ "./src/jobs/delayed.ts");
+
 
 
 
@@ -93996,8 +94022,8 @@ __webpack_require__.r(__webpack_exports__);
 
 /** Every user send through this helper here is a payment text (verdicts, proof gate, hold re-checks; outbound arbiter §5.1 row 7) unless the call says 'call': tagged for the [OUTBOUND] log only (outbound/outbound-log.ts). */
 const OUTBOUND_INTENT = 'payment';
-const sendMessageWithTimeout = (client, entity, params, options = {}) => (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_34__.sendMessageWithTimeout)(client, entity, params, { intent: OUTBOUND_INTENT, ...options });
-const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_35__.Logger("tg-aut:process-image");
+const sendMessageWithTimeout = (client, entity, params, options = {}) => (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_35__.sendMessageWithTimeout)(client, entity, params, { intent: OUTBOUND_INTENT, ...options });
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_36__.Logger("tg-aut:process-image");
 /**
  * Ask for the full payment screenshot, never reject: a payment whose amount nobody could read (category 'payment',
  * no amount).
@@ -94011,15 +94037,15 @@ const UNCLEAR_SCREENSHOT_MESSAGES = [
     "Darling send the **full screenshot** 😚\n\nI need to see the amount\nAnd the payment time",
 ];
 function scheduleProcessImageTask(callback, delayMs, context) {
-    return (0,_tg_core_utils_timers__WEBPACK_IMPORTED_MODULE_38__.scheduleUnrefTimeout)(() => {
+    return (0,_tg_core_utils_timers__WEBPACK_IMPORTED_MODULE_39__.scheduleUnrefTimeout)(() => {
         void callback().catch((error) => {
-            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(error, context);
+            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_22__.parseError)(error, context);
         });
     }, delayMs);
 }
 function scheduleImageFollowup(event, chatId, kind, delayMs, extra = {}) {
     const msgId = Number(event.message?.id) || 0;
-    (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_51__.scheduleDelayed)(chatId, 'imageFollowup', { kind, msgId, ...extra }, delayMs);
+    (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_52__.scheduleDelayed)(chatId, 'imageFollowup', { kind, msgId, ...extra }, delayMs);
 }
 /** Delayed record 'imageFollowup'. Never throws (same reporting as the old timer wrapper). */
 async function runImageFollowup(client, chatId, params) {
@@ -94027,7 +94053,7 @@ async function runImageFollowup(client, chatId, params) {
         await runImageFollowupStep(client, chatId, params);
     }
     catch (error) {
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(error, `processImage.${params.kind}.${chatId}`);
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_22__.parseError)(error, `processImage.${params.kind}.${chatId}`);
     }
 }
 async function runImageFollowupStep(client, chatId, params) {
@@ -94047,7 +94073,7 @@ async function runImageFollowupStep(client, chatId, params) {
         case 'fakeScreenshotLimit':
             await db.updateSingleKey(chatId, _data_user_data_crud__WEBPACK_IMPORTED_MODULE_0__.user.limitTime, Date.now() + 10 * 60 * 1000);
             await db.updateSingleKey(chatId, _data_user_data_crud__WEBPACK_IMPORTED_MODULE_0__.user.canReply, 0);
-            await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.notifyChat)(chatId, { title: 'Fake pic blocked', summary: 'Payment store unavailable, previous rule.' });
+            await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.notifyChat)(chatId, { title: 'Fake pic blocked', summary: 'Payment store unavailable, previous rule.' });
             return;
         case 'amountOutOfRangeReminder':
             await send({
@@ -94060,7 +94086,7 @@ async function runImageFollowupStep(client, chatId, params) {
             return;
         case 'demoPicsFollowup': {
             await send({
-                file: await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_23__.fileSender.getFileHandles(["dmp1.jpg", "dmp2.jpg", "dmp3.jpg", "dmp4.jpg"]),
+                file: await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_24__.fileSender.getFileHandles(["dmp1.jpg", "dmp2.jpg", "dmp3.jpg", "dmp4.jpg"]),
                 message: (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_13__.pickOneMsg)([
                     "Take Demo Video Call..!\nI'll show you directly!!\nI'm not wearing clothes now!!♥️🙈\n\n**Just 50₹!!**",
                     "Take live video call baby!!\nI'm completely naked right now!!🔥💋\n\n**Only 50₹ darling!!**",
@@ -94071,12 +94097,12 @@ async function runImageFollowupStep(client, chatId, params) {
             // payAmount is RAISED atomically ($max), never set from the snapshot taken when this was scheduled: a credit that
             // landed in between (a bigger payment) must not be lowered back to this amount.
             await db.updateRaising(chatId, { picsSent: (Number(params.picsSentBefore) || 0) + 1 }, amount > 0 ? { payAmount: amount } : {});
-            _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_25__.stateManager.setDemoPicsSent(chatId, true);
+            _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_26__.stateManager.setDemoPicsSent(chatId, true);
             return;
         }
         case 'firstDemoPicsFollowup': {
             await send({
-                file: await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_23__.fileSender.getFileHandles(["dmp1.jpg", "dmp2.jpg", "dmp3.jpg", "dmp4.jpg"]),
+                file: await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_24__.fileSender.getFileHandles(["dmp1.jpg", "dmp2.jpg", "dmp3.jpg", "dmp4.jpg"]),
                 message: (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_13__.pickOneMsg)([
                     "Take a Demo video call with me baby!!\n\nI'll show you everything directly 💋\nI'm completely naked right now waiting for you!!♥️🙈\n\n**Just 50₹ darling!!**",
                     "Take live video call Dear!!\n\nI'll strip everything for you 🔥\nI'm fingering myself thinking of you right now!!💦🙈\n\n**Only 50₹ baby!!**",
@@ -94089,7 +94115,7 @@ async function runImageFollowupStep(client, chatId, params) {
             // Money fields are RAISED atomically ($max): a failed read (snapshot fallback) or a credit between the read and
             // this write can no longer lower them.
             await db.updateRaising(chatId, { picsSent: (Number(fresh?.picsSent ?? params.picsSentBefore) || 0) + 1 }, amount > 0 ? { payAmount: amount, highestPayAmount: amount } : {});
-            _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_25__.stateManager.setDemoPicsSent(chatId, true);
+            _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_26__.stateManager.setDemoPicsSent(chatId, true);
             return;
         }
         case 'callOverFollowup': {
@@ -94121,13 +94147,13 @@ async function runImageFollowupStep(client, chatId, params) {
                 await client.deleteMessages(chatId, [params.msgId], { revoke: true });
             }
             catch (error) {
-                logger.log((0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(error, "Failed to Delete Message", true));
+                logger.log((0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_22__.parseError)(error, "Failed to Delete Message", true));
             }
             return;
         case 'paymentValidationQr':
             await send({
                 message: `${_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_14__.qr}\n\n${_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_14__.link}`,
-                file: await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_23__.fileSender.getFileHandle("./QR.jpg"),
+                file: await _telegram_file_sender__WEBPACK_IMPORTED_MODULE_24__.fileSender.getFileHandle("./QR.jpg"),
             });
             return;
         case 'paymentNotMineReminder': {
@@ -94150,8 +94176,8 @@ async function runImageFollowupStep(client, chatId, params) {
         }
     }
 }
-function notifyProcessImage(context, title, summary, fields = [], severity = _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_22__.NotificationSeverity.INFO, details) {
-    void _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_22__.BotConfig.getInstance().sendMessage(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_22__.ChannelCategory.CLIENT_UPDATES, {
+function notifyProcessImage(context, title, summary, fields = [], severity = _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.NotificationSeverity.INFO, details) {
+    void _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.BotConfig.getInstance().sendMessage(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.ChannelCategory.CLIENT_UPDATES, {
         severity,
         title,
         summary,
@@ -94160,10 +94186,10 @@ function notifyProcessImage(context, title, summary, fields = [], severity = _tg
         tags: ["process-image", "payment-image"],
     }).then((sent) => {
         if (sent === false) {
-            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(new Error("Process image notification returned false"), `ProcessImage.notification.${context}`, false);
+            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_22__.parseError)(new Error("Process image notification returned false"), `ProcessImage.notification.${context}`, false);
         }
     }).catch((error) => {
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(error, `ProcessImage.notification.${context}`, false);
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_22__.parseError)(error, `ProcessImage.notification.${context}`, false);
     });
 }
 function imageUserFields(chatId, broadcastName, fields = []) {
@@ -94181,7 +94207,7 @@ function imageUserFields(chatId, broadcastName, fields = []) {
  */
 function canSendPicsScore(userDetails, chatId) {
     const picCount = userDetails.picCount || 0; // Use database picCount instead of Redis
-    const pleaseRequestCount = _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_25__.stateManager.getPleaseRequestCount(chatId);
+    const pleaseRequestCount = _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_26__.stateManager.getPleaseRequestCount(chatId);
     return (picCount * 2) + (pleaseRequestCount * 1);
 }
 /**
@@ -94223,7 +94249,7 @@ allowAmountMismatch = false) {
             logger.debug(`[ProcessImage] Time format validation failed. Expected ISO format (YYYY-MM-DDTHH:mm:ss), got: "${timeString}"`);
             // Try parsing anyway in case it's a valid date string in another format
         }
-        const paymentTime = (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_20__.parseRawPaymentTime)(timeString);
+        const paymentTime = (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_21__.parseRawPaymentTime)(timeString);
         if (!paymentTime) {
             logger.debug(`[ProcessImage] Invalid date parsed from time string: "${timeString}"`);
             return false;
@@ -94312,7 +94338,7 @@ function tierAmountFor(chatId, userDetails, amount, key) {
     const armed = unservedCredits.get(chatId);
     if (!armed)
         return amount;
-    const connectedAt = _telegram_client_access__WEBPACK_IMPORTED_MODULE_33__.TelegramManager.getInstance()?.callManager?.lastInHouseCallConnectedAt?.(chatId) ?? 0;
+    const connectedAt = _telegram_client_access__WEBPACK_IMPORTED_MODULE_34__.TelegramManager.getInstance()?.callManager?.lastInHouseCallConnectedAt?.(chatId) ?? 0;
     if (Date.now() - armed.at > UNSERVED_SUM_WINDOW_MS || armed.key === key || armed.sig !== serviceSig(userDetails) || connectedAt >= armed.at) {
         if (armed.key !== key)
             unservedCredits.delete(chatId);
@@ -94369,7 +94395,7 @@ async function holdForLaterAnalysis(event, chatId, held, cause = 'analysis') {
         if (holdTimer)
             holdTimer(() => { void runHoldRecheck(client, chatId, args); }, delay);
         else
-            (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_51__.scheduleDelayed)(chatId, 'holdRecheck', args, delay);
+            (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_52__.scheduleDelayed)(chatId, 'holdRecheck', args, delay);
     }
     // Ops hear about it only when the last re-check also failed (2026-10-19: one slow call fired "Analysis down" for a
     // screenshot the 3-min re-check then read fine). The holds before that are the log line above.
@@ -94380,11 +94406,11 @@ async function holdForLaterAnalysis(event, chatId, held, cause = 'analysis') {
             try {
                 const userDetails = await _data_user_data_crud__WEBPACK_IMPORTED_MODULE_0__.UserDataDtoCrud.getInstance().read(chatId);
                 if (userDetails?.canReply !== 0) {
-                    await sendMessageWithTimeout(event.client, chatId, { message: (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_13__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_44__.STORE_HOLD_MESSAGES) });
+                    await sendMessageWithTimeout(event.client, chatId, { message: (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_13__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_45__.STORE_HOLD_MESSAGES) });
                 }
             }
             catch (error) {
-                (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(error, `[ProcessImage] ${chatId}: failed to send analysis-hold checking message`, false);
+                (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_22__.parseError)(error, `[ProcessImage] ${chatId}: failed to send analysis-hold checking message`, false);
             }
         }
         return;
@@ -94436,7 +94462,7 @@ async function askAfterHoldGiveUp(event, chatId, held, verdicts, hold) {
     catch (error) {
         logger.warn(`[ProcessImage] hold give-up for ${chatId} msg ${msgId}: user read failed, asking anyway:`, error);
     }
-    const invalidPhotoCount = _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_25__.stateManager.getInvalidPhotoCount(chatId);
+    const invalidPhotoCount = _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_26__.stateManager.getInvalidPhotoCount(chatId);
     let broadcastName = "";
     try {
         const senderJson = await (0,_conversation_sender__WEBPACK_IMPORTED_MODULE_8__.getSenderJson)(event);
@@ -94529,7 +94555,7 @@ async function runHoldRecheck(client, chatId, args) {
  */
 async function screenshotEvent(client, chatId, msgId) {
     const found = await client.getMessages(chatId, { ids: [msgId] }).catch((error) => {
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(error, `[ProcessImage] ${chatId}: could not re-read msg ${msgId}`, false);
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_22__.parseError)(error, `[ProcessImage] ${chatId}: could not re-read msg ${msgId}`, false);
         return null;
     });
     const message = Array.isArray(found) ? found[0] : undefined;
@@ -94537,21 +94563,13 @@ async function screenshotEvent(client, chatId, msgId) {
 }
 async function sendAnalysisUnavailableNotice(chatId, note, extra = [], title = "Analysis down") {
     try {
-        await _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_22__.BotConfig.getInstance().sendMessage(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_22__.ChannelCategory.CLIENT_UPDATES, { ...analysisUnavailableNotice(chatId, note, extra), title });
+        await _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.BotConfig.getInstance().sendMessage(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.ChannelCategory.CLIENT_UPDATES, { ...analysisUnavailableNotice(chatId, note, extra), title });
     }
     catch (error) {
         logger.error('[ProcessImage] analysis-unavailable notice failed', error);
     }
 }
 // Payment gate (owner rules 2026-10-13): payments/proof-gate/flow.ts decides; this wires it to Telegram + userData.
-/**
- * Owner option (a), 2026-11-15: a payment to us whose status the model left unknown (none of success / failed / finished
- * set). It goes through the proof gate like a success page (credited only with a real reference, else the details-page
- * ask); failed / pending words keep it a failed payment (isLocalFailed, checked where this is used).
- */
-function statusUnknownToUs(imageDetails, sanitizedData) {
-    return !!sanitizedData.isPaymentMine && !imageDetails.isSuccess && !imageDetails.isFailed && !imageDetails.isFinished;
-}
 /**
  * Owner option A, 2026-11-15: a finished, successful payment paid to us skips the caption question check
  * (isNotQuestionable) and goes to the proof gate, whose history, copy, fake and ask checks decide. Fam's automatic share
@@ -94571,10 +94589,10 @@ function captionCheckApplies(imageDetails, sanitizedData) {
 function reachesPaymentGate(imageDetails, sanitizedData, caption) {
     const text = String(imageDetails.text ?? "").toLowerCase().replace(/(\r\n|\n|\r)/g, " ");
     return !!sanitizedData.isPaymentRelated && !!sanitizedData.isPaymentMine && !!sanitizedData.isFinishedPayment
-        && !sanitizedData.isFailedPayment && (!!imageDetails.isSuccess || statusUnknownToUs(imageDetails, sanitizedData))
+        && !sanitizedData.isFailedPayment && (!!imageDetails.isSuccess || (0,_payments_screenshot_screen_verdict__WEBPACK_IMPORTED_MODULE_16__.statusUnknownToUs)(imageDetails, sanitizedData))
         && !imageDetails.isFailed && !(0,_payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_15__.isLocalFailed)(imageDetails)
-        && (!captionCheckApplies(imageDetails, sanitizedData) || (0,_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_32__.isNotQuestionable)(caption?.toLowerCase()))
-        && !(0,_payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_15__.isFailedPaymentToScreen)(text)
+        && (!captionCheckApplies(imageDetails, sanitizedData) || (0,_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_33__.isNotQuestionable)(caption?.toLowerCase()))
+        && !(0,_payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_48__.isPhonePePaymentToScreen)(text)
         && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, [`${process.env.name} connecting`, "failed to connect"]);
 }
 const fact = (label, value) => ({ label, value, code: false });
@@ -94591,7 +94609,7 @@ function paymentEvidenceCard(v) {
         title: "",
         fields: [
             { label: "User", value: v.broadcastName || "-", code: false },
-            { label: "Chat", value: v.chatId, url: (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.chatUrl)(v.chatId) },
+            { label: "Chat", value: v.chatId, url: (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.chatUrl)(v.chatId) },
             { label: "Amount", value: v.amount, code: false },
             ...(v.amount !== v.readAmount ? [{ label: "Amount read", value: v.readAmount, code: false }] : []),
             { label: "Paid before", value: v.payAmount ?? 0, code: false },
@@ -94615,7 +94633,7 @@ const MODEL_BLOCK_TITLE = {
     LLM_FAKE_FUTURE_DATE: "Suspect: future date",
 };
 function proofBlockTitle(reasons) {
-    if (reasons.some((r) => _payments_proof_gate_flow__WEBPACK_IMPORTED_MODULE_43__.TEXT_PROVEN_BLOCKS.has(r)))
+    if (reasons.some((r) => _payments_proof_gate_flow__WEBPACK_IMPORTED_MODULE_44__.TEXT_PROVEN_BLOCKS.has(r)))
         return "Fake screenshot";
     for (const r of reasons)
         if (MODEL_BLOCK_TITLE[r])
@@ -94626,7 +94644,7 @@ function fakeEvidenceCard(chatId, imageDetails) {
     return {
         title: proofBlockTitle(imageDetails.proofReasons ?? []),
         fields: [
-            { label: "Chat", value: chatId, url: (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.chatUrl)(chatId) },
+            { label: "Chat", value: chatId, url: (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.chatUrl)(chatId) },
             { label: "Amount read", value: Number(imageDetails.amount) || 0, code: false },
             { label: "Flags", value: (imageDetails.proofReasons ?? []).join(", ") || "proof blocked", code: false },
         ],
@@ -94640,7 +94658,7 @@ function analysisUnavailableNotice(chatId, note, extra = []) {
     return {
         title: "Analysis down",
         summary: note,
-        fields: [{ label: "Chat", value: chatId, url: (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.chatUrl)(chatId) }, ...extra],
+        fields: [{ label: "Chat", value: chatId, url: (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.chatUrl)(chatId) }, ...extra],
     };
 }
 /**
@@ -94648,7 +94666,7 @@ function analysisUnavailableNotice(chatId, note, extra = []) {
  * the call, never "old payment, pay now" (regression from e23dc35, live 2026-10-21 shruthi1 8935085498).
  */
 function answerResendFor(event, chatId, db) {
-    return async () => (0,_calls_call_initiation__WEBPACK_IMPORTED_MODULE_29__.answerPendingService)(await db.read(chatId), chatId, "Image Processed", (message) => {
+    return async () => (0,_calls_call_initiation__WEBPACK_IMPORTED_MODULE_30__.answerPendingService)(await db.read(chatId), chatId, "Image Processed", (message) => {
         (0,_payments_payment_chat_guard__WEBPACK_IMPORTED_MODULE_1__.notePaymentVerdict)(chatId);
         return sendMessageWithTimeout(event.client, chatId, { message });
     });
@@ -94657,14 +94675,14 @@ function paymentFlowFor(event, chatId, db, imageDetails, proof) {
     return paymentFlowWith(event.client, chatId, db, Number(imageDetails.amount) || 0, proof);
 }
 function paymentFlowWith(client, chatId, db, amountRead, proof) {
-    const gate = (0,_payments_proof_gate_gate__WEBPACK_IMPORTED_MODULE_41__.proofGateFrom)(() => db.getRepositories?.() ?? null);
-    return new _payments_proof_gate_flow__WEBPACK_IMPORTED_MODULE_43__.PaymentFlow(gate, {
+    const gate = (0,_payments_proof_gate_gate__WEBPACK_IMPORTED_MODULE_42__.proofGateFrom)(() => db.getRepositories?.() ?? null);
+    return new _payments_proof_gate_flow__WEBPACK_IMPORTED_MODULE_44__.PaymentFlow(gate, {
         reply: (message) => {
             // Queued replies written before this answer (e.g. "Checking...") are now out of date: the replier drops them.
             (0,_payments_payment_chat_guard__WEBPACK_IMPORTED_MODULE_1__.notePaymentVerdict)(chatId);
             return sendMessageWithTimeout(client, chatId, { message });
         },
-        notifyOps: (notice) => (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.notifyChat)(chatId, {
+        notifyOps: (notice) => (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.notifyChat)(chatId, {
             ...notice,
             fields: [...(notice.fields ?? []), fact("Amount read", amountRead)],
         }),
@@ -94677,7 +94695,7 @@ function paymentFlowWith(client, chatId, db, amountRead, proof) {
         // The 15-min block after a fake-payment warning: a delayed record (restart-safe; markAskBlocked is atomic).
         scheduleFraudBlock: (due, delayMs) => {
             const args = { profile: due.profile, msgId: due.msgId, ...(due.clientId ? { clientId: due.clientId } : {}), ...(due.mobile ? { mobile: due.mobile } : {}), label: due.label, amountRead, ...(due.openedAtMs ? { openedAtMs: due.openedAtMs } : {}) };
-            (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_51__.scheduleDelayed)(due.chatId, 'fraudBlock', args, delayMs, `pifraud::${due.chatId}::${due.msgId}`);
+            (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_52__.scheduleDelayed)(due.chatId, 'fraudBlock', args, delayMs, `pifraud::${due.chatId}::${due.msgId}`);
         },
         log: (m) => logger.log(m),
         warn: (m) => logger.warn(m),
@@ -94690,7 +94708,7 @@ function paymentFlowWith(client, chatId, db, amountRead, proof) {
  * review fields on its paymentProofs row. Written after the reply (processImage's finally), never awaited.
  */
 function startProofRecord(event, chatId, db, photoBuffer, imageDetails) {
-    return new _payments_proof_archive_recorder__WEBPACK_IMPORTED_MODULE_17__.ProofRecord({
+    return new _payments_proof_archive_recorder__WEBPACK_IMPORTED_MODULE_18__.ProofRecord({
         chatId,
         msgId: Number(event.message.id) || 0,
         clientId: process.env.clientId || "",
@@ -94701,12 +94719,12 @@ function startProofRecord(event, chatId, db, photoBuffer, imageDetails) {
         rawText: String(imageDetails.text ?? ""),
         caption: String(event.message?.text ?? ""),
         receivedAtMs: pictureArrivalMs(event),
-        vision: (0,_payments_vision_shadow__WEBPACK_IMPORTED_MODULE_16__.proofVisionOf)(imageDetails),
+        vision: (0,_payments_vision_shadow__WEBPACK_IMPORTED_MODULE_17__.proofVisionOf)(imageDetails),
         store: () => (db.getRepositories?.()?.paymentProofs ?? null),
         // The same payee rules the payment branch applies (paid-to-us.ts), read only for the review's payee class.
-        payee: () => (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_18__.payeeClassOf)((0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_48__.payeeVerdict)(imageDetails, {
-            ownUpiIds: (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_19__.ourUpiIds)(_payments_upi__WEBPACK_IMPORTED_MODULE_49__.UpiIds),
-            upiListLoaded: (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_19__.ownIdsFrom)(_payments_upi__WEBPACK_IMPORTED_MODULE_49__.UpiIds).length > 0,
+        payee: () => (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_19__.payeeClassOf)((0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_49__.payeeVerdict)(imageDetails, {
+            ownUpiIds: (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_20__.ourUpiIds)(_payments_upi__WEBPACK_IMPORTED_MODULE_50__.UpiIds),
+            upiListLoaded: (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_20__.ownIdsFrom)(_payments_upi__WEBPACK_IMPORTED_MODULE_50__.UpiIds).length > 0,
             personaNames: [...db.getOwnClientNames(), ...db.getClientFirstNames()],
         })),
         paymentMs: () => printedPaymentMs(imageDetails),
@@ -94714,13 +94732,13 @@ function startProofRecord(event, chatId, db, photoBuffer, imageDetails) {
 }
 /** handleMyPayment's reject (its ops title) -> the review outcome and reason code. */
 const REJECT_OUTCOME = {
-    [_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_32__.REJECT_TITLE.oldPayment]: ["old_time", "OLD_PAYMENT"],
-    [_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_32__.REJECT_TITLE.confirmTime]: ["old_time", "TIME_UNCONFIRMED"],
-    [_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_32__.REJECT_TITLE.timeUnclear]: ["old_time", "TIME_UNREADABLE"],
-    [_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_32__.REJECT_TITLE.callOver]: ["other", "CALL_ACTIVE"],
-    [_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_32__.REJECT_TITLE.suspiciousOld]: ["cross_client", "PAID_OTHERS_OLD_TIME"],
-    [_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_32__.REJECT_TITLE.suspiciousNotMine]: ["cross_client", "PAID_OTHERS_NO_TIME"],
-    [_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_32__.REJECT_TITLE.otherClient]: ["cross_client", "OTHER_CLIENT"],
+    [_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_33__.REJECT_TITLE.oldPayment]: ["old_time", "OLD_PAYMENT"],
+    [_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_33__.REJECT_TITLE.confirmTime]: ["old_time", "TIME_UNCONFIRMED"],
+    [_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_33__.REJECT_TITLE.timeUnclear]: ["old_time", "TIME_UNREADABLE"],
+    [_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_33__.REJECT_TITLE.callOver]: ["other", "CALL_ACTIVE"],
+    [_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_33__.REJECT_TITLE.suspiciousOld]: ["cross_client", "PAID_OTHERS_OLD_TIME"],
+    [_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_33__.REJECT_TITLE.suspiciousNotMine]: ["cross_client", "PAID_OTHERS_NO_TIME"],
+    [_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_33__.REJECT_TITLE.otherClient]: ["cross_client", "OTHER_CLIENT"],
 };
 function rejectOutcome(title) {
     if (title && REJECT_OUTCOME[title])
@@ -94747,7 +94765,7 @@ async function blockOnEveryPersona(db, chatId) {
         others = await db.readOtherPersonaRows(chatId);
     }
     catch (error) {
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(error, `[payment-gate] ${chatId}: reading the other persona rows to block failed`, false);
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_22__.parseError)(error, `[payment-gate] ${chatId}: reading the other persona rows to block failed`, false);
         return;
     }
     for (const row of others) {
@@ -94758,7 +94776,7 @@ async function blockOnEveryPersona(db, chatId) {
             await db.updateOtherPersonaRow(chatId, profile, { canReply: 0 });
         }
         catch (error) {
-            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(error, `[payment-gate] ${chatId}: blocking the ${profile} row failed`, false);
+            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_22__.parseError)(error, `[payment-gate] ${chatId}: blocking the ${profile} row failed`, false);
         }
     }
 }
@@ -94771,7 +94789,7 @@ async function blockOnEveryPersona(db, chatId) {
 async function fraudDeadlineOnTouch(client, chatId) {
     try {
         const db = _data_user_data_crud__WEBPACK_IMPORTED_MODULE_0__.UserDataDtoCrud.getInstance();
-        const gate = (0,_payments_proof_gate_gate__WEBPACK_IMPORTED_MODULE_41__.proofGateFrom)(() => db.getRepositories?.() ?? null);
+        const gate = (0,_payments_proof_gate_gate__WEBPACK_IMPORTED_MODULE_42__.proofGateFrom)(() => db.getRepositories?.() ?? null);
         const { due, blocked } = await gate.fraudDeadline(chatId);
         if (!due)
             return { fired: false, blocked };
@@ -94782,7 +94800,7 @@ async function fraudDeadlineOnTouch(client, chatId) {
         return { fired: true, blocked: true };
     }
     catch (error) {
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(error, `paymentGate.fraudDeadlineOnTouch.${chatId}`, false);
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_22__.parseError)(error, `paymentGate.fraudDeadlineOnTouch.${chatId}`, false);
         return { fired: false, blocked: false };
     }
 }
@@ -94792,11 +94810,11 @@ async function runFraudBlock(client, chatId, args) {
             .fraudBlockDue({ chatId, profile: args.profile, msgId: Number(args.msgId) || 0, ...(typeof args.clientId === 'string' && args.clientId ? { clientId: args.clientId } : {}), ...(typeof args.mobile === 'string' && args.mobile ? { mobile: args.mobile } : {}), label: args.label, ...(Number(args.openedAtMs) > 0 ? { openedAtMs: Number(args.openedAtMs) } : {}) });
     }
     catch (error) {
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(error, `paymentGate.fraudBlock.${chatId}`);
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_22__.parseError)(error, `paymentGate.fraudBlock.${chatId}`);
     }
 }
 function screenshotRef(event, chatId, photoBuffer, imageDetails, paymentMs) {
-    const vision = (0,_payments_vision_shadow__WEBPACK_IMPORTED_MODULE_16__.proofVisionOf)(imageDetails);
+    const vision = (0,_payments_vision_shadow__WEBPACK_IMPORTED_MODULE_17__.proofVisionOf)(imageDetails);
     return {
         chatId,
         msgId: Number(event.message.id) || 0,
@@ -94813,7 +94831,7 @@ function screenshotRef(event, chatId, photoBuffer, imageDetails, paymentMs) {
 }
 /** The receipt columns of this screenshot's payment_event row (analytics/upgrade-2026-11-23-payment-receipt.sql). */
 function paymentReceiptOf(event, chatId) {
-    return { proofId: (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_18__.proofIdOf)(process.env.clientId || "", chatId, Number(event.message.id) || 0) };
+    return { proofId: (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_19__.proofIdOf)(process.env.clientId || "", chatId, Number(event.message.id) || 0) };
 }
 /**
  * The persona of this process as the payment gate and the review record store it: trimmed and lowercased
@@ -94854,7 +94872,7 @@ function withCreditFields(row, fields) {
 }
 /** Payment moment as printed (no AM/PM correction): used where the time check did not run. */
 function printedPaymentMs(imageDetails) {
-    return (0,_payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_47__.phonePeTxnTimeMs)(imageDetails.text) ?? (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_20__.parsePaymentTime)(imageDetails.time || "", new Date(), imageDetails.text)?.getTime() ?? null;
+    return (0,_payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_48__.phonePeTxnTimeMs)(imageDetails.text) ?? (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_21__.parsePaymentTime)(imageDetails.time || "", new Date(), imageDetails.text)?.getTime() ?? null;
 }
 /**
  * A proof-blocked screenshot. True = handled here (never credited). False = a model-only block on a page that answers an
@@ -94866,7 +94884,7 @@ async function handleProofBlockedImage(event, chatId, db, imageDetails, photoBuf
     // fake, owner rule 6) gets the fake warning and a block after 15 min unless the real payment page arrives. A block
     // that rests on model judgement only is a doubt: the details-page ask (K2), never "fake", never a silent "old payment".
     logger.warn(`[ProcessImage] proof blocked for ${chatId} msg ${event.message.id} (${(imageDetails.proofReasons ?? []).join(",")}): not crediting`);
-    const textProven = (imageDetails.proofReasons ?? []).filter((r) => _payments_proof_gate_flow__WEBPACK_IMPORTED_MODULE_43__.TEXT_PROVEN_BLOCKS.has(r));
+    const textProven = (imageDetails.proofReasons ?? []).filter((r) => _payments_proof_gate_flow__WEBPACK_IMPORTED_MODULE_44__.TEXT_PROVEN_BLOCKS.has(r));
     const proven = [...new Set([...textProven, ...printedFakeReasons(event, db, imageDetails)])];
     const blockedOutcome = proven.length > 0 ? "fake_blocked" : "model_blocked";
     proof?.outcome(blockedOutcome, [...(imageDetails.proofReasons ?? []), ...proven.filter((r) => !textProven.includes(r))]);
@@ -94898,12 +94916,12 @@ async function handleProofBlockedImage(event, chatId, db, imageDetails, photoBuf
     }
     // Ops must see the image to judge the call. Fire-and-forget: the evidence post must never delay or abort the
     // warning/block below.
-    void _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_22__.BotConfig.getInstance().sendPhotoCard(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_22__.ChannelCategory.CLIENT_UPDATES, photoBuffer, fakeEvidenceCard(chatId, imageDetails)).then((sent) => {
+    void _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.BotConfig.getInstance().sendPhotoCard(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.ChannelCategory.CLIENT_UPDATES, photoBuffer, fakeEvidenceCard(chatId, imageDetails)).then((sent) => {
         if (!sent)
             logger.error(`[ProcessImage] fake-screenshot evidence photo NOT delivered to CLIENT_UPDATES for ${chatId} (dead channel/no bot?)`);
     }).catch((error) => logger.error(`[ProcessImage] fake-screenshot evidence photo failed for ${chatId}:`, error));
     if (proven.length === 0) {
-        await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.notifyChat)(chatId, {
+        await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.notifyChat)(chatId, {
             title: proofBlockTitle(imageDetails.proofReasons ?? []),
             summary: 'Not credited: the models doubt it (no fake text on the screenshot); asked for the details page.',
             fields: [fact('Flags', (imageDetails.proofReasons ?? []).join(', ') || 'proof blocked'), fact('Amount read', Number(imageDetails.amount) || 0)],
@@ -94920,15 +94938,15 @@ async function handleProofBlockedImage(event, chatId, db, imageDetails, photoBuf
  */
 function printedFakeReasons(event, db, imageDetails) {
     const payeeCtx = {
-        ownUpiIds: (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_19__.ourUpiIds)(_payments_upi__WEBPACK_IMPORTED_MODULE_49__.UpiIds),
-        upiListLoaded: (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_19__.ownIdsFrom)(_payments_upi__WEBPACK_IMPORTED_MODULE_49__.UpiIds).length > 0,
+        ownUpiIds: (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_20__.ourUpiIds)(_payments_upi__WEBPACK_IMPORTED_MODULE_50__.UpiIds),
+        upiListLoaded: (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_20__.ownIdsFrom)(_payments_upi__WEBPACK_IMPORTED_MODULE_50__.UpiIds).length > 0,
         personaNames: [...db.getOwnClientNames(), ...db.getClientFirstNames()],
     };
-    return (0,_payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_47__.fakeReasonsOf)({
-        fakeText: (0,_payments_screenshot_detect_fake__WEBPACK_IMPORTED_MODULE_37__.detectFakeScreenshot)(imageDetails.text),
+    return (0,_payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_48__.fakeReasonsOf)({
+        fakeText: (0,_payments_screenshot_detect_fake__WEBPACK_IMPORTED_MODULE_38__.detectFakeScreenshot)(imageDetails.text),
         details: imageDetails,
         arrivalMs: pictureArrivalMs(event),
-        payee: (0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_48__.payeeVerdict)(imageDetails, payeeCtx),
+        payee: (0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_49__.payeeVerdict)(imageDetails, payeeCtx),
     });
 }
 /**
@@ -94940,14 +94958,14 @@ async function holdForStore(event, chatId, canReply, proof) {
     const firstHold = !pendingHolds.has(chatId);
     await holdForLaterAnalysis(event, chatId, undefined, 'store');
     if (firstHold && canReply !== 0) {
-        await sendMessageWithTimeout(event.client, chatId, { message: (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_13__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_44__.STORE_HOLD_MESSAGES) });
+        await sendMessageWithTimeout(event.client, chatId, { message: (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_13__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_45__.STORE_HOLD_MESSAGES) });
     }
 }
 /** Payment-related photo: the image with its analysis to CLIENT_UPDATES. */
 async function postPaymentEvidence(chatId, photoBuffer, imageDetails, broadcastName, processedAmount, userDetails, invalidPhotoCount) {
     // Single message: the image WITH the analysis as its caption. (Previously this both
     // forwarded the image AND sent a separate text-only card — the same info twice.)
-    const paymentEvidenceSent = await _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_22__.BotConfig.getInstance().sendPhotoCard(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_22__.ChannelCategory.CLIENT_UPDATES, photoBuffer, paymentEvidenceCard({ chatId, broadcastName, readAmount: Number(imageDetails.amount) || 0, amount: processedAmount, payAmount: userDetails.payAmount, demoGiven: !!userDetails.demoGiven, invalidPhotoCount, text: imageDetails.text }));
+    const paymentEvidenceSent = await _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.BotConfig.getInstance().sendPhotoCard(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.ChannelCategory.CLIENT_UPDATES, photoBuffer, paymentEvidenceCard({ chatId, broadcastName, readAmount: Number(imageDetails.amount) || 0, amount: processedAmount, payAmount: userDetails.payAmount, demoGiven: !!userDetails.demoGiven, invalidPhotoCount, text: imageDetails.text }));
     if (!paymentEvidenceSent) {
         logger.error(`[ProcessImage] payment-related evidence photo NOT delivered to CLIENT_UPDATES for ${chatId} (dead channel/no bot?)`);
     }
@@ -94958,7 +94976,7 @@ async function postPaymentEvidence(chatId, photoBuffer, imageDetails, broadcastN
  * landed; callers that delete the user's photo depend on it.
  */
 async function postUnwantedImage(event, chatId, photoBuffer, broadcastName, invalidPhotoCount, msg) {
-    return (0,_outbound_unwanted_photo__WEBPACK_IMPORTED_MODULE_24__.postUnwantedPhoto)({
+    return (0,_outbound_unwanted_photo__WEBPACK_IMPORTED_MODULE_25__.postUnwantedPhoto)({
         event,
         chatId,
         text: msg,
@@ -94967,7 +94985,7 @@ async function postUnwantedImage(event, chatId, photoBuffer, broadcastName, inva
             title: "Unwanted image",
             fields: [
                 { label: "User", value: broadcastName || "-", code: false },
-                { label: "Chat", value: chatId, url: (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.chatUrl)(chatId) },
+                { label: "Chat", value: chatId, url: (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.chatUrl)(chatId) },
                 { label: "Invalid pics", value: invalidPhotoCount, code: false },
             ],
             details: msg.split("\n").slice(4).filter((l) => l.trim()),
@@ -94985,8 +95003,8 @@ async function rejectFailedPaymentScreenshot(event, chatId, imageDetails, photoB
             "**Darling!! This payment failed, try again!**"
         ]),
     });
-    await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.notifyChat)(chatId, { title: 'Sent pay number' });
-    await (0,_conversation_failed_message_followup__WEBPACK_IMPORTED_MODULE_30__.respToFailedMSg)(event, imageDetails.text, broadcastName);
+    await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.notifyChat)(chatId, { title: 'Sent pay number' });
+    await (0,_conversation_failed_message_followup__WEBPACK_IMPORTED_MODULE_31__.respToFailedMSg)(event, imageDetails.text, broadcastName);
     await scheduleImageFollowup(event, chatId, 'failedPaymentReminder', 10000);
     await (0,_media_channel_upload__WEBPACK_IMPORTED_MODULE_10__.sendImageToChannel)(photoBuffer);
 }
@@ -95022,7 +95040,7 @@ async function flagCrossClientPayment(chatId, db, text, broadcastName, blockedAn
             notifyProcessImage("crossClientPayment", "Cross-client pay", "User may have paid another client", imageUserFields(chatId, broadcastName, [
                 { label: "Paid", value: didPayOthersResp.paid || "none" },
                 { label: "Demo", value: didPayOthersResp.demoGiven || "none" },
-            ]), _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_22__.NotificationSeverity.WARNING, reply);
+            ]), _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.NotificationSeverity.WARNING, reply);
         didPayOthers = true;
     }
     return didPayOthers;
@@ -95034,7 +95052,7 @@ async function flagCrossClientPayment(chatId, db, text, broadcastName, blockedAn
  */
 function picsUpgradeCheck(chatId, imageDetails, userDetails, amount, payAmount, isWithinPastTenMinutesImage, differentAmount) {
     const weightedScore = canSendPicsScore(userDetails, chatId);
-    const picsSentTimestamp = _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_25__.stateManager.getDemoPicsSentTimestamp(chatId);
+    const picsSentTimestamp = _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_26__.stateManager.getDemoPicsSentTimestamp(chatId);
     const isSameImageRecently = differentAmount
         ? isSamePaymentImageRecently(imageDetails, picsSentTimestamp, amount, payAmount, true)
         : isSamePaymentImageRecently(imageDetails, picsSentTimestamp, amount, payAmount);
@@ -95050,7 +95068,7 @@ async function tellPicsAlreadySent(event, chatId, check, isWithinPastTenMinutesI
             "My nude pics are with you already 💋\nJust **50Rs** for video call darling\n\nLet me remove Dress live for you baby 🙈"
         ]),
     });
-    await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.notifyChat)(chatId, {
+    await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.notifyChat)(chatId, {
         title: 'Pics already sent',
         fields: [fact('Score', check.weightedScore), ...(check.isSameImageRecently ? [fact('Same image', 'detected')] : []), fact('Time', isWithinPastTenMinutesImage.time)],
     });
@@ -95073,7 +95091,7 @@ async function handleLowAmountPayment(event, chatId, db, imageDetails, userDetai
     }
     else {
         // Send demo pics (first time or weighted score >= 3)
-        await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.notifyChat)(chatId, { title: 'Pics sent', summary: '', fields: [] });
+        await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.notifyChat)(chatId, { title: 'Pics sent', summary: '', fields: [] });
         try {
             await sendMessageWithTimeout(event.client, chatId, {
                 message: (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_13__.pickOneMsg)([
@@ -95085,7 +95103,7 @@ async function handleLowAmountPayment(event, chatId, db, imageDetails, userDetai
             await scheduleImageFollowup(event, chatId, 'demoPicsFollowup', 6000, { amount, payAmountBefore: payAmount, picsSentBefore: userDetails.picsSent || 0 });
         }
         catch (error) {
-            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(error);
+            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_22__.parseError)(error);
         }
     }
 }
@@ -95110,7 +95128,7 @@ async function handlePaidServiceAmount(event, chatId, db, imageDetails, userDeta
                 await handleRepeatPayment(event, chatId, imageDetails, userDetails, amount, isWithinPastTenMinutesImage, userChatState, initiateCallKeepingClaim);
             }
             else {
-                await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.notifyChat)(chatId, { title: 'Pic ignored', summary: 'Weird case.' });
+                await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.notifyChat)(chatId, { title: 'Pic ignored', summary: 'Weird case.' });
             }
         }
         if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, ["fmp"])) {
@@ -95119,7 +95137,7 @@ async function handlePaidServiceAmount(event, chatId, db, imageDetails, userDeta
         if (amount <= userDetails.payAmount &&
             !isWithinPastTenMinutesImage.result) {
             await (0,_telegram_delete_messages__WEBPACK_IMPORTED_MODULE_7__.deleteMessage)(event);
-            await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.notifyChat)(chatId, {
+            await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.notifyChat)(chatId, {
                 title: 'Low pic deleted',
                 summary: 'Unwanted pic: same or less amount.',
                 fields: [fact('Previous', userDetails.payAmount), fact('Now', amount)],
@@ -95142,7 +95160,7 @@ async function sendCallLinkForPayment(event, chatId, db, userDetails, amount, se
     if (amount > userDetails.highestPayAmount) {
         updatedData['highestPayAmount'] = amount;
     }
-    const inHouse = await (0,_calls_inhouse_active__WEBPACK_IMPORTED_MODULE_40__.inHouseCallsActive)();
+    const inHouse = await (0,_calls_inhouse_active__WEBPACK_IMPORTED_MODULE_41__.inHouseCallsActive)();
     // VCUI path: link first, exactly as before.
     if (!inHouse)
         await sendMessageWithTimeout(event.client, chatId, { message: linkMessage }, { intent: 'call' });
@@ -95152,10 +95170,10 @@ async function sendCallLinkForPayment(event, chatId, db, userDetails, amount, se
     serviceStarted();
     // In-house: after the update, so the re-call sees the new amount.
     if (inHouse) {
-        await (0,_calls_call_me__WEBPACK_IMPORTED_MODULE_39__.offerCallOrLink)(chatId, () => sendMessageWithTimeout(event.client, chatId, { message: linkMessage }, { intent: 'call' }), (text) => sendMessageWithTimeout(event.client, chatId, { message: text }, { intent: 'call' }));
+        await (0,_calls_call_me__WEBPACK_IMPORTED_MODULE_40__.offerCallOrLink)(chatId, () => sendMessageWithTimeout(event.client, chatId, { message: linkMessage }, { intent: 'call' }), (text) => sendMessageWithTimeout(event.client, chatId, { message: text }, { intent: 'call' }));
         serviceStarted();
     }
-    await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.notifyChat)(chatId, { title: 'Told to call' });
+    await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.notifyChat)(chatId, { title: 'Told to call' });
     return userDetails;
 }
 /** Under-PAID_MIN payment that cannot start a service: demo pics, or a demo call on a strong score. Exported for tests. */
@@ -95172,7 +95190,7 @@ async function handleSmallPicsPayment(event, chatId, imageDetails, userDetails, 
         }
         else {
             await tellPicsAlreadySent(event, chatId, check, isWithinPastTenMinutesImage);
-            _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_25__.stateManager.incrementPleaseRequestCount(chatId);
+            _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_26__.stateManager.incrementPleaseRequestCount(chatId);
         }
     }
     else {
@@ -95188,7 +95206,7 @@ async function handleSmallPicsPayment(event, chatId, imageDetails, userDetails, 
             await scheduleImageFollowup(event, chatId, 'firstDemoPicsFollowup', 6000, { amount, payAmountBefore: userDetails.payAmount, highestBefore: userDetails.highestPayAmount, picsSentBefore: userDetails.picsSent || 0 });
         }
         catch (error) {
-            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(error);
+            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_22__.parseError)(error);
         }
     }
 }
@@ -95221,7 +95239,7 @@ async function handleRepeatPayment(event, chatId, imageDetails, userDetails, amo
             ])
         });
         await scheduleImageFollowup(event, chatId, 'callOverFollowup', 15000, { payAmountBefore: userDetails.payAmount });
-        await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.notifyChat)(chatId, {
+        await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.notifyChat)(chatId, {
             title: 'Call is over',
             fields: [fact('Image time', imageDetails.time), fact('Time', isWithinPastTenMinutesImage.time)],
         });
@@ -95230,7 +95248,7 @@ async function handleRepeatPayment(event, chatId, imageDetails, userDetails, amo
             markEndedUnserved(chatId);
     }
     // Decrement invalid photo count (user sent valid payment)
-    const currentInvalidCount = _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_25__.stateManager.getInvalidPhotoCount(chatId);
+    const currentInvalidCount = _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_26__.stateManager.getInvalidPhotoCount(chatId);
     if (currentInvalidCount > 0) {
         userChatState.invalidPhotoCount = currentInvalidCount - 1;
         userChatState.invalidPhotoTimestamp = Date.now();
@@ -95258,7 +95276,7 @@ async function creditAndAttributePayment(event, chatId, db, amount, gateIdentifi
     // nothing. A thrown write and an applied credit without a gate identity (a re-screenshot of the same payment has a
     // new message id) are left undefined: the legacy rise-over-highest rule, which never double-books.
     let credit;
-    if ((0,_tg_vision__WEBPACK_IMPORTED_MODULE_50__.isCreditableAmount)(amount)) {
+    if ((0,_tg_vision__WEBPACK_IMPORTED_MODULE_51__.isCreditableAmount)(amount)) {
         try {
             // lifetimePaid (2026-10-22): the amount paid, summed when the gate claimed this payment's identity; otherwise only
             // raised (a re-screenshot of the same payment has a new message id, so the key alone cannot stop a double count).
@@ -95273,7 +95291,7 @@ async function creditAndAttributePayment(event, chatId, db, amount, gateIdentifi
         }
         catch (creditError) {
             // A ledger failure must never break the payment flow the user is watching.
-            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(creditError, `[ProcessImage] creditPayment failed for ${chatId}`, false);
+            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_22__.parseError)(creditError, `[ProcessImage] creditPayment failed for ${chatId}`, false);
         }
         // One greppable line per ledger decision (owner 2026-11-19): which keys were checked, what the gate said, the result.
         logger.log(`[credit-key] chat ****${String(chatId).slice(-4)} msg ${event.message.id} key=account legacy=${gateClaimed ? 'skipped' : 'checked'} `
@@ -95298,7 +95316,7 @@ async function creditAndAttributePayment(event, chatId, db, amount, gateIdentifi
     }
     catch (error) {
         // Payment service must not be withheld because analytics is unavailable.
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(error, `processImage.paymentAttribution.${chatId}`, false);
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_22__.parseError)(error, `processImage.paymentAttribution.${chatId}`, false);
     }
     return credit;
 }
@@ -95311,7 +95329,7 @@ async function finishValidPaymentCredit(event, chatId, db, userDetails, amount, 
     // Read current payAmount from DB to ensure we have the latest value (may have been updated in code paths above)
     const currentUserDetails = await db.read(chatId);
     // Same-day unserved sum: the balance is the summed tier, not this screenshot alone.
-    if ((0,_tg_vision__WEBPACK_IMPORTED_MODULE_50__.isCreditableAmount)(amount) && tierAmount > currentUserDetails.payAmount) {
+    if ((0,_tg_vision__WEBPACK_IMPORTED_MODULE_51__.isCreditableAmount)(amount) && tierAmount > currentUserDetails.payAmount) {
         // Only update if amount is greater than current payAmount
         // This automatically skips if payAmount was already updated to a higher value (e.g., 50 for demo)
         userDetails = await db.update(chatId, {
@@ -95345,7 +95363,7 @@ function pickPayAskMsg() {
 /** Ordinary picture: compliment + pay nudge for the first two (then, or while muted, deleted silently); the photo-abuse decision. */
 async function replyToNonPaymentPicture(event, chatId, imageDetails, userDetails) {
     // The count holds only non-payment photos (it used to add every received photo too, so "<= 4" meant two replies).
-    const invalidPhotoCount = _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_25__.stateManager.getInvalidPhotoCount(chatId);
+    const invalidPhotoCount = _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_26__.stateManager.getInvalidPhotoCount(chatId);
     // Muted for photo spam (limitTime ahead): the mute reset the count, but no compliment / pay nudge until it ends.
     const muted = (Number(userDetails.limitTime) || 0) > Date.now();
     if (invalidPhotoCount <= 1 && !muted) {
@@ -95368,7 +95386,7 @@ async function replyToNonPaymentPicture(event, chatId, imageDetails, userDetails
     else {
         await (0,_telegram_delete_messages__WEBPACK_IMPORTED_MODULE_7__.deleteMessage)(event);
     }
-    await (0,_conversation_abuse_detection__WEBPACK_IMPORTED_MODULE_26__.notePhotoVerdict)(chatId, imageDetails, userDetails);
+    await (0,_conversation_abuse_detection__WEBPACK_IMPORTED_MODULE_27__.notePhotoVerdict)(chatId, imageDetails, userDetails);
 }
 /**
  * A payment History list (tg-vision transactionList; never credited): ask for the one payment's page. An open fake
@@ -95376,13 +95394,13 @@ async function replyToNonPaymentPicture(event, chatId, imageDetails, userDetails
  * invalid photo, never deleted.
  */
 async function replyToTransactionList(event, chatId, db) {
-    const open = (0,_payments_payment_chat_guard__WEBPACK_IMPORTED_MODULE_1__.fraudWarningOpen)(chatId) ? "fraud" : (await (0,_payments_open_ask__WEBPACK_IMPORTED_MODULE_45__.hasOpenPaymentAsk)(db, chatId)) ? "ask" : "none";
-    const message = open === "fraud" ? (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_13__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_44__.FRAUD_WARNING_OPEN_MESSAGES)
-        : open === "ask" ? (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_13__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_44__.ASK_FAMILY.again)
-            : (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_13__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_44__.TRANSACTION_LIST_ASK_MESSAGES);
+    const open = (0,_payments_payment_chat_guard__WEBPACK_IMPORTED_MODULE_1__.fraudWarningOpen)(chatId) ? "fraud" : (await (0,_payments_open_ask__WEBPACK_IMPORTED_MODULE_46__.hasOpenPaymentAsk)(db, chatId)) ? "ask" : "none";
+    const message = open === "fraud" ? (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_13__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_45__.FRAUD_WARNING_OPEN_MESSAGES)
+        : open === "ask" ? (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_13__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_45__.ASK_FAMILY.again)
+            : (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_13__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_45__.TRANSACTION_LIST_ASK_MESSAGES);
     logger.log(`[ProcessImage] ${chatId}: payment History list, open request=${open}: asked for the payment's page`);
     await sendMessageWithTimeout(event.client, chatId, { message });
-    await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.notifyChat)(chatId, { title: 'History list', summary: `Payment History list, not one payment (open request: ${open}). Asked for the payment's page.` });
+    await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.notifyChat)(chatId, { title: 'History list', summary: `Payment History list, not one payment (open request: ${open}). Asked for the payment's page.` });
 }
 /** When the picture reached Telegram (message date, seconds), never later than now; now when the date is missing. */
 function pictureArrivalMs(event, nowMs = Date.now()) {
@@ -95421,7 +95439,7 @@ async function processImage(event) {
                 released = Boolean(await release());
             }
             catch (releaseError) {
-                (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(releaseError, "[ProcessImage] releasing the payment claim failed", false);
+                (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_22__.parseError)(releaseError, "[ProcessImage] releasing the payment claim failed", false);
             }
             logger.warn(`payment-gate kind=claim_released chat=••••${String(event.message.chatId ?? "").slice(-4)} msg=${event.message.id} outcome=${credit} released=${released}`);
         }
@@ -95433,7 +95451,7 @@ async function processImage(event) {
                 await settle();
             }
             catch (settleError) {
-                (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(settleError, "[ProcessImage] settling the payment claim failed", false);
+                (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_22__.parseError)(settleError, "[ProcessImage] settling the payment claim failed", false);
             }
         }
         // Not applied: the claim (servedAt) stays unless a definite failure released it above. Only a definite failure
@@ -95446,7 +95464,7 @@ async function processImage(event) {
     // This screenshot's review record (payments/proof-archive); written in the finally below, after every reply.
     let proof;
     const initiateCallKeepingClaim = async (...args) => {
-        const started = await (0,_calls_call_initiation__WEBPACK_IMPORTED_MODULE_29__.initiateCall)(...args);
+        const started = await (0,_calls_call_initiation__WEBPACK_IMPORTED_MODULE_30__.initiateCall)(...args);
         serviceStarted();
         return started;
     };
@@ -95460,9 +95478,9 @@ async function processImage(event) {
             logger.warn(`[ProcessImage] ${chatId} is fake-payment marked: screenshot ignored (no analysis, credit or call)`);
             return;
         }
-        const photoBuffer = await (0,_payments_screenshot_download_media__WEBPACK_IMPORTED_MODULE_27__.downloadMedia)(event);
+        const photoBuffer = await (0,_payments_screenshot_download_media__WEBPACK_IMPORTED_MODULE_28__.downloadMedia)(event);
         // In-process tg-vision analysis (payments/vision-shadow.ts); an outage comes back as analysisUnavailable.
-        const imageDetails = await (0,_payments_vision_shadow__WEBPACK_IMPORTED_MODULE_16__.analyzeImage)(photoBuffer, {
+        const imageDetails = await (0,_payments_vision_shadow__WEBPACK_IMPORTED_MODULE_17__.analyzeImage)(photoBuffer, {
             clientId: process.env.clientId || "",
             chatId,
             msgId: Number(event.message.id) || 0,
@@ -95479,7 +95497,7 @@ async function processImage(event) {
         // Every held outcome (not finished, no amount, failed, a credit-rule reject) stores a 'held' request
         // on its paymentProofs row, so the next touch from any client sees it (gate.ts). Best effort: never blocks the reply.
         const storeHeldAsk = (code) => paymentFlowFor(event, chatId, db, imageDetails, proof).storeHeld(screenshotRef(event, chatId, photoBuffer, imageDetails, printedPaymentMs(imageDetails)), code)
-            .catch((error) => (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(error, `[ProcessImage] ${chatId}: storing the held request failed`, false));
+            .catch((error) => (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_22__.parseError)(error, `[ProcessImage] ${chatId}: storing the held request failed`, false));
         if (imageDetails.proofBlocked && await handleProofBlockedImage(event, chatId, db, imageDetails, photoBuffer, proof)) {
             return;
         }
@@ -95511,11 +95529,11 @@ async function processImage(event) {
             proof.fallback("not_ours", ["BLOCKED_IGNORED"]); // recorded only when the model called it a payment (recorder)
             return;
         }
-        const processedAmount = (0,_payments_screenshot_normalise_amount__WEBPACK_IMPORTED_MODULE_28__.normalizeAmount)(imageDetails.amount, userDetails.payAmount);
+        const processedAmount = (0,_payments_screenshot_normalise_amount__WEBPACK_IMPORTED_MODULE_29__.normalizeAmount)(imageDetails.amount, userDetails.payAmount);
         const amount = processedAmount;
-        if (blockedAnswering && !(amount > 11 && (0,_tg_vision__WEBPACK_IMPORTED_MODULE_50__.isCreditableAmount)(amount))) {
+        if (blockedAnswering && !(amount > 11 && (0,_tg_vision__WEBPACK_IMPORTED_MODULE_51__.isCreditableAmount)(amount))) {
             logger.warn(`[ProcessImage] blocked user ${chatId}: amount ${amount} out of range, ignored silently`);
-            proof.outcome((0,_tg_vision__WEBPACK_IMPORTED_MODULE_50__.isCreditableAmount)(amount) ? "other" : "over_limit", [(0,_tg_vision__WEBPACK_IMPORTED_MODULE_50__.isCreditableAmount)(amount) ? "AMOUNT_TOO_SMALL" : "OVER_1000", "BLOCKED_IGNORED"]);
+            proof.outcome((0,_tg_vision__WEBPACK_IMPORTED_MODULE_51__.isCreditableAmount)(amount) ? "other" : "over_limit", [(0,_tg_vision__WEBPACK_IMPORTED_MODULE_51__.isCreditableAmount)(amount) ? "AMOUNT_TOO_SMALL" : "OVER_1000", "BLOCKED_IGNORED"]);
             return;
         }
         const text = imageDetails.text.toLowerCase().replace(/(\r\n|\n|\r)/g, " ");
@@ -95523,15 +95541,15 @@ async function processImage(event) {
         // Track "please" in payment messages (desperation indicator)
         const messageText = event.message.text?.toLowerCase() || "";
         if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(messageText, ['please', 'pls', 'plz', 'plss'])) {
-            _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_25__.stateManager.incrementPleaseRequestCount(chatId);
+            _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_26__.stateManager.incrementPleaseRequestCount(chatId);
             logger.debug(`[ProcessImage] User said "please" in payment message - incremented pleaseRequestCount`);
         }
         const senderJson = await (0,_conversation_sender__WEBPACK_IMPORTED_MODULE_8__.getSenderJson)(event);
         const broadcastName = senderJson.username
             ? `@${senderJson.username}`
             : [senderJson.firstName, senderJson.lastName].filter(Boolean).join(" ");
-        const userChatState = _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_25__.stateManager.getUserState(chatId);
-        const invalidPhotoCount = _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_25__.stateManager.getInvalidPhotoCount(chatId);
+        const userChatState = _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_26__.stateManager.getUserState(chatId);
+        const invalidPhotoCount = _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_26__.stateManager.getInvalidPhotoCount(chatId);
         // 5-6 invalid photos used to get "I will BLOCK You if u send random pics again" here, before the photo was judged
         // (a payment screenshot got it too) and the block never followed (abuse detection only mutes 10 min and resets the
         // count). Removed 2026-10-22: these photos are deleted without a reply (replyToNonPaymentPicture).
@@ -95555,28 +95573,31 @@ async function processImage(event) {
         const callOwed = !blockedAnswering && (0,_payments_service_eligibility__WEBPACK_IMPORTED_MODULE_3__.canProceedWithService)(userDetails);
         // A resend of a payment credited in this chat was answered from the chat's state (call requested / "call soon").
         let resendAnswered = false;
-        const judgePaymentFirst = callOwed && amount > 11 && (0,_tg_vision__WEBPACK_IMPORTED_MODULE_50__.isCreditableAmount)(amount)
+        const judgePaymentFirst = callOwed && amount > 11 && (0,_tg_vision__WEBPACK_IMPORTED_MODULE_51__.isCreditableAmount)(amount)
             && reachesPaymentGate(imageDetails, sanitizedData, event.message?.text);
         /** The call owed before this picture, after the picture was judged (the row is read again). */
         const owedCallAfterJudging = async () => {
             const latest = await db.read(chatId);
             if (latest && latest.canReply !== 0 && (0,_payments_service_eligibility__WEBPACK_IMPORTED_MODULE_3__.canProceedWithService)(latest)) {
-                await (0,_calls_call_initiation__WEBPACK_IMPORTED_MODULE_29__.proceedWithCall)(latest, chatId, "Image Processed");
+                await (0,_calls_call_initiation__WEBPACK_IMPORTED_MODULE_30__.proceedWithCall)(latest, chatId, "Image Processed");
             }
         };
         if (callOwed && !judgePaymentFirst) {
-            const callRequested = await (0,_calls_call_initiation__WEBPACK_IMPORTED_MODULE_29__.proceedWithCall)(userDetails, chatId, "Image Processed");
+            const callRequested = await (0,_calls_call_initiation__WEBPACK_IMPORTED_MODULE_30__.proceedWithCall)(userDetails, chatId, "Image Processed");
             if (callRequested) {
                 return true;
             }
         }
         if (imageDetails && sanitizedData.isPaymentRelated) {
-            if ((0,_payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_15__.isFailedPaymentToScreen)(text)) {
-                // K5 (gate rewrite 2026-11-14): a failed "Payment to" page is a failed payment, not a fake: the failed-payment
-                // reply ("payment failed, pay again"), its reminder and a held record. Was: three rude "fake" lines.
-                proof.outcome("not_receipt", ["FAILED_PAYMENT_TO_SCREEN"]);
-                await rejectFailedPaymentScreenshot(event, chatId, imageDetails, photoBuffer, broadcastName);
-                await storeHeldAsk("FAILED_PAYMENT_TO_SCREEN");
+            // The one screen decision, shared with the web chat (payments/screenshot/screen-verdict.ts).
+            const isLocalFailedImg = (0,_payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_15__.isLocalFailed)(imageDetails);
+            logger.log("isLocalFailedImg: ", isLocalFailedImg);
+            const screen = (0,_payments_screenshot_screen_verdict__WEBPACK_IMPORTED_MODULE_16__.screenVerdictOf)(imageDetails, { ...sanitizedData, localFailed: isLocalFailedImg });
+            if (screen === "fake_screen") {
+                // Owner 2026-12-20: PhonePe's "Payment to" screen is a fake (signals.ts isPhonePePaymentToScreen, also in the fake
+                // list below): the fake warning and block flow, whatever the model read as its status. Was K5 (2026-11-14): only
+                // the "Transfer Details" variant was caught, answered "payment failed"; the variant without it was credited.
+                await blockFakePaymentScreenshot(event, chatId, db, imageDetails, photoBuffer, userDetails, printedFakeReasons(event, db, imageDetails), proof);
             }
             else if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text.toLowerCase(), [
                 `${process.env.name} connecting`,
@@ -95592,16 +95613,10 @@ async function processImage(event) {
                 proof.outcome("other", ["CALL_CONNECTING_SCREEN"]);
             }
             else {
-                const isLocalFailedImg = (0,_payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_15__.isLocalFailed)(imageDetails);
-                logger.log("isLocalFailedImg: ", isLocalFailedImg);
-                const statusUnknown = statusUnknownToUs(imageDetails, sanitizedData);
-                if ((sanitizedData.isFinishedPayment ||
-                    (!sanitizedData.isFinishedPayment && isLocalFailedImg)) &&
-                    (!captionCheckApplies(imageDetails, sanitizedData) || (0,_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_32__.isNotQuestionable)(event.message?.text?.toLowerCase()))) {
-                    if (sanitizedData.isFailedPayment ||
-                        (isLocalFailedImg && !sanitizedData.isFinishedPayment) ||
-                        // Status unknown: failed / pending words decide (a success page's words cannot excuse them here).
-                        (isLocalFailedImg && statusUnknown)) {
+                const statusUnknown = (0,_payments_screenshot_screen_verdict__WEBPACK_IMPORTED_MODULE_16__.statusUnknownToUs)(imageDetails, sanitizedData);
+                if (screen !== "unfinished" &&
+                    (!captionCheckApplies(imageDetails, sanitizedData) || (0,_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_33__.isNotQuestionable)(event.message?.text?.toLowerCase()))) {
+                    if (screen === "failed") {
                         proof.outcome("not_receipt", ["FAILED_PAYMENT"]);
                         await rejectFailedPaymentScreenshot(event, chatId, imageDetails, photoBuffer, broadcastName);
                         await storeHeldAsk("FAILED_PAYMENT");
@@ -95612,16 +95627,16 @@ async function processImage(event) {
                         if (fraudReasons.length > 0) {
                             await blockFakePaymentScreenshot(event, chatId, db, imageDetails, photoBuffer, userDetails, fraudReasons, proof);
                         }
-                        else if (sanitizedData.isPaymentMine && (imageDetails.isSuccess || statusUnknown)) {
+                        else if (screen === "paid" || screen === "status_unknown") {
                             // A status-unknown payment to us takes the same path (option (a), 2026-11-15): the gate's history checks,
                             // the credit rules, then a real reference credits and none asks for the details page (outcome.ts).
                             // Owner 2026-10-25: a receipt of ₹1,000 or more is never credited, with or without UTR (the one threshold,
                             // @tg/vision isCreditableAmount). Same reply as the old 15,000 ceiling; no cheat / fraud mark (a misread of a
                             // genuine receipt must not punish the payer).
-                            if (!(0,_tg_vision__WEBPACK_IMPORTED_MODULE_50__.isCreditableAmount)(amount)) {
+                            if (!(0,_tg_vision__WEBPACK_IMPORTED_MODULE_51__.isCreditableAmount)(amount)) {
                                 proof.outcome("over_limit", ["OVER_1000"]);
                                 await (0,_telegram_delete_messages__WEBPACK_IMPORTED_MODULE_7__.deleteMessage)(event);
-                                await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.notifyChat)(chatId, { title: 'Amount rejected', summary: 'Told user it seems fake.' });
+                                await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.notifyChat)(chatId, { title: 'Amount rejected', summary: 'Told user it seems fake.' });
                                 await scheduleImageFollowup(event, chatId, 'amountOutOfRangeReminder', 10000);
                             }
                             else {
@@ -95633,7 +95648,7 @@ async function processImage(event) {
                                     const arrivalMs = pictureArrivalMs(event);
                                     // The same-day rule (payment-time.ts paymentDay, the one place recency is judged); a PhonePe transaction id
                                     // in the text is the payment's machine time and decides whatever the printed time says.
-                                    const isWithinPastTenMinutesImage = (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_20__["default"])(imageDetails.time, userDetails, arrivalMs, { text: imageDetails.text, reference: (0,_payments_proof_gate_decide__WEBPACK_IMPORTED_MODULE_42__.isRealReference)((0,_payments_proof_gate_decide__WEBPACK_IMPORTED_MODULE_42__.normalizeUtr)(imageDetails.utr)) });
+                                    const isWithinPastTenMinutesImage = (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_21__["default"])(imageDetails.time, userDetails, arrivalMs, { text: imageDetails.text, reference: (0,_payments_proof_gate_decide__WEBPACK_IMPORTED_MODULE_43__.isRealReference)((0,_payments_proof_gate_decide__WEBPACK_IMPORTED_MODULE_43__.normalizeUtr)(imageDetails.utr)) });
                                     // The gate (repeat / fake-edited / credit claim) runs around handleMyPayment; when it handled the
                                     // screenshot it has already replied and nothing below runs.
                                     const flow = paymentFlowFor(event, chatId, db, imageDetails, proof);
@@ -95644,7 +95659,7 @@ async function processImage(event) {
                                         session,
                                         canReply: userDetails.canReply,
                                         // No store (outage): no re-send check, so the credit rules judge on the old 10-minute view.
-                                        creditRules: () => (0,_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_32__.handleMyPayment)(imageDetails, userDetails, session ? isWithinPastTenMinutesImage : (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_20__.withoutProofStore)(isWithinPastTenMinutesImage, arrivalMs), didPayOthers, arrivalMs),
+                                        creditRules: () => (0,_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_33__.handleMyPayment)(imageDetails, userDetails, session ? isWithinPastTenMinutesImage : (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_21__.withoutProofStore)(isWithinPastTenMinutesImage, arrivalMs), didPayOthers, arrivalMs),
                                         answerResend: async () => (resendAnswered = await answerResendFor(event, chatId, db)()),
                                         ...(statusUnknown ? { statusUnknown: true } : {}),
                                     });
@@ -95662,7 +95677,7 @@ async function processImage(event) {
                                     // The gate won the claim of this screenshot (with or without a payment identity).
                                     const gateClaimed = Boolean(session && releaseClaim);
                                     if (isPaymentProperlyMine?.isvalid)
-                                        proof.outcome("credited", statusUnknown ? [_payments_proof_gate_outcome__WEBPACK_IMPORTED_MODULE_46__.STATUS_UNKNOWN] : []);
+                                        proof.outcome("credited", statusUnknown ? [_payments_proof_gate_outcome__WEBPACK_IMPORTED_MODULE_47__.STATUS_UNKNOWN] : []);
                                     else if (isPaymentProperlyMine) {
                                         const [outcome, code] = rejectOutcome(isPaymentProperlyMine.title);
                                         proof.outcome(outcome, blockedAnswering ? [code, "BLOCKED_IGNORED"] : [code]);
@@ -95687,7 +95702,7 @@ async function processImage(event) {
                                         // ledger change). A failed cycle write is a definite failure: the claim is released, nothing is
                                         // credited, and the resend is judged again. A definite credit failure after it rolls the cycle
                                         // fields back. No recovery state: the credit never stands without its cycle.
-                                        const cycleFirst = usedUpBeforeCredit && !(tierAmount !== payAmount && tierAmount < _payments_ladder__WEBPACK_IMPORTED_MODULE_5__.PAID_MIN) && tierAmount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_5__.DEMO_GRANT_MIN && tierAmount <= _tg_vision__WEBPACK_IMPORTED_MODULE_50__.MAX_PAYMENT_AMOUNT;
+                                        const cycleFirst = usedUpBeforeCredit && !(tierAmount !== payAmount && tierAmount < _payments_ladder__WEBPACK_IMPORTED_MODULE_5__.PAID_MIN) && tierAmount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_5__.DEMO_GRANT_MIN && tierAmount <= _tg_vision__WEBPACK_IMPORTED_MODULE_51__.MAX_PAYMENT_AMOUNT;
                                         let cycleRow = null;
                                         const cycleBefore = cycleFirst ? cycleFieldsOf(userDetails) : null;
                                         if (cycleFirst) {
@@ -95697,7 +95712,7 @@ async function processImage(event) {
                                             catch (cycleError) {
                                                 logger.warn(`[payment-gate] kind=cycle_write_failed err=${cycleError?.name ?? 'Error'} chat=••••${chatId.slice(-4)} msg=${event.message.id} amount=${tierAmount}`);
                                                 const cycleReleased = await keepCreditClaim('unavailable');
-                                                await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.notifyChat)(chatId, { title: 'Credit failed', summary: `Valid payment not credited: the used-up payer's new service cycle could not be saved; the user was told nothing. ${cycleReleased === false ? 'The claim release FAILED: a resend is judged already paid until the stale-claim sweep releases it (about 1 h, no credit key).' : 'A resend is judged again.'}`, fields: [fact('Amount read', amount), fact('Routed as', tierAmount), fact('Msg', event.message.id)] }).catch(() => undefined);
+                                                await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.notifyChat)(chatId, { title: 'Credit failed', summary: `Valid payment not credited: the used-up payer's new service cycle could not be saved; the user was told nothing. ${cycleReleased === false ? 'The claim release FAILED: a resend is judged already paid until the stale-claim sweep releases it (about 1 h, no credit key).' : 'A resend is judged again.'}`, fields: [fact('Amount read', amount), fact('Routed as', tierAmount), fact('Msg', event.message.id)] }).catch(() => undefined);
                                                 if (judgePaymentFirst && !resendAnswered)
                                                     await owedCallAfterJudging();
                                                 return;
@@ -95716,12 +95731,12 @@ async function processImage(event) {
                                                     rolledBack = true;
                                                 }
                                                 catch (rollbackError) {
-                                                    (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(rollbackError, "[ProcessImage] rolling back the service cycle failed", false);
+                                                    (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_22__.parseError)(rollbackError, "[ProcessImage] rolling back the service cycle failed", false);
                                                 }
                                                 logger.warn(`[payment-gate] kind=cycle_rollback result=${rolledBack ? 'ok' : 'failed'} chat=••••${chatId.slice(-4)} msg=${event.message.id}`);
                                                 rollback = rolledBack ? ' The new service cycle was rolled back.' : ' The new service cycle could NOT be rolled back: the payer may get one cycle free; check by hand.';
                                             }
-                                            await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.notifyChat)(chatId, { title: 'Credit failed', summary: `Valid payment not credited (${credit}); the user was told nothing. ${released === false ? 'The claim release FAILED: a resend is judged already paid until the stale-claim sweep releases it (about 1 h, no credit key).' : 'A resend is judged again.'}${rollback}`, fields: [{ label: 'Amount read', value: amount, code: false }, { label: 'Msg', value: event.message.id, code: false }] });
+                                            await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.notifyChat)(chatId, { title: 'Credit failed', summary: `Valid payment not credited (${credit}); the user was told nothing. ${released === false ? 'The claim release FAILED: a resend is judged already paid until the stale-claim sweep releases it (about 1 h, no credit key).' : 'A resend is judged again.'}${rollback}`, fields: [{ label: 'Amount read', value: amount, code: false }, { label: 'Msg', value: event.message.id, code: false }] });
                                             // Codex round 8 #1: nothing is granted for this screenshot, but a call owed before it still goes out.
                                             // A used-up payer (cycleBefore) was owed nothing; a cycle whose rollback failed must not ring.
                                             if (judgePaymentFirst && !resendAnswered && !cycleBefore)
@@ -95745,7 +95760,7 @@ async function processImage(event) {
                                                 logger.warn(`[payment-gate] kind=entitlement_write_failed field=${field} err=${writeError?.name ?? 'Error'} chat=••••${chatId.slice(-4)} msg=${event.message.id}`);
                                                 // The service runs on local values; the stored row misses this write (shows can be under-served
                                                 // later): ops restore it by hand.
-                                                await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.notifyChat)(chatId, { title: 'Entitlement write failed', summary: `Payment credited and served, but '${field}' was not saved. Restore it by hand.`, fields: [fact('Field', field), fact('Amount', tierAmount), fact('Msg', event.message.id)] }).catch(() => undefined);
+                                                await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.notifyChat)(chatId, { title: 'Entitlement write failed', summary: `Payment credited and served, but '${field}' was not saved. Restore it by hand.`, fields: [fact('Field', field), fact('Amount', tierAmount), fact('Msg', event.message.id)] }).catch(() => undefined);
                                                 return local;
                                             }
                                         };
@@ -95754,16 +95769,16 @@ async function processImage(event) {
                                         endedUnserved.delete(chatId); // only this payment's own outcome may arm the next sum
                                         if (tierAmount !== amount) {
                                             logger.log(`[ProcessImage] ${chatId}: unserved payments add up: routing ${amount} as ${tierAmount}`);
-                                            await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.notifyChat)(chatId, { title: 'Payments added up', fields: [fact('This payment', amount), fact('Routed as', tierAmount)] });
+                                            await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.notifyChat)(chatId, { title: 'Payments added up', fields: [fact('This payment', amount), fact('Routed as', tierAmount)] });
                                         }
-                                        (0,_conversation_state_state_reset__WEBPACK_IMPORTED_MODULE_36__.resetStatesOnPayment)(chatId, userDetails, tierAmount);
+                                        (0,_conversation_state_state_reset__WEBPACK_IMPORTED_MODULE_37__.resetStatesOnPayment)(chatId, userDetails, tierAmount);
                                         // The free complaint show is once per chat for NON-payers (graceFlag): one given before this payment
                                         // must not deny this payer the complaint re-show of the show they now paid for (journey CS7).
                                         if (userDetails.graceFlag)
                                             userDetails = await entitlement('graceFlag', () => db.update(chatId, { graceFlag: false }), { ...userDetails, graceFlag: false });
                                         // Check if this is an upgrade
                                         if (tierAmount > oldPayAmount && oldPayAmount > 0) {
-                                            (0,_conversation_state_state_reset__WEBPACK_IMPORTED_MODULE_36__.resetStatesOnUpgrade)(chatId, userDetails, oldPayAmount, tierAmount);
+                                            (0,_conversation_state_state_reset__WEBPACK_IMPORTED_MODULE_37__.resetStatesOnUpgrade)(chatId, userDetails, oldPayAmount, tierAmount);
                                         }
                                         // What this payment buys on top of the tier (paymentShowsUpdate), read before the credit raises
                                         // highestPayAmount.
@@ -95778,7 +95793,7 @@ async function processImage(event) {
                                         if (tierAmount !== payAmount && tierAmount < _payments_ladder__WEBPACK_IMPORTED_MODULE_5__.PAID_MIN) {
                                             await handleLowAmountPayment(event, chatId, db, imageDetails, userDetails, tierAmount, payAmount, isWithinPastTenMinutesImage, userChatState, initiateCallKeepingClaim);
                                         }
-                                        else if (tierAmount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_5__.DEMO_GRANT_MIN && tierAmount <= _tg_vision__WEBPACK_IMPORTED_MODULE_50__.MAX_PAYMENT_AMOUNT) {
+                                        else if (tierAmount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_5__.DEMO_GRANT_MIN && tierAmount <= _tg_vision__WEBPACK_IMPORTED_MODULE_51__.MAX_PAYMENT_AMOUNT) {
                                             if (usedUpBeforeCredit) {
                                                 // The new service cycle was written before the credit (cycleFirst, same condition).
                                                 logger.log(`[used-up-credit] ${chatId}: new service cycle at ₹${tierAmount}`);
@@ -95795,7 +95810,7 @@ async function processImage(event) {
                                         }
                                         else {
                                             await (0,_telegram_delete_messages__WEBPACK_IMPORTED_MODULE_7__.deleteMessage)(event);
-                                            await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.notifyChat)(chatId, {
+                                            await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.notifyChat)(chatId, {
                                                 title: 'Pic deleted',
                                                 summary: 'Weird case.',
                                                 fields: [fact('Previous', userDetails.payAmount), fact('Now', amount)],
@@ -95805,15 +95820,15 @@ async function processImage(event) {
                                     }
                                     else if (isPaymentProperlyMine) {
                                         // A doubt about the time is the details-page ask (outcome.ts rejectIsAsk), never a pay-again QR.
-                                        const timeDoubt = (0,_payments_proof_gate_outcome__WEBPACK_IMPORTED_MODULE_46__.rejectIsAsk)(isPaymentProperlyMine);
+                                        const timeDoubt = (0,_payments_proof_gate_outcome__WEBPACK_IMPORTED_MODULE_47__.rejectIsAsk)(isPaymentProperlyMine);
                                         await sendMessageWithTimeout(event.client, chatId, {
-                                            message: timeDoubt ? (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_13__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_44__.ASK_FAMILY.noTime) : (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_13__.pickOneMsg)([isPaymentProperlyMine.msg]),
+                                            message: timeDoubt ? (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_13__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_45__.ASK_FAMILY.noTime) : (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_13__.pickOneMsg)([isPaymentProperlyMine.msg]),
                                         });
                                         if (!timeDoubt)
                                             await scheduleImageFollowup(event, chatId, 'paymentValidationQr', 20000);
                                         // The title is the real reject reason (old payment, time unreadable, ...); "Not my payment" only
                                         // for a payment to someone else. The judged time carries its year, the model's raw time is shown.
-                                        await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.notifyChat)(chatId, {
+                                        await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.notifyChat)(chatId, {
                                             title: isPaymentProperlyMine.title ?? 'Payment rejected',
                                             fields: [
                                                 fact('Judged time', isWithinPastTenMinutesImage.time ?? 'unreadable'),
@@ -95830,7 +95845,7 @@ async function processImage(event) {
                                             `Sweetie... **${amount}₹** won't be enough!!  💸\n\n` + _conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_14__.demo
                                         ]),
                                     });
-                                    await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.notifyChat)(chatId, { title: 'Told: not just', fields: [fact('Amount', amount)] });
+                                    await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.notifyChat)(chatId, { title: 'Told: not just', fields: [fact('Amount', amount)] });
                                     proof.outcome("other", ["AMOUNT_TOO_SMALL"]);
                                 }
                             }
@@ -95838,7 +95853,7 @@ async function processImage(event) {
                         else {
                             proof.outcome("not_ours", ["NOT_PAID_TO_US"]);
                             await (0,_telegram_delete_messages__WEBPACK_IMPORTED_MODULE_7__.deleteMessage)(event);
-                            await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.notifyChat)(chatId, { title: 'Not mine deleted', summary: 'Asked to pay me.' });
+                            await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.notifyChat)(chatId, { title: 'Not mine deleted', summary: 'Asked to pay me.' });
                             await scheduleImageFollowup(event, chatId, 'paymentNotMineReminder', 10000);
                             // Not counted as an invalid photo: a payment screenshot never counts toward the photo mute (notePhotoVerdict).
                         }
@@ -95846,7 +95861,7 @@ async function processImage(event) {
                 }
                 else {
                     proof.outcome("not_receipt", ["NOT_FINISHED"]);
-                    await (0,_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_32__.askToFinishPayment)(event);
+                    await (0,_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_33__.askToFinishPayment)(event);
                     await storeHeldAsk("NOT_FINISHED");
                 }
             }
@@ -95857,12 +95872,12 @@ async function processImage(event) {
             // Never a reject: one ask for the full payment screenshot plus one ops notice (the photo card above). No delete,
             // no invalid-photo count, no re-check timer: the next screenshot the user sends is judged on its own.
             await sendMessageWithTimeout(event.client, chatId, { message: (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_13__.pickOneMsg)(UNCLEAR_SCREENSHOT_MESSAGES) });
-            await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.notifyChat)(chatId, { title: 'No amount read', summary: 'Payment screenshot, but no amount could be read; asked for the full screenshot.' });
+            await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.notifyChat)(chatId, { title: 'No amount read', summary: 'Payment screenshot, but no amount could be read; asked for the full screenshot.' });
         }
         else {
             if (sanitizedData.isPaymentMine) {
                 proof.outcome("not_receipt", ["NOT_FINISHED"]);
-                await (0,_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_32__.askToFinishPayment)(event);
+                await (0,_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_33__.askToFinishPayment)(event);
                 await storeHeldAsk("NOT_FINISHED");
             }
             else if (imageDetails.transactionList) {
@@ -95876,10 +95891,10 @@ async function processImage(event) {
         if (judgePaymentFirst && !serviceSent && !resendAnswered)
             await owedCallAfterJudging();
         releaseClaim = undefined;
-        await _telegram_client_access__WEBPACK_IMPORTED_MODULE_33__.TelegramManager.getInstance().dialogManager.markAsRead(event.message);
+        await _telegram_client_access__WEBPACK_IMPORTED_MODULE_34__.TelegramManager.getInstance().dialogManager.markAsRead(event.message);
     }
     catch (error) {
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(error, "Error Processing image");
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_22__.parseError)(error, "Error Processing image");
         const failedChat = event.message?.chatId?.toString?.() ?? "";
         // Release first, so the notice says what happened (Codex round 10 #1: a failed release keeps the paymentProofs claim).
         let released = null;
@@ -95891,16 +95906,16 @@ async function processImage(event) {
                 released = Boolean(await release());
             }
             catch (releaseError) {
-                (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(releaseError, "[ProcessImage] releasing the payment claim failed", false);
+                (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_22__.parseError)(releaseError, "[ProcessImage] releasing the payment claim failed", false);
             }
             logger.warn(`[ProcessImage] credit failed after the claim: released=${released}${released ? ', a retry of this payment is judged again' : ''}`);
         }
-        await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_31__.notifyChat)(failedChat, {
+        await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_32__.notifyChat)(failedChat, {
             title: 'Pic process fail',
             summary: released === true ? 'Payment was valid; credit claim released.'
                 : released === false ? 'Payment was valid; the claim release FAILED: a resend is judged already paid until the stale-claim sweep releases it (about 1 h, no credit key).'
                     : creditRecorded ? 'Payment was credited; the claim stays (a re-send is not credited again).' : undefined,
-            severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_22__.NotificationSeverity.ERROR,
+            severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.NotificationSeverity.ERROR,
             fields: [fact('Error', String(error?.message ?? error).slice(0, 200))],
         });
         proof?.fallback("other", ["PROCESSING_ERROR"]);
@@ -115294,10 +115309,13 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   fabricatedTextReasons: () => (/* binding */ fabricatedTextReasons),
 /* harmony export */   fakeReasonsOf: () => (/* binding */ fakeReasonsOf),
 /* harmony export */   futurePaymentTimeReasons: () => (/* binding */ futurePaymentTimeReasons),
+/* harmony export */   isPhonePePaymentToScreen: () => (/* binding */ isPhonePePaymentToScreen),
+/* harmony export */   isPhonePePaymentToUs: () => (/* binding */ isPhonePePaymentToUs),
 /* harmony export */   phonePeTxnTimeMs: () => (/* reexport safe */ _payment_time__WEBPACK_IMPORTED_MODULE_0__.phonePeTxnTimeMs),
 /* harmony export */   txnIdDateReasons: () => (/* binding */ txnIdDateReasons),
 /* harmony export */   txnIdSequentialReasons: () => (/* binding */ txnIdSequentialReasons),
-/* harmony export */   upiRefTooLongReasons: () => (/* binding */ upiRefTooLongReasons)
+/* harmony export */   upiRefTooLongReasons: () => (/* binding */ upiRefTooLongReasons),
+/* harmony export */   withoutStatusBar: () => (/* binding */ withoutStatusBar)
 /* harmony export */ });
 /* harmony import */ var _payment_time__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../payment-time */ "./src/payments/payment-time.ts");
 
@@ -115315,6 +115333,51 @@ const SAMPLE_PAYMENT = /\bsample\s+payment\b/i;
  * completed successfully". (Not "has been successfully completed": a genuine PhonePe line uses that order.)
  */
 const COMPLETED_SUCCESSFULLY = /\bhas\s+been\s+completed\s+successfully\b/i;
+/**
+ * THE rule for PhonePe's "Payment to" screen (owner 2026-12-20: such a screen is fake). A PhonePe page whose text STARTS
+ * with "Payment to", names PhonePe or its "Transfer Details" block, and prints no success line. Live proof sidecars 2026-11-20..12-20: every such page had "Debited
+ * from" and a UTR but no success word; genuine PhonePe receipts open with "Transaction Successful" / "Paid to". A success
+ * line anywhere keeps it genuine; a GPay page ("Payment to RAVVA ... Paid •") has no "phonepe". History: the 2026-06
+ * rule was startsWith("payment to") + "phonepe" or "transfer details"; 17137e2a (2026-11-07) narrowed it to "payment to" + "transfer details"
+ * as a FAILED page (K5 reply "payment failed"), so the variant without "Transfer Details" was credited on Telegram from
+ * 2026-12-14, and the web chat never checked it. Used by fabricatedTextReasons (the shared fake list) and
+ * screenshot/screen-verdict.ts (the shared screen decision), never copied.
+ */
+// Any "success" word ("Transaction Successful", OCR "Successfull", "paid successfully", "Success") or "Paid to"; not "unsuccessful".
+const PHONEPE_SUCCESS_WORDS = /\bpaid to\b|\bsuccess/;
+// Failed / pending words that keep a page whose text does not START with "Payment to" a failed payment.
+const PHONEPE_FAILED_WORDS = /\bfail|\bpending\b|\bdeclined\b|\bunsuccessful\b|\bnot debited\b/;
+/**
+ * One status-bar token at the very start of a screenshot's text: a clock ("1:17", "12:50 pm", "9.41 am"), a network
+ * label ("4G", "LTE", "VoLTE", "Wi-Fi"), a battery level ("85%"), or a run of glyphs (back arrow, signal / battery bars).
+ * Review 2026-12-20: "1:17\nPayment to ..." and "←\nPayment to ..." defeated the start check.
+ */
+const STATUS_BAR_TOKEN = /^(?:\s+|\d{1,2}:\d{2}(?:\s?[ap]\.?m\b\.?)?(?![\d:])|\d{1,2}\.\d{2}\s?[ap]\.?m\b\.?|\d{1,3}\s?%|(?:vo)?(?:lte|[2-5]g\+?|wi-?fi)\b|[^\p{L}\p{N}\s₹]+)/u;
+/** The text with its leading status-bar tokens removed (lower-cased, spaces folded): what the page itself starts with. */
+function withoutStatusBar(text) {
+    let t = String(text ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+    for (let m = STATUS_BAR_TOKEN.exec(t); m && m[0].length > 0; m = STATUS_BAR_TOKEN.exec(t))
+        t = t.slice(m[0].length);
+    return t;
+}
+function isPhonePePaymentToScreen(text) {
+    const t = withoutStatusBar(text);
+    // The "Transfer Details" page also matches anywhere (HEAD's K5 rule): status-bar text the strip does not know
+    // ("Jio 4G", "0.2KB/s", "Vo LTE", "10:15:32") must not hide it (review 2026-12-20, second pass). Not when the page
+    // prints failed words: PhonePe's own "Transaction Failed ... Payment to" page stays a failed payment (screen-verdict).
+    const paymentToPage = t.startsWith('payment to') ? (t.includes('phonepe') || t.includes('transfer details'))
+        : (t.includes('payment to') && t.includes('transfer details') && !PHONEPE_FAILED_WORDS.test(t));
+    return paymentToPage && !PHONEPE_SUCCESS_WORDS.test(t);
+}
+/**
+ * Owner 2026-12-20 (payee rule 5 wins): the "Payment to" screen is a fake only when the page is paid to us. Nothing of
+ * ours on it (payee NOT_OURS / UNKNOWN, paid-to-us.ts) is someone else's payment: "not my payment", never the fraud
+ * flow. `paidToUs`: parse-image.ts isPaymentMine (screen-verdict.ts) or the payee verdict OURS / TAMPERED (fakeReasonsOf).
+ */
+function isPhonePePaymentToUs(text, paidToUs) {
+    return paidToUs && isPhonePePaymentToScreen(text);
+}
+const PHONEPE_PAYMENT_TO_SCREEN = 'PHONEPE_PAYMENT_TO_SCREEN';
 /** `opts`: the vision payment time and the picture's arrival, for the transaction-id check (txnIdDateReasons). */
 function fabricatedTextReasons(text, opts = {}) {
     const t = String(text ?? '').replace(/\s+/g, ' ');
@@ -115329,6 +115392,8 @@ function fabricatedTextReasons(text, opts = {}) {
     reasons.push(...txnIdSequentialReasons(t));
     reasons.push(...amountWordsReasons(t));
     reasons.push(...upiRefTooLongReasons(t));
+    if (isPhonePePaymentToScreen(t))
+        reasons.push(PHONEPE_PAYMENT_TO_SCREEN);
     return reasons;
 }
 /**
@@ -115779,9 +115844,12 @@ function futurePaymentTimeReasons(details, arrivalMs) {
  */
 function fakeReasonsOf(input) {
     const { details, arrivalMs } = input;
+    // The "Payment to" screen counts only on a page paid to us (isPhonePePaymentToUs; TAMPERED is ours shown as well).
+    const paidToUs = input.payee.verdict === 'OURS' || input.payee.verdict === 'TAMPERED';
     return [
         ...(input.fakeText ? ['FAKE_TEXT'] : []),
-        ...fabricatedTextReasons(details.text, { time: details.time, arrivalMs }),
+        ...fabricatedTextReasons(details.text, { time: details.time, arrivalMs })
+            .filter((r) => r !== PHONEPE_PAYMENT_TO_SCREEN || isPhonePePaymentToUs(details.text, paidToUs)),
         ...(input.payee.verdict === 'TAMPERED' ? input.payee.reasons : []),
         ...futurePaymentTimeReasons(details, arrivalMs),
     ];
@@ -116158,6 +116226,56 @@ async function askToFinishPayment(event) {
     }
     await (0,_telegram_delete_messages__WEBPACK_IMPORTED_MODULE_5__.deleteMessage)(event);
     await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_0__.notifyChat)(event.chatId.toString(), { title: 'Asked to pay' });
+}
+
+
+/***/ },
+
+/***/ "./src/payments/screenshot/image-details.ts"
+/*!**************************************************!*\
+  !*** ./src/payments/screenshot/image-details.ts ***!
+  \**************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   imageDetailsOf: () => (/* binding */ imageDetailsOf),
+/* harmony export */   screenTextOf: () => (/* binding */ screenTextOf),
+/* harmony export */   withVisionFacts: () => (/* binding */ withVisionFacts)
+/* harmony export */ });
+/* harmony import */ var _tg_vision__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/vision */ "../../packages/tg-vision/src/index.ts");
+
+/**
+ * The legacy details carry no UTR / payee VPA / unfolded note; the payment gate and the payee rules need them (duplicate and edited-screenshot checks).
+ * Only fills fields the model read; never changes the legacy fields the credit path already uses.
+ */
+function withVisionFacts(details, vision) {
+    const e = vision.extraction;
+    if (!e)
+        return details;
+    return {
+        ...details,
+        ...(typeof e.utr === 'string' && e.utr.trim() ? { utr: e.utr.trim() } : {}),
+        ...(typeof e.payeeUpiId === 'string' && e.payeeUpiId.trim() ? { payeeUpiId: e.payeeUpiId.trim() } : {}),
+        // The unfolded note (legacy folds it into payeeName/payerName when no name was read): the payee rules need it on
+        // its own (receipt-entities.ts: persona in the note alone is normal, laxmi / rule 3 read it).
+        ...(typeof e.note === 'string' && e.note.trim() ? { note: e.note.trim() } : {}),
+    };
+}
+/** One read's details: tg-vision's legacy mapping plus withVisionFacts (vision-shadow.ts analyzeImage does the same). */
+function imageDetailsOf(vision, nowMs) {
+    return withVisionFacts((0,_tg_vision__WEBPACK_IMPORTED_MODULE_0__.toLegacyImageDetails)(vision, { nowMs }), vision);
+}
+/**
+ * THE screenshot text every check of one read uses: the screen verdict, the fake list, the payee rules, the payment time
+ * and the transaction id. It is the legacy `text` (tg-vision contract/legacy.ts: ocrText when it has text, else
+ * fullText), the same text Telegram's processImage reads as imageDetails.text. Review 2026-12-20: the web chat ran the
+ * screen verdict on this text but the fake list on fullText first, so a fake page with a clock on fullText only was
+ * credited. Never pick ocrText / fullText yourself.
+ */
+function screenTextOf(details) {
+    return String(details.text ?? '');
 }
 
 
@@ -116607,7 +116725,6 @@ function payeeVerdict(details, ctx) {
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   isFailedPaymentToScreen: () => (/* binding */ isFailedPaymentToScreen),
 /* harmony export */   isLocalFailed: () => (/* binding */ isLocalFailed),
 /* harmony export */   isPayment: () => (/* binding */ isPayment),
 /* harmony export */   isPaymentMine: () => (/* binding */ isPaymentMine),
@@ -116741,10 +116858,6 @@ function isPayment(textLower) {
         'payment', 'successful', 'payment', 'girls', 'shetty', 'lk pvt', '8000073302', 'community', "137045557", '210249262', 'paytmqr6m66o9@ptys', 'success', 'paid', 'phonepe', 'transaction', 'sent secure', 'transfer', 'paytm', 'bhim', ...getupiKeys()];
     return (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_4__.contains)(textLower, keywordsToCheck) && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_4__.contains)(textLower, ['failed to connect', 'fazlu rehman', 'genuine paid girl']);
 }
-/** PhonePe's failed details page: "Payment to" + "Transfer Details" anywhere in the text (a successful one says "Paid to"). */
-function isFailedPaymentToScreen(text) {
-    return (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_4__.containsAll)(text ?? '', ['payment to', 'transfer details']) && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_4__.contains)(text, ['paid to', 'transaction successful', 'payment successful']);
-}
 function isLocalFailed(imageData) {
     const invalidKeywords = ["failed", "pending", 'not enough', 'will be refund',
         'no money left', "invalid", 'declined', 'unsuccessful',
@@ -116863,6 +116976,43 @@ function buildReceiptEntities(fields) {
 /** Where a persona name means "a payment for that persona" (rule 3, cross-client): payee name + note + text (no UPI tokens, no payer line). */
 function personaSearchText(e) {
     return `${e.payeeName} ${withoutUpiTokens(e.note)} ${e.textNoUpiNoPayer}`;
+}
+
+
+/***/ },
+
+/***/ "./src/payments/screenshot/screen-verdict.ts"
+/*!***************************************************!*\
+  !*** ./src/payments/screenshot/screen-verdict.ts ***!
+  \***************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   screenVerdictOf: () => (/* binding */ screenVerdictOf),
+/* harmony export */   statusUnknownToUs: () => (/* binding */ statusUnknownToUs)
+/* harmony export */ });
+/* harmony import */ var _proof_gate_signals__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../proof-gate/signals */ "./src/payments/proof-gate/signals.ts");
+
+/** A payment to us whose status the model left unknown (none of success / failed / finished). */
+function statusUnknownToUs(d, s) {
+    return !!s.isPaymentMine && !d.isSuccess && !d.isFailed && !d.isFinished;
+}
+function screenVerdictOf(d, s) {
+    if ((0,_proof_gate_signals__WEBPACK_IMPORTED_MODULE_0__.isPhonePePaymentToUs)(d.text, s.isPaymentMine))
+        return 'fake_screen';
+    if (!s.isFinishedPayment && !s.localFailed)
+        return 'unfinished';
+    const statusUnknown = statusUnknownToUs(d, s);
+    // Status unknown: failed / pending words decide (a success page's words cannot excuse them here).
+    if (s.isFailedPayment || (s.localFailed && !s.isFinishedPayment) || (s.localFailed && statusUnknown))
+        return 'failed';
+    if (s.isPaymentMine && d.isSuccess)
+        return 'paid';
+    if (statusUnknown)
+        return 'status_unknown';
+    return 'not_ours';
 }
 
 
@@ -117284,12 +117434,13 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _tg_vision__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/vision */ "../../packages/tg-vision/src/index.ts");
 /* harmony import */ var _tg_db_collections_payment_proofs_repository__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! @tg/db/collections/payment-proofs.repository */ "../../packages/tg-db/src/collections/payment-proofs.repository.ts");
 /* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
-/* harmony import */ var _fingerprint__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ./fingerprint */ "./src/payments/fingerprint.ts");
-/* harmony import */ var _upi__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ./upi */ "./src/payments/upi.ts");
-/* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ../data/user-data-crud */ "./src/data/user-data-crud.ts");
-/* harmony import */ var _proof_check__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ./proof-check */ "./src/payments/proof-check/index.ts");
-/* harmony import */ var _proof_check_reuse__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ./proof-check/reuse */ "./src/payments/proof-check/reuse.ts");
-/* harmony import */ var _vision_shadow_core__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ./vision-shadow-core */ "./src/payments/vision-shadow-core.ts");
+/* harmony import */ var _screenshot_image_details__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ./screenshot/image-details */ "./src/payments/screenshot/image-details.ts");
+/* harmony import */ var _fingerprint__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ./fingerprint */ "./src/payments/fingerprint.ts");
+/* harmony import */ var _upi__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ./upi */ "./src/payments/upi.ts");
+/* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../data/user-data-crud */ "./src/data/user-data-crud.ts");
+/* harmony import */ var _proof_check__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ./proof-check */ "./src/payments/proof-check/index.ts");
+/* harmony import */ var _proof_check_reuse__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ./proof-check/reuse */ "./src/payments/proof-check/reuse.ts");
+/* harmony import */ var _vision_shadow_core__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ./vision-shadow-core */ "./src/payments/vision-shadow-core.ts");
 // In-process payment-screenshot analysis (tg-vision) for processImage. The remote mySuperSever path (getImageDetails,
 // the IMAGE_ANALYSIS_SOURCE switch, the background shadow and the reject confirmation) was removed 2026-10-22: prod ran
 // local-only from 2026-10-11 and the remote `images` service had no analysis traffic since.
@@ -117297,6 +117448,7 @@ __webpack_require__.r(__webpack_exports__);
 //   - outage / error / timeout: analysisUnavailable, so processImage holds the screenshot and re-checks it later.
 //   - Every decision writes one `visionShadow` row (fire-and-forget, bounded, never awaited, never throws; no image
 //     bytes; remote: null, diffKind 'not_compared'). The duplicate lookup in it is log-only: no markServed.
+
 
 
 
@@ -117326,16 +117478,16 @@ const defaultDeps = () => ({
     analyze: (image) => (0,_tg_vision__WEBPACK_IMPORTED_MODULE_0__.analyzePaymentProof)(image, {
         logger: visionLogger,
         // our payee VPAs: "our UPI id + Paid" is strong payment evidence (GPay chat-thread view)
-        ownUpiIds: () => (0,_proof_check__WEBPACK_IMPORTED_MODULE_6__.ownIdsFrom)(_upi__WEBPACK_IMPORTED_MODULE_4__.UpiIds, (0,_proof_check__WEBPACK_IMPORTED_MODULE_6__.clientUpiIds)()),
+        ownUpiIds: () => (0,_proof_check__WEBPACK_IMPORTED_MODULE_7__.ownIdsFrom)(_upi__WEBPACK_IMPORTED_MODULE_5__.UpiIds, (0,_proof_check__WEBPACK_IMPORTED_MODULE_7__.clientUpiIds)()),
         // S6 (authenticity second opinion) is pointless when a deterministic text signal already blocks
-        secondOpinionContext: { hasHardSignal: (e) => (0,_proof_check__WEBPACK_IMPORTED_MODULE_6__.hasHardTextSignal)({ extraction: e }, process.env.dbcoll ?? null) },
+        secondOpinionContext: { hasHardSignal: (e) => (0,_proof_check__WEBPACK_IMPORTED_MODULE_7__.hasHardTextSignal)({ extraction: e }, process.env.dbcoll ?? null) },
     }),
     getRepositories: () => null,
     now: Date.now,
     judgedFileCache: true,
-    getOwnUpiIds: () => (0,_proof_check__WEBPACK_IMPORTED_MODULE_6__.ownIdsFrom)(_upi__WEBPACK_IMPORTED_MODULE_4__.UpiIds, (0,_proof_check__WEBPACK_IMPORTED_MODULE_6__.clientUpiIds)()),
+    getOwnUpiIds: () => (0,_proof_check__WEBPACK_IMPORTED_MODULE_7__.ownIdsFrom)(_upi__WEBPACK_IMPORTED_MODULE_5__.UpiIds, (0,_proof_check__WEBPACK_IMPORTED_MODULE_7__.clientUpiIds)()),
     getPersonaNames: () => {
-        const db = _data_user_data_crud__WEBPACK_IMPORTED_MODULE_5__.UserDataDtoCrud.getInstance();
+        const db = _data_user_data_crud__WEBPACK_IMPORTED_MODULE_6__.UserDataDtoCrud.getInstance();
         return [...db.getOwnClientNames(), ...db.getClientFirstNames()];
     },
 });
@@ -117391,25 +117543,25 @@ function raceTimeout(work, ms) {
 }
 /** Build the stored row (no image data) incl. the log-only duplicate lookup. Never writes. */
 async function composeRow(image, ctx, inp) {
-    const { sha256, dHash: hash } = (0,_fingerprint__WEBPACK_IMPORTED_MODULE_3__.imageFingerprint)(image);
+    const { sha256, dHash: hash } = (0,_fingerprint__WEBPACK_IMPORTED_MODULE_4__.imageFingerprint)(image);
     const { vision } = inp;
     let local;
     try {
         if (!vision || !inp.legacy)
             throw inp.localError ?? new Error('no local result');
         const profile = (process.env.dbcoll || '').toLowerCase();
-        const proof = (0,_proof_check__WEBPACK_IMPORTED_MODULE_6__.proofCheck)({
+        const proof = (0,_proof_check__WEBPACK_IMPORTED_MODULE_7__.proofCheck)({
             vision,
             ctx: { chatId: ctx.chatId, profile, clientId: ctx.clientId, telegramMsgId: ctx.msgId, imageHash: hash, imageSha256: sha256, now: deps.now() },
             dbcoll: process.env.dbcoll ?? null,
             ownUpiIds: safeOwnUpiIds(),
             personaNames: safePersonaNames(),
-            llmAuthenticity: (0,_proof_check__WEBPACK_IMPORTED_MODULE_6__.authenticityEnabled)(),
+            llmAuthenticity: (0,_proof_check__WEBPACK_IMPORTED_MODULE_7__.authenticityEnabled)(),
         });
-        local = (0,_vision_shadow_core__WEBPACK_IMPORTED_MODULE_8__.snapshotLocal)(vision, inp.legacy, proof, inp.localMs);
+        local = (0,_vision_shadow_core__WEBPACK_IMPORTED_MODULE_9__.snapshotLocal)(vision, inp.legacy, proof, inp.localMs);
     }
     catch (error) {
-        local = (0,_vision_shadow_core__WEBPACK_IMPORTED_MODULE_8__.failedLocal)(error, inp.localMs, vision);
+        local = (0,_vision_shadow_core__WEBPACK_IMPORTED_MODULE_9__.failedLocal)(error, inp.localMs, vision);
     }
     // Log-only duplicate lookup (read methods only; never markServed).
     let duplicate = null;
@@ -117419,20 +117571,20 @@ async function composeRow(image, ctx, inp) {
         if (repo) {
             const profile = (process.env.dbcoll || '').toLowerCase();
             const pctx = { chatId: ctx.chatId, profile, clientId: ctx.clientId, telegramMsgId: ctx.msgId, imageHash: hash, imageSha256: sha256, now: deps.now() };
-            const q = (vision ? (0,_proof_check_reuse__WEBPACK_IMPORTED_MODULE_7__.buildDuplicateQuery)(vision, pctx) : null) ?? {
+            const q = (vision ? (0,_proof_check_reuse__WEBPACK_IMPORTED_MODULE_8__.buildDuplicateQuery)(vision, pctx) : null) ?? {
                 chatId: ctx.chatId, profile, telegramMsgId: ctx.msgId,
                 imageSha256: sha256, ...(hash ? { imageHash: hash } : {}),
             };
-            const dup = await (0,_proof_check_reuse__WEBPACK_IMPORTED_MODULE_7__.lookupServedDuplicate)(repo, q, new Date(deps.now() - _tg_db_collections_payment_proofs_repository__WEBPACK_IMPORTED_MODULE_1__.PAYMENT_PROOF_RECENT_MS));
+            const dup = await (0,_proof_check_reuse__WEBPACK_IMPORTED_MODULE_8__.lookupServedDuplicate)(repo, q, new Date(deps.now() - _tg_db_collections_payment_proofs_repository__WEBPACK_IMPORTED_MODULE_1__.PAYMENT_PROOF_RECENT_MS));
             if (dup)
                 duplicate = { by: dup.by, sameChat: dup.sameChat, ...(dup.matchedProofId ? { matchedProofId: dup.matchedProofId } : {}) };
-            const r = await (0,_proof_check_reuse__WEBPACK_IMPORTED_MODULE_7__.lookupReuse)(repo, { chatId: ctx.chatId, profile, telegramMsgId: ctx.msgId, utr: local.utr, imageHash: hash, since: new Date(deps.now() - _tg_db_collections_payment_proofs_repository__WEBPACK_IMPORTED_MODULE_1__.PAYMENT_PROOF_RECENT_MS) });
+            const r = await (0,_proof_check_reuse__WEBPACK_IMPORTED_MODULE_8__.lookupReuse)(repo, { chatId: ctx.chatId, profile, telegramMsgId: ctx.msgId, utr: local.utr, imageHash: hash, since: new Date(deps.now() - _tg_db_collections_payment_proofs_repository__WEBPACK_IMPORTED_MODULE_1__.PAYMENT_PROOF_RECENT_MS) });
             if (r)
                 reuse = { otherChatOrPersona: r.otherChatOrPersona, ...(r.by ? { by: r.by } : {}), ...(r.sameChatRepeat ? { sameChatRepeat: true } : {}) };
         }
     }
     catch { /* log-only */ }
-    return (0,_vision_shadow_core__WEBPACK_IMPORTED_MODULE_8__.buildShadowDoc)({
+    return (0,_vision_shadow_core__WEBPACK_IMPORTED_MODULE_9__.buildShadowDoc)({
         ctx, now: new Date(deps.now()), sha256, dHash: hash, imageBytes: image.length, local, duplicate, reuse,
         localMode: inp.localMode,
     });
@@ -117463,12 +117615,12 @@ async function analyzeImage(photoBuffer, ctx) {
         const blockReasons = proofBlockReasons(attempt.vision, ctx);
         if (blockReasons) {
             recordLocalMode(photoBuffer, ctx, attempt, 'block');
-            return rememberProofVision({ ...withVisionFacts(legacy, attempt.vision), proofBlocked: true, proofReasons: blockReasons }, attempt.vision);
+            return rememberProofVision({ ...(0,_screenshot_image_details__WEBPACK_IMPORTED_MODULE_3__.withVisionFacts)(legacy, attempt.vision), proofBlocked: true, proofReasons: blockReasons }, attempt.vision);
         }
         // An OCR pre-check reject (no readable text) carries error:true + the probe text and takes processImage's
         // "insufficient text" path.
-        recordLocalMode(photoBuffer, ctx, attempt, (0,_vision_shadow_core__WEBPACK_IMPORTED_MODULE_8__.legacyWouldDecision)(attempt.legacy));
-        return rememberProofVision(withVisionFacts(legacy, attempt.vision), attempt.vision);
+        recordLocalMode(photoBuffer, ctx, attempt, (0,_vision_shadow_core__WEBPACK_IMPORTED_MODULE_9__.legacyWouldDecision)(attempt.legacy));
+        return rememberProofVision((0,_screenshot_image_details__WEBPACK_IMPORTED_MODULE_3__.withVisionFacts)(legacy, attempt.vision), attempt.vision);
     }
     // outage / error / timeout: report analysis unavailable so processImage holds the screenshot and re-checks it later
     // (never deleted, never counted invalid).
@@ -117507,23 +117659,6 @@ function rememberProofVision(details, vision) {
     catch { /* review facts only */ }
     return details;
 }
-/**
- * The legacy details carry no UTR / payee VPA / unfolded note; the payment gate and the payee rules need them (duplicate and edited-screenshot checks).
- * Only fills fields the model read; never changes the legacy fields the credit path already uses.
- */
-function withVisionFacts(details, vision) {
-    const e = vision.extraction;
-    if (!e)
-        return details;
-    return {
-        ...details,
-        ...(typeof e.utr === 'string' && e.utr.trim() ? { utr: e.utr.trim() } : {}),
-        ...(typeof e.payeeUpiId === 'string' && e.payeeUpiId.trim() ? { payeeUpiId: e.payeeUpiId.trim() } : {}),
-        // The unfolded note (legacy folds it into payeeName/payerName when no name was read): the payee rules need it on
-        // its own (receipt-entities.ts: persona in the note alone is normal, laxmi / rule 3 read it).
-        ...(typeof e.note === 'string' && e.note.trim() ? { note: e.note.trim() } : {}),
-    };
-}
 function safeOwnUpiIds() {
     try {
         return deps.getOwnUpiIds();
@@ -117544,13 +117679,13 @@ function safePersonaNames() {
 function proofBlockReasons(vision, ctx) {
     try {
         // proofCheck accepts anything tg-vision did not categorise as a payment (chat page, meme): never blocked.
-        const proof = (0,_proof_check__WEBPACK_IMPORTED_MODULE_6__.proofCheck)({
+        const proof = (0,_proof_check__WEBPACK_IMPORTED_MODULE_7__.proofCheck)({
             vision,
             ctx: { chatId: ctx.chatId, profile: (process.env.dbcoll || '').toLowerCase(), clientId: ctx.clientId, telegramMsgId: ctx.msgId, imageHash: null, now: deps.now() },
             dbcoll: process.env.dbcoll ?? null,
             ownUpiIds: safeOwnUpiIds(),
             personaNames: safePersonaNames(),
-            llmAuthenticity: (0,_proof_check__WEBPACK_IMPORTED_MODULE_6__.authenticityEnabled)(),
+            llmAuthenticity: (0,_proof_check__WEBPACK_IMPORTED_MODULE_7__.authenticityEnabled)(),
         });
         if (proof.decision !== 'BLOCK')
             return null;
@@ -117578,7 +117713,7 @@ function analysisUnavailableDetails(fallbackNotPayment = 0, fallbackUnclearPayme
 async function tryLocalDecision(photoBuffer) {
     const t0 = deps.now();
     try {
-        const sha = deps.judgedFileCache && Buffer.isBuffer(photoBuffer) && photoBuffer.length > 0 ? (0,_fingerprint__WEBPACK_IMPORTED_MODULE_3__.imageFingerprint)(photoBuffer).sha256 : '';
+        const sha = deps.judgedFileCache && Buffer.isBuffer(photoBuffer) && photoBuffer.length > 0 ? (0,_fingerprint__WEBPACK_IMPORTED_MODULE_4__.imageFingerprint)(photoBuffer).sha256 : '';
         const cached = sha ? judgedFile(sha) : null;
         if (cached) {
             logger.log(`[vision-shadow] same file judged before (${sha.slice(0, 12)}): reusing its read, no vision call`);
