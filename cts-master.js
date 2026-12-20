@@ -36145,8 +36145,9 @@ const utils_1 = __webpack_require__(/*! ../../utils */ "./src/utils/index.ts");
 const redact_secrets_1 = __webpack_require__(/*! ../../utils/redact-secrets */ "./src/utils/redact-secrets.ts");
 const payment_proofs_service_1 = __webpack_require__(/*! ../payment-proofs/payment-proofs.service */ "./src/components/payment-proofs/payment-proofs.service.ts");
 const payment_proofs_classify_1 = __webpack_require__(/*! ../payment-proofs/payment-proofs.classify */ "./src/components/payment-proofs/payment-proofs.classify.ts");
+const web_fake_1 = __webpack_require__(/*! ./web-fake */ "./src/components/fake-payment/web-fake.ts");
+Object.defineProperty(exports, "WEB_CHAT_ID_RE", { enumerable: true, get: function () { return web_fake_1.WEB_CHAT_ID_RE; } });
 exports.CHAT_ID_RE = /^-?\d{3,20}$/;
-exports.WEB_CHAT_ID_RE = /^web_[A-Za-z0-9_]{1,64}$/;
 const MAX_REASON = 300;
 const MAX_BY = 60;
 exports.DEFAULT_BY = 'tg-chats';
@@ -36189,13 +36190,13 @@ let FakePaymentService = FakePaymentService_1 = class FakePaymentService {
             : typeof chatId === 'string'
                 ? chatId.trim()
                 : '';
-        if (!exports.CHAT_ID_RE.test(id) && !exports.WEB_CHAT_ID_RE.test(id)) {
+        if (!exports.CHAT_ID_RE.test(id) && !web_fake_1.WEB_CHAT_ID_RE.test(id)) {
             throw new common_1.BadRequestException('chatId must be a numeric Telegram chat id or web_<id>');
         }
         return id;
     }
     isWebChatId(chatId) {
-        return exports.WEB_CHAT_ID_RE.test(chatId);
+        return (0, web_fake_1.isWebChatId)(chatId);
     }
     async rows(chatId) {
         return this.userDataModel.find({ chatId }, ROW_PROJECTION).lean().exec();
@@ -36222,13 +36223,47 @@ let FakePaymentService = FakePaymentService_1 = class FakePaymentService {
             return { error: pgMessage(failure) };
         return { row: rows[0] };
     }
+    async pgMarkOrThrow(chatId, by, reason, mongo) {
+        const pg = await this.pgCall('SELECT * FROM fake_payment_mark($1)', [chatId]);
+        if (!pg.row) {
+            this.logger.error(`fake-payment mark ${FakePaymentService_1.masked(chatId)}: Mongo marked ${mongo.newlyMarked}/${mongo.rows} rows, Postgres failed: ${(0, redact_secrets_1.maskDigitRuns)(pg.error)}`);
+            this.notify('error', 'Fake payment mark: Postgres FAILED (repeat the mark)', chatId, by, reason, [
+                { label: 'Mongo rows marked', value: `${mongo.newlyMarked}/${mongo.rows}` },
+                { label: 'Postgres error', value: String(pg.error) },
+            ]);
+            throw new common_1.HttpException({ message: 'Mongo marked; Postgres failed, revenue not yet excluded. Repeat the mark.', chatId, mongo, postgresError: pg.error }, common_1.HttpStatus.BAD_GATEWAY);
+        }
+        return {
+            markedNow: Number(pg.row.marked_now),
+            payments: Number(pg.row.payments),
+            amountMarked: Number(pg.row.amount_marked),
+            payerDays: Number(pg.row.payer_days),
+            payerDaysSkipped: Number(pg.row.payer_days_skipped),
+        };
+    }
+    async pgUnmarkOrThrow(chatId, by, reason, mongo) {
+        const pg = await this.pgCall('SELECT * FROM fake_payment_unmark($1)', [chatId]);
+        if (!pg.row) {
+            this.logger.error(`fake-payment unmark ${FakePaymentService_1.masked(chatId)}: Mongo unmarked ${mongo.rowsUnmarked} rows, Postgres failed: ${(0, redact_secrets_1.maskDigitRuns)(pg.error)}`);
+            this.notify('error', 'Fake payment unmark: Postgres FAILED (repeat the unmark)', chatId, by, reason, [
+                { label: 'Mongo rows unmarked', value: String(mongo.rowsUnmarked) },
+                { label: 'Postgres error', value: String(pg.error) },
+            ]);
+            throw new common_1.HttpException({ message: 'Mongo unmarked; Postgres failed, revenue still excluded. Repeat the unmark.', chatId, mongo, postgresError: pg.error }, common_1.HttpStatus.BAD_GATEWAY);
+        }
+        return {
+            unmarkedNow: Number(pg.row.unmarked_now),
+            amountRestored: Number(pg.row.amount_restored),
+            payerDays: Number(pg.row.payer_days),
+        };
+    }
     async status(rawChatId) {
         const chatId = this.chatIdOrThrow(rawChatId);
         if (this.isWebChatId(chatId)) {
             const webDocs = typeof this.userDataModel.db?.collection === 'function'
-                ? await this.userDataModel.db.collection('webChatUsers').find({ webChatId: chatId }).toArray()
+                ? await this.userDataModel.db.collection(web_fake_1.WEB_CHAT_USERS).find({ webChatId: chatId }).toArray()
                 : [];
-            const markedRows = webDocs.filter((d) => d.blocked === true);
+            const markedRows = webDocs.filter((d) => (0, web_fake_1.isWebChatFake)(d));
             return {
                 chatId,
                 marked: markedRows.length > 0,
@@ -36307,7 +36342,7 @@ let FakePaymentService = FakePaymentService_1 = class FakePaymentService {
             let matched = 0;
             let newlyMarked = 0;
             if (typeof this.userDataModel.db?.collection === 'function') {
-                const col = this.userDataModel.db.collection('webChatUsers');
+                const col = this.userDataModel.db.collection(web_fake_1.WEB_CHAT_USERS);
                 const existing = await col.find({ webChatId: chatId }, { projection: { _id: 1, blocked: 1 } }).toArray();
                 matched = existing.length;
                 newlyMarked = existing.filter((d) => d.blocked !== true).length;
@@ -36328,12 +36363,10 @@ let FakePaymentService = FakePaymentService_1 = class FakePaymentService {
                 });
             }
             await this.paymentProofs?.chatChanged(chatId);
-            return {
-                chatId,
-                marked: true,
-                mongo: { rows: matched, newlyMarked },
-                postgres: { markedNow: 0, payments: 0, amountMarked: 0, payerDays: 0, payerDaysSkipped: 0 },
-            };
+            const mongo = { rows: matched, newlyMarked };
+            const postgres = await this.pgMarkOrThrow(chatId, by, reason, mongo);
+            this.logger.warn(`fake-payment mark ${FakePaymentService_1.masked(chatId)} by ${by}: web ${newlyMarked}/${matched}, pg ${JSON.stringify(postgres)}`);
+            return { chatId, marked: true, mongo, postgres };
         }
         const rows = await this.rows(chatId);
         const now = new Date();
@@ -36359,22 +36392,7 @@ let FakePaymentService = FakePaymentService_1 = class FakePaymentService {
         const newlyMarked = rows.filter((r) => r.fakePaymentAt == null).length;
         await this.writeRows(chatId, ops);
         const mongo = { rows: rows.length, newlyMarked };
-        const pg = await this.pgCall('SELECT * FROM fake_payment_mark($1)', [chatId]);
-        if (!pg.row) {
-            this.logger.error(`fake-payment mark ${FakePaymentService_1.masked(chatId)}: Mongo marked ${newlyMarked}/${rows.length} rows, Postgres failed: ${(0, redact_secrets_1.maskDigitRuns)(pg.error)}`);
-            this.notify('error', 'Fake payment mark: Postgres FAILED (repeat the mark)', chatId, by, reason, [
-                { label: 'Mongo rows marked', value: `${newlyMarked}/${rows.length}` },
-                { label: 'Postgres error', value: String(pg.error) },
-            ]);
-            throw new common_1.HttpException({ message: 'Mongo marked; Postgres failed, revenue not yet excluded. Repeat the mark.', chatId, mongo, postgresError: pg.error }, common_1.HttpStatus.BAD_GATEWAY);
-        }
-        const postgres = {
-            markedNow: Number(pg.row.marked_now),
-            payments: Number(pg.row.payments),
-            amountMarked: Number(pg.row.amount_marked),
-            payerDays: Number(pg.row.payer_days),
-            payerDaysSkipped: Number(pg.row.payer_days_skipped),
-        };
+        const postgres = await this.pgMarkOrThrow(chatId, by, reason, mongo);
         this.logger.warn(`fake-payment mark ${FakePaymentService_1.masked(chatId)} by ${by}: mongo ${newlyMarked}/${rows.length}, pg ${JSON.stringify(postgres)}`);
         this.notify('warning', 'Payment marked fake', chatId, by, reason, [
             { label: 'Persona rows', value: `${newlyMarked} newly marked of ${rows.length}` },
@@ -36392,7 +36410,7 @@ let FakePaymentService = FakePaymentService_1 = class FakePaymentService {
         if (this.isWebChatId(chatId)) {
             let rowsUnmarked = 0;
             if (typeof this.userDataModel.db?.collection === 'function') {
-                const col = this.userDataModel.db.collection('webChatUsers');
+                const col = this.userDataModel.db.collection(web_fake_1.WEB_CHAT_USERS);
                 const res = await col.updateMany({ webChatId: chatId, blocked: true }, {
                     $set: {
                         blocked: false,
@@ -36412,12 +36430,10 @@ let FakePaymentService = FakePaymentService_1 = class FakePaymentService {
                 rowsUnmarked = res?.modifiedCount ?? 0;
             }
             await this.paymentProofs?.chatChanged(chatId);
-            return {
-                chatId,
-                marked: false,
-                mongo: { rowsUnmarked },
-                postgres: { unmarkedNow: 0, amountRestored: 0, payerDays: 0 },
-            };
+            const mongo = { rowsUnmarked };
+            const postgres = await this.pgUnmarkOrThrow(chatId, by, reason, mongo);
+            this.logger.warn(`fake-payment unmark ${FakePaymentService_1.masked(chatId)} by ${by}: web ${rowsUnmarked}, pg ${JSON.stringify(postgres)}`);
+            return { chatId, marked: false, mongo, postgres };
         }
         const rows = (await this.rows(chatId)).filter((r) => r.fakePaymentAt != null);
         const ops = rows.map((r) => {
@@ -36447,20 +36463,7 @@ let FakePaymentService = FakePaymentService_1 = class FakePaymentService {
         });
         await this.writeRows(chatId, ops);
         const mongo = { rowsUnmarked: rows.length };
-        const pg = await this.pgCall('SELECT * FROM fake_payment_unmark($1)', [chatId]);
-        if (!pg.row) {
-            this.logger.error(`fake-payment unmark ${FakePaymentService_1.masked(chatId)}: Mongo unmarked ${rows.length} rows, Postgres failed: ${(0, redact_secrets_1.maskDigitRuns)(pg.error)}`);
-            this.notify('error', 'Fake payment unmark: Postgres FAILED (repeat the unmark)', chatId, by, reason, [
-                { label: 'Mongo rows unmarked', value: String(rows.length) },
-                { label: 'Postgres error', value: String(pg.error) },
-            ]);
-            throw new common_1.HttpException({ message: 'Mongo unmarked; Postgres failed, revenue still excluded. Repeat the unmark.', chatId, mongo, postgresError: pg.error }, common_1.HttpStatus.BAD_GATEWAY);
-        }
-        const postgres = {
-            unmarkedNow: Number(pg.row.unmarked_now),
-            amountRestored: Number(pg.row.amount_restored),
-            payerDays: Number(pg.row.payer_days),
-        };
+        const postgres = await this.pgUnmarkOrThrow(chatId, by, reason, mongo);
         this.logger.warn(`fake-payment unmark ${FakePaymentService_1.masked(chatId)} by ${by}: mongo ${rows.length}, pg ${JSON.stringify(postgres)}`);
         this.notify('info', 'Fake payment mark removed', chatId, by, reason, [
             { label: 'Persona rows restored', value: String(rows.length) },
@@ -36545,6 +36548,33 @@ exports.FakePaymentService = FakePaymentService = FakePaymentService_1 = __decor
         analytics_pg_reader_1.AnalyticsPgReader,
         payment_proofs_service_1.PaymentProofsService])
 ], FakePaymentService);
+
+
+/***/ },
+
+/***/ "./src/components/fake-payment/web-fake.ts"
+/*!*************************************************!*\
+  !*** ./src/components/fake-payment/web-fake.ts ***!
+  \*************************************************/
+(__unused_webpack_module, exports) {
+
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.WEB_CHAT_USERS = exports.WEB_CHAT_ID_RE = void 0;
+exports.isWebChatId = isWebChatId;
+exports.isWebChatFake = isWebChatFake;
+exports.webFakeFilter = webFakeFilter;
+exports.WEB_CHAT_ID_RE = /^web_[A-Za-z0-9_]{1,64}$/;
+exports.WEB_CHAT_USERS = 'webChatUsers';
+function isWebChatId(chatId) {
+    return exports.WEB_CHAT_ID_RE.test(chatId);
+}
+function isWebChatFake(doc) {
+    return doc?.blocked === true;
+}
+function webFakeFilter(webChatIds) {
+    return { webChatId: { $in: webChatIds }, blocked: true };
+}
 
 
 /***/ },
@@ -44909,6 +44939,7 @@ const monitor_mongo_1 = __webpack_require__(/*! ./monitor-mongo */ "./src/compon
 const monitor_sql_1 = __webpack_require__(/*! ./monitor-sql */ "./src/components/monitor/monitor-sql.ts");
 const monitor_parked_1 = __webpack_require__(/*! ./monitor-parked */ "./src/components/monitor/monitor-parked.ts");
 const monitor_upi_1 = __webpack_require__(/*! ./monitor-upi */ "./src/components/monitor/monitor-upi.ts");
+const web_fake_1 = __webpack_require__(/*! ../fake-payment/web-fake */ "./src/components/fake-payment/web-fake.ts");
 const monitor_time_1 = __webpack_require__(/*! ./monitor-time */ "./src/components/monitor/monitor-time.ts");
 const monitor_history_1 = __webpack_require__(/*! ./monitor-history */ "./src/components/monitor/monitor-history.ts");
 const monitor_enrich_1 = __webpack_require__(/*! ./monitor-enrich */ "./src/components/monitor/monitor-enrich.ts");
@@ -47161,10 +47192,18 @@ let MonitorService = MonitorService_1 = class MonitorService {
                 const proofs = proofs7.filter((p) => new Date(p.servedAt).getTime() >= start);
                 const chats = [...new Set(proofs.map((p) => String(p.chatId ?? '')).filter(Boolean))];
                 const fakeChats = new Set();
-                for (let i = 0; i < chats.length; i += monitor_parked_1.PARKED_CHAT_CHUNK) {
-                    const docs = await this.mongoFind('userData', { chatId: { $in: chats.slice(i, i + monitor_parked_1.PARKED_CHAT_CHUNK) }, fakePaymentAt: { $ne: null } }, { chatId: 1 }, 'mongo.userData_fake_upi', timings);
+                const tgChats = chats.filter((c) => !(0, web_fake_1.isWebChatId)(c));
+                const webChats = chats.filter((c) => (0, web_fake_1.isWebChatId)(c));
+                for (let i = 0; i < tgChats.length; i += monitor_parked_1.PARKED_CHAT_CHUNK) {
+                    const docs = await this.mongoFind('userData', { chatId: { $in: tgChats.slice(i, i + monitor_parked_1.PARKED_CHAT_CHUNK) }, fakePaymentAt: { $ne: null } }, { chatId: 1 }, 'mongo.userData_fake_upi', timings);
                     for (const d of docs)
                         fakeChats.add(String(d.chatId));
+                }
+                for (let i = 0; i < webChats.length; i += monitor_parked_1.PARKED_CHAT_CHUNK) {
+                    const docs = await this.mongoFind(web_fake_1.WEB_CHAT_USERS, (0, web_fake_1.webFakeFilter)(webChats.slice(i, i + monitor_parked_1.PARKED_CHAT_CHUNK)), { webChatId: 1, blocked: 1 }, 'mongo.webChatUsers_fake_upi', timings);
+                    for (const d of docs)
+                        if ((0, web_fake_1.isWebChatFake)(d))
+                            fakeChats.add(String(d.webChatId));
                 }
                 const hosts = new Map();
                 for (const c of clients)
@@ -77083,17 +77122,17 @@ module.exports = require("util");
 /******/ 	});
 /************************************************************************/
 /******/ 	// The module cache
-/******/ 	const __webpack_module_cache__ = {};
+/******/ 	var __webpack_module_cache__ = {};
 /******/ 	
 /******/ 	// The require function
 /******/ 	function __webpack_require__(moduleId) {
 /******/ 		// Check if module is in cache
-/******/ 		const cachedModule = __webpack_module_cache__[moduleId];
+/******/ 		var cachedModule = __webpack_module_cache__[moduleId];
 /******/ 		if (cachedModule !== undefined) {
 /******/ 			return cachedModule.exports;
 /******/ 		}
 /******/ 		// Create a new module (and put it into the cache)
-/******/ 		const module = __webpack_module_cache__[moduleId] = {
+/******/ 		var module = __webpack_module_cache__[moduleId] = {
 /******/ 			// no module.id needed
 /******/ 			// no module.loaded needed
 /******/ 			exports: {}
@@ -77102,7 +77141,7 @@ module.exports = require("util");
 /******/ 		// Execute the module function
 /******/ 		if (!(moduleId in __webpack_modules__)) {
 /******/ 			delete __webpack_module_cache__[moduleId];
-/******/ 			const e = new Error("Cannot find module '" + moduleId + "'");
+/******/ 			var e = new Error("Cannot find module '" + moduleId + "'");
 /******/ 			e.code = 'MODULE_NOT_FOUND';
 /******/ 			throw e;
 /******/ 		}
