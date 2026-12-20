@@ -36134,7 +36134,7 @@ var __param = (this && this.__param) || function (paramIndex, decorator) {
 };
 var FakePaymentService_1;
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.FakePaymentService = exports.DEFAULT_BY = exports.WEB_CHAT_ID_RE = exports.CHAT_ID_RE = void 0;
+exports.FakePaymentService = exports.SYSTEM_MARK_BY = exports.DEFAULT_BY = exports.WEB_CHAT_ID_RE = exports.CHAT_ID_RE = void 0;
 const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
 const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
 const mongoose_2 = __webpack_require__(/*! mongoose */ "mongoose");
@@ -36151,6 +36151,7 @@ exports.CHAT_ID_RE = /^-?\d{3,20}$/;
 const MAX_REASON = 300;
 const MAX_BY = 60;
 exports.DEFAULT_BY = 'tg-chats';
+exports.SYSTEM_MARK_BY = 'system:proof-gate';
 const MAX_PROOF_IDS = 50;
 const ROW_PROJECTION = {
     chatId: 1, profile: 1, clientId: 1, payAmount: 1, highestPayAmount: 1, canReply: 1, cheatCount: 1, fakePaymentAt: 1,
@@ -36346,7 +36347,9 @@ let FakePaymentService = FakePaymentService_1 = class FakePaymentService {
                 const existing = await col.find({ webChatId: chatId }, { projection: { _id: 1, blocked: 1 } }).toArray();
                 matched = existing.length;
                 newlyMarked = existing.filter((d) => d.blocked !== true).length;
-                await col.updateMany({ webChatId: chatId }, {
+                await col.updateMany(by === exports.SYSTEM_MARK_BY
+                    ? { webChatId: chatId, $or: [{ blocked: { $ne: true } }, { blockedBy: exports.SYSTEM_MARK_BY }] }
+                    : { webChatId: chatId }, {
                     $set: {
                         blocked: true,
                         blockedBy: by,
@@ -36370,6 +36373,7 @@ let FakePaymentService = FakePaymentService_1 = class FakePaymentService {
         }
         const rows = await this.rows(chatId);
         const now = new Date();
+        const takesOver = (r) => r.fakePaymentBy !== by && by !== exports.SYSTEM_MARK_BY;
         const ops = rows.map((r) => r.fakePaymentAt == null
             ? {
                 updateOne: {
@@ -36388,7 +36392,23 @@ let FakePaymentService = FakePaymentService_1 = class FakePaymentService {
                     },
                 },
             }
-            : { updateOne: { filter: { _id: r._id }, update: { $set: { payAmount: 0, canReply: 0 } } } });
+            : {
+                updateOne: {
+                    filter: { _id: r._id },
+                    update: takesOver(r)
+                        ? {
+                            $set: {
+                                fakePaymentBy: by,
+                                fakePaymentReason: reason,
+                                ...(proofIds.length ? { fakePaymentProofIds: proofIds } : {}),
+                                payAmount: 0,
+                                canReply: 0,
+                            },
+                            $push: { fakePaymentHistory: { action: 'mark', by, reason, at: now, proofIds } },
+                        }
+                        : { $set: { payAmount: 0, canReply: 0 } },
+                },
+            });
         const newlyMarked = rows.filter((r) => r.fakePaymentAt == null).length;
         await this.writeRows(chatId, ops);
         const mongo = { rows: rows.length, newlyMarked };
@@ -36411,6 +36431,10 @@ let FakePaymentService = FakePaymentService_1 = class FakePaymentService {
             let rowsUnmarked = 0;
             if (typeof this.userDataModel.db?.collection === 'function') {
                 const col = this.userDataModel.db.collection(web_fake_1.WEB_CHAT_USERS);
+                if (by === exports.SYSTEM_MARK_BY) {
+                    const blocked = await col.find({ webChatId: chatId, blocked: true }, { projection: { _id: 1, blockedBy: 1 } }).toArray();
+                    this.refuseSystemUnmark(chatId, blocked.map((d) => d.blockedBy));
+                }
                 const res = await col.updateMany({ webChatId: chatId, blocked: true }, {
                     $set: {
                         blocked: false,
@@ -36436,6 +36460,8 @@ let FakePaymentService = FakePaymentService_1 = class FakePaymentService {
             return { chatId, marked: false, mongo, postgres };
         }
         const rows = (await this.rows(chatId)).filter((r) => r.fakePaymentAt != null);
+        if (by === exports.SYSTEM_MARK_BY)
+            this.refuseSystemUnmark(chatId, rows.map((r) => r.fakePaymentBy));
         const ops = rows.map((r) => {
             const history = [];
             if (!(r.fakePaymentHistory ?? []).some((h) => h.action === 'mark')) {
@@ -36471,6 +36497,12 @@ let FakePaymentService = FakePaymentService_1 = class FakePaymentService {
             { label: 'Payer-days given back', value: String(postgres.payerDays) },
         ]);
         return { chatId, marked: false, mongo, postgres };
+    }
+    refuseSystemUnmark(chatId, markers) {
+        if (markers.every((m) => m === exports.SYSTEM_MARK_BY))
+            return;
+        this.logger.warn(`fake-payment unmark ${FakePaymentService_1.masked(chatId)} by ${exports.SYSTEM_MARK_BY} refused: marked by an operator`);
+        throw new common_1.ConflictException({ message: 'Marked by an operator: the proof gate cannot unmark it.', chatId, reason: 'operator_mark' });
     }
     async notFake(rawChatId, body = {}) {
         const chatId = this.chatIdOrThrow(rawChatId);
