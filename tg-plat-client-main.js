@@ -66529,8 +66529,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "a1a3b1df6d2cbc0abccfaf90abd4c3ef22cf9ad4" : 0;
-    const builtAt =  true ? "2026-12-20T04:59:22.508Z" : 0;
+    const sha =  true ? "7a5ff3664a4f9a27159f75466f0fe932475217e4" : 0;
+    const builtAt =  true ? "2026-12-20T05:22:13.853Z" : 0;
     return { sha, builtAt };
 }
 
@@ -92449,6 +92449,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   MAX_WEB_CHAT_AMOUNT: () => (/* binding */ MAX_WEB_CHAT_AMOUNT),
 /* harmony export */   MAX_WEB_CHAT_IMAGE_BYTES: () => (/* binding */ MAX_WEB_CHAT_IMAGE_BYTES),
 /* harmony export */   MIN_WEB_CHAT_AMOUNT: () => (/* binding */ MIN_WEB_CHAT_AMOUNT),
+/* harmony export */   WEB_CHAT_PAYMENT_MOBILE: () => (/* binding */ WEB_CHAT_PAYMENT_MOBILE),
 /* harmony export */   WEB_CHAT_VISION_DEADLINE_MS: () => (/* binding */ WEB_CHAT_VISION_DEADLINE_MS),
 /* harmony export */   createWebChatRouter: () => (/* binding */ createWebChatRouter),
 /* harmony export */   createWebChatVerifyHandler: () => (/* binding */ createWebChatVerifyHandler),
@@ -92461,23 +92462,24 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var express__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(express__WEBPACK_IMPORTED_MODULE_0__);
 /* harmony import */ var _tg_vision__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! @tg/vision */ "../../packages/tg-vision/src/index.ts");
 /* harmony import */ var _tg_db_collections_payment_reference__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! @tg/db/collections/payment-reference */ "../../packages/tg-db/src/collections/payment-reference.ts");
-/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
-/* harmony import */ var _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! @tg/core/utils/TelegramBots.config */ "../../packages/tg-core/src/utils/TelegramBots.config.ts");
-/* harmony import */ var _data_db__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ../../data/db */ "./src/data/db.ts");
-/* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../../data/user-data-crud */ "./src/data/user-data-crud.ts");
-/* harmony import */ var _payments_fingerprint__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ../../payments/fingerprint */ "./src/payments/fingerprint.ts");
-/* harmony import */ var _payments_upi__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ../../payments/upi */ "./src/payments/upi.ts");
-/* harmony import */ var _payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ../../payments/proof-check/upi-ownership */ "./src/payments/proof-check/upi-ownership.ts");
-/* harmony import */ var _payments_proof_check__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ../../payments/proof-check */ "./src/payments/proof-check/index.ts");
-/* harmony import */ var _payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ../../payments/proof-gate/signals */ "./src/payments/proof-gate/signals.ts");
-/* harmony import */ var _payments_payment_time__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../../payments/payment-time */ "./src/payments/payment-time.ts");
-/* harmony import */ var _payments_proof_archive_recorder__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../../payments/proof-archive/recorder */ "./src/payments/proof-archive/recorder.ts");
-/* harmony import */ var _payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../../payments/proof-archive/verdict */ "./src/payments/proof-archive/verdict.ts");
-/* harmony import */ var _payments_ladder__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../../payments/ladder */ "./src/payments/ladder.ts");
-/* harmony import */ var _payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../../payments/screenshot/paid-to-us */ "./src/payments/screenshot/paid-to-us.ts");
-/* harmony import */ var _payments_screenshot_image_details__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ../../payments/screenshot/image-details */ "./src/payments/screenshot/image-details.ts");
-/* harmony import */ var _payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ../../payments/screenshot/parse-image */ "./src/payments/screenshot/parse-image.ts");
-/* harmony import */ var _payments_screenshot_screen_verdict__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ../../payments/screenshot/screen-verdict */ "./src/payments/screenshot/screen-verdict.ts");
+/* harmony import */ var _tg_analytics__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! @tg/analytics */ "../../packages/tg-analytics/src/index.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @tg/core/utils/TelegramBots.config */ "../../packages/tg-core/src/utils/TelegramBots.config.ts");
+/* harmony import */ var _data_db__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../../data/db */ "./src/data/db.ts");
+/* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ../../data/user-data-crud */ "./src/data/user-data-crud.ts");
+/* harmony import */ var _payments_fingerprint__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ../../payments/fingerprint */ "./src/payments/fingerprint.ts");
+/* harmony import */ var _payments_upi__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ../../payments/upi */ "./src/payments/upi.ts");
+/* harmony import */ var _payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ../../payments/proof-check/upi-ownership */ "./src/payments/proof-check/upi-ownership.ts");
+/* harmony import */ var _payments_proof_check__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ../../payments/proof-check */ "./src/payments/proof-check/index.ts");
+/* harmony import */ var _payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../../payments/proof-gate/signals */ "./src/payments/proof-gate/signals.ts");
+/* harmony import */ var _payments_payment_time__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../../payments/payment-time */ "./src/payments/payment-time.ts");
+/* harmony import */ var _payments_proof_archive_recorder__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../../payments/proof-archive/recorder */ "./src/payments/proof-archive/recorder.ts");
+/* harmony import */ var _payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../../payments/proof-archive/verdict */ "./src/payments/proof-archive/verdict.ts");
+/* harmony import */ var _payments_ladder__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../../payments/ladder */ "./src/payments/ladder.ts");
+/* harmony import */ var _payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ../../payments/screenshot/paid-to-us */ "./src/payments/screenshot/paid-to-us.ts");
+/* harmony import */ var _payments_screenshot_image_details__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ../../payments/screenshot/image-details */ "./src/payments/screenshot/image-details.ts");
+/* harmony import */ var _payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ../../payments/screenshot/parse-image */ "./src/payments/screenshot/parse-image.ts");
+/* harmony import */ var _payments_screenshot_screen_verdict__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! ../../payments/screenshot/screen-verdict */ "./src/payments/screenshot/screen-verdict.ts");
 
 
 
@@ -92498,13 +92500,21 @@ __webpack_require__.r(__webpack_exports__);
 
 
 
-const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_3__.Logger("tg-aut:web-chat-routes");
-const visionLogger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_3__.Logger("tg-vision:web-chat");
+
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_4__.Logger("tg-aut:web-chat-routes");
+const visionLogger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_4__.Logger("tg-vision:web-chat");
 const MAX_WEB_CHAT_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB binary
 const MIN_WEB_CHAT_AMOUNT = 30;
 const MAX_WEB_CHAT_AMOUNT = 5000;
 /** Leaves ~6 s headroom inside Express requestTimeoutMiddleware(30000). */
 const WEB_CHAT_VISION_DEADLINE_MS = 24000;
+/**
+ * payment_event.mobile of a web chat credit. A web credit counts no payer in daily_client / daily_mobile, so the fake
+ * mark and the void must take none back. With mobile NULL, fake_payment_mark / payment_void (analytics/schema.sql) would
+ * pick a Telegram daily_mobile row of the same client and take its payer; with this value they find no daily_mobile row
+ * and skip the key (payer_days_skipped / payers_taken false).
+ */
+const WEB_CHAT_PAYMENT_MOBILE = "web";
 /** 7-day window for near-hash / ask rows in paymentProofs.servedCandidates. */
 const SERVED_ASK_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const DATA_URI_IMAGE_PREFIX = /^data:image\/[a-z0-9.+-]+;base64,/i;
@@ -92522,7 +92532,7 @@ function webMsgIdOf(nowMs) {
 const defaultInFlightKeys = new Set();
 function defaultPersonaNames() {
     try {
-        const crud = _data_user_data_crud__WEBPACK_IMPORTED_MODULE_6__.UserDataDtoCrud.getInstance();
+        const crud = _data_user_data_crud__WEBPACK_IMPORTED_MODULE_7__.UserDataDtoCrud.getInstance();
         return [...crud.getOwnClientNames(), ...crud.getClientFirstNames()];
     }
     catch {
@@ -92531,16 +92541,17 @@ function defaultPersonaNames() {
 }
 function defaultDeps() {
     return {
-        getDb: () => (0,_data_db__WEBPACK_IMPORTED_MODULE_5__.getDb)(),
-        getPaymentProofs: () => (0,_data_db__WEBPACK_IMPORTED_MODULE_5__.getRepositories)()?.paymentProofs ?? null,
-        fingerprint: _payments_fingerprint__WEBPACK_IMPORTED_MODULE_7__.imageFingerprint,
+        getDb: () => (0,_data_db__WEBPACK_IMPORTED_MODULE_6__.getDb)(),
+        getPaymentProofs: () => (0,_data_db__WEBPACK_IMPORTED_MODULE_6__.getRepositories)()?.paymentProofs ?? null,
+        fingerprint: _payments_fingerprint__WEBPACK_IMPORTED_MODULE_8__.imageFingerprint,
         analyze: _tg_vision__WEBPACK_IMPORTED_MODULE_1__.analyzePaymentProof,
-        getOwnUpiIds: () => (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_9__.ownIdsFrom)(_payments_upi__WEBPACK_IMPORTED_MODULE_8__.UpiIds, (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_9__.clientUpiIds)()),
+        getOwnUpiIds: () => (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_10__.ownIdsFrom)(_payments_upi__WEBPACK_IMPORTED_MODULE_9__.UpiIds, (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_10__.clientUpiIds)()),
         getPersonaNames: defaultPersonaNames,
-        sendClientUpdatePhoto: (photo, card) => _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_4__.BotConfig.getInstance().sendPhotoCard(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_4__.ChannelCategory.CLIENT_UPDATES, photo, card),
+        sendClientUpdatePhoto: (photo, card) => _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_5__.BotConfig.getInstance().sendPhotoCard(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_5__.ChannelCategory.CLIENT_UPDATES, photo, card),
         alertsEnabled: process.env.WEB_CHAT_ALERTS_ENABLED === "true",
         inFlightKeys: defaultInFlightKeys,
         now: Date.now,
+        recordPayment: (row) => (0,_tg_analytics__WEBPACK_IMPORTED_MODULE_3__.getAnalytics)().recordPayment(row),
     };
 }
 function maskUtr(ref) {
@@ -92630,7 +92641,7 @@ function createWebChatVerifyHandler(overrides = {}) {
             const askSince = new Date(nowMs - SERVED_ASK_WINDOW_MS);
             const webChatId = webChatIdOf(webUserId);
             const webMsgId = webMsgIdOf(nowMs);
-            const proofId = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_14__.proofIdOf)(clientId, webChatId, webMsgId) ?? undefined;
+            const proofId = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_15__.proofIdOf)(clientId, webChatId, webMsgId) ?? undefined;
             const webUserIdMasked = maskUtr(webUserId);
             // 1b. Pre-Vision user block check (keyed on webUserId+clientId, never shared IP; 0 Vision calls)
             const priorUser = await webChatUsers.findOne({ webUserId, clientId }, { projection: { totalPaid: 1, watchedVideos: 1, blocked: 1, fakeAttempts: 1 } });
@@ -92677,7 +92688,7 @@ function createWebChatVerifyHandler(overrides = {}) {
                     return;
                 try {
                     const extInfo = opts.vision?.extraction;
-                    const record = new _payments_proof_archive_recorder__WEBPACK_IMPORTED_MODULE_13__.ProofRecord({
+                    const record = new _payments_proof_archive_recorder__WEBPACK_IMPORTED_MODULE_14__.ProofRecord({
                         chatId: webChatId,
                         msgId: webMsgId,
                         clientId,
@@ -92827,8 +92838,8 @@ function createWebChatVerifyHandler(overrides = {}) {
             // to" screen paid to us is a fake (4.3); status unknown needs a UTR (4.5). The web chat also refuses the model's
             // own failed / pending status (owner 2026-12-20; Telegram credits a status-unknown page with a real reference), but
             // never before the fake screen (owner 2026-12-20: a "Payment to" page with failed words stays a fraud).
-            const details = (0,_payments_screenshot_image_details__WEBPACK_IMPORTED_MODULE_17__.imageDetailsOf)(vision, nowMs);
-            const screen = (0,_payments_screenshot_screen_verdict__WEBPACK_IMPORTED_MODULE_19__.screenVerdictOf)(details, { ...(0,_payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_18__.parseImage)(details), localFailed: (0,_payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_18__.isLocalFailed)(details) });
+            const details = (0,_payments_screenshot_image_details__WEBPACK_IMPORTED_MODULE_18__.imageDetailsOf)(vision, nowMs);
+            const screen = (0,_payments_screenshot_screen_verdict__WEBPACK_IMPORTED_MODULE_20__.screenVerdictOf)(details, { ...(0,_payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_19__.parseImage)(details), localFailed: (0,_payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_19__.isLocalFailed)(details) });
             const visionNotDone = screen !== "fake_screen" && (ext.status === "failed" || ext.status === "pending");
             if (screen === "failed" || screen === "unfinished" || visionNotDone) {
                 await archiveAttempt({
@@ -92876,10 +92887,10 @@ function createWebChatVerifyHandler(overrides = {}) {
             }
             const amount = Math.round(ext.amount);
             // ONE text for every check below and the screen verdict above (image-details.ts screenTextOf; ocrText first, as Telegram).
-            const rawText = (0,_payments_screenshot_image_details__WEBPACK_IMPORTED_MODULE_17__.screenTextOf)(details);
+            const rawText = (0,_payments_screenshot_image_details__WEBPACK_IMPORTED_MODULE_18__.screenTextOf)(details);
             const personaNames = deps.getPersonaNames();
             // 4.3 Authenticity / fake-score / fabricated-text / payee check via tg-aut proof-check + proof-gate
-            const payeeResult = (0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_16__.payeeVerdict)({
+            const payeeResult = (0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_17__.payeeVerdict)({
                 text: rawText,
                 payeeName: ext.payeeName,
                 payeeUpiId: ext.payeeUpiId,
@@ -92890,8 +92901,8 @@ function createWebChatVerifyHandler(overrides = {}) {
                 personaNames,
                 upiListLoaded: ownUpiIds.length > 0,
             });
-            const payeeClass = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_14__.payeeClassOf)(payeeResult);
-            const gateDecision = (0,_payments_proof_check__WEBPACK_IMPORTED_MODULE_10__.proofCheck)({
+            const payeeClass = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_15__.payeeClassOf)(payeeResult);
+            const gateDecision = (0,_payments_proof_check__WEBPACK_IMPORTED_MODULE_11__.proofCheck)({
                 vision,
                 ctx: {
                     chatId: webChatId,
@@ -92905,7 +92916,7 @@ function createWebChatVerifyHandler(overrides = {}) {
                 ownUpiIds,
                 personaNames,
             });
-            const hardFakeReasons = (0,_payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_11__.fakeReasonsOf)({
+            const hardFakeReasons = (0,_payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_12__.fakeReasonsOf)({
                 fakeText: false,
                 details: { text: rawText, time: ext.time?.raw ?? null },
                 arrivalMs: nowMs,
@@ -93058,11 +93069,11 @@ function createWebChatVerifyHandler(overrides = {}) {
             }
             // 4.4b Receipt time check (pure payment-time helpers — no live ops alerts, never auto-blocks)
             const timeRawStr = ext.time?.raw ?? null;
-            const parsedTimeDate = timeRawStr ? (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_12__.parsePaymentTime)(timeRawStr, nowDate, rawText) : null;
-            const paymentMs = (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_12__.phonePeTxnTimeMs)(rawText)
+            const parsedTimeDate = timeRawStr ? (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_13__.parsePaymentTime)(timeRawStr, nowDate, rawText) : null;
+            const paymentMs = (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_13__.phonePeTxnTimeMs)(rawText)
                 ?? (typeof ext.time?.epochMs === "number" && Number.isFinite(ext.time.epochMs) ? ext.time.epochMs : null)
                 ?? (parsedTimeDate ? parsedTimeDate.getTime() : null);
-            if (paymentMs !== null && ((0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_12__.paymentDay)(paymentMs, nowMs) === "old" || nowMs - paymentMs > _payments_payment_time__WEBPACK_IMPORTED_MODULE_12__.REFERENCE_MAX_AGE_MS)) {
+            if (paymentMs !== null && ((0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_13__.paymentDay)(paymentMs, nowMs) === "old" || nowMs - paymentMs > _payments_payment_time__WEBPACK_IMPORTED_MODULE_13__.REFERENCE_MAX_AGE_MS)) {
                 logger.log(`[web-chat] old_receipt client=${clientId} user=${webUserIdMasked} ageMin=${Math.round((nowMs - paymentMs) / 60000)}`);
                 await archiveAttempt({
                     outcome: "old_time",
@@ -93084,13 +93095,13 @@ function createWebChatVerifyHandler(overrides = {}) {
             // 4.5 Canonical UTR / TxnID via servedRefsOf.
             // Align with tg-aut: allow first-time < SECOND_SHOW_MIN (₹30-₹99 demo) summary screens without UTR
             // (already verified OURS, not fake, not old, and image-deduped); ₹100+ and repeat payers still require a UTR.
-            const txnId = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_14__.txnIdOf)(rawText) ?? null;
+            const txnId = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_15__.txnIdOf)(rawText) ?? null;
             const refs = (0,_tg_db_collections_payment_reference__WEBPACK_IMPORTED_MODULE_2__.servedRefsOf)({ utr: ext.utr, txnId });
             // The no-UTR demo is once per user across all clients: a user who paid on any client needs a UTR. A status-unknown
             // page always needs one (Telegram: proof-gate STATUS_UNKNOWN ask).
             const allowNoUtrDemo = refs.length === 0
                 && screen !== "status_unknown"
-                && amount < _payments_ladder__WEBPACK_IMPORTED_MODULE_15__.SECOND_SHOW_MIN
+                && amount < _payments_ladder__WEBPACK_IMPORTED_MODULE_16__.SECOND_SHOW_MIN
                 && (priorUser?.totalPaid ?? 0) === 0
                 && (await webChatUsers.findOne({ webUserId, totalPaid: { $gt: 0 } }, { projection: { clientId: 1 } })) === null;
             if (refs.length === 0 && !allowNoUtrDemo) {
@@ -93179,8 +93190,8 @@ function createWebChatVerifyHandler(overrides = {}) {
             // 4.7 Determine prior demo / paid state so upfront ₹100+ payers receive demo + paid show credits
             const hasPriorDemo = Boolean((priorUser?.watchedVideos && priorUser.watchedVideos.length > 0)
                 || (typeof priorUser?.totalPaid === "number" && priorUser.totalPaid > 0));
-            const creditsToAdd = !hasPriorDemo && amount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_15__.SECOND_SHOW_MIN ? 2 : 1;
-            const servedService = amount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_15__.FULL_SHOW_MIN ? "full-show" : amount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_15__.SECOND_SHOW_MIN ? "second-show" : "demo";
+            const creditsToAdd = !hasPriorDemo && amount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_16__.SECOND_SHOW_MIN ? 2 : 1;
+            const servedService = amount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_16__.FULL_SHOW_MIN ? "full-show" : amount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_16__.SECOND_SHOW_MIN ? "second-show" : "demo";
             // 4.8 Claim in paymentProofs first so Telegram tg-aut cannot double-credit the same receipt
             if (paymentProofs?.insert && paymentProofs?.markServed) {
                 const proofKey = {
@@ -93290,6 +93301,24 @@ function createWebChatVerifyHandler(overrides = {}) {
                     replyText: "This payment has already been used.",
                 });
                 return;
+            }
+            // 4.10 Revenue ledger (Postgres payment_event), as Telegram does in user-data-crud recordPaymentAttribution.
+            // This is the one credit point: it runs only after markServed claimed the receipt and the atomic webChatUsers
+            // credit matched, and every duplicate or retry returns before here, so one credit writes one row. persona_id =
+            // the proof's profile (clientId for web chats), so CMS payment_void finds the row from the proof.
+            try {
+                deps.recordPayment({
+                    chatId: webChatId,
+                    clientId,
+                    personaId: clientId,
+                    amount: Math.floor(amount),
+                    mobile: WEB_CHAT_PAYMENT_MOBILE,
+                    source: "screenshot",
+                    proofId: proofId ?? null,
+                });
+            }
+            catch (err) {
+                logger.warn(`[web-chat] ledger write failed client=${clientId} user=${webUserIdMasked} proofId=${proofId ?? "none"}: ${err?.message ?? err}`);
             }
             const utrMasked = refs[0] ? maskUtr(refs[0]) : "none";
             const totalPaid = typeof updated.totalPaid === "number" ? updated.totalPaid : amount;
