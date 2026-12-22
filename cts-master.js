@@ -9233,8 +9233,8 @@ class TelegramManager {
     async hasPassword() {
         return authOps.hasPassword(this.ctx);
     }
-    async setAuthorizationTTL(days = 365) {
-        return authOps.setAuthorizationTTL(this.ctx, days);
+    async setAuthorizationTTL() {
+        return authOps.setAuthorizationTTL(this.ctx);
     }
     async set2fa() {
         return authOps.set2fa(this.ctx);
@@ -9272,7 +9272,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.NEW_SESSION_TEARDOWN_WAIT_MS = void 0;
+exports.NEW_SESSION_TEARDOWN_WAIT_MS = exports.AUTH_TTL_DAYS = void 0;
 exports.isOwnAuth = isOwnAuth;
 exports.removeExternalLoginSessions = removeExternalLoginSessions;
 exports.getAuths = getAuths;
@@ -9430,25 +9430,30 @@ async function hasPassword(ctx) {
         return false;
     }
 }
-async function setAuthorizationTTL(ctx, days = 365) {
+exports.AUTH_TTL_DAYS = 365;
+async function setAuthorizationTTL(ctx) {
     if (!ctx.client)
         throw new Error('Client is not initialized');
-    const authorizationTtlDays = Math.min(365, Math.max(7, Math.round(Number(days) || 365)));
+    let before = null;
     try {
         try {
             const current = await ctx.client.invoke(new telegram_1.Api.account.GetAuthorizations());
-            if (current?.authorizationTtlDays === authorizationTtlDays)
-                return true;
+            const days = Number(current?.authorizationTtlDays);
+            before = Number.isFinite(days) ? days : null;
+            if (before === exports.AUTH_TTL_DAYS)
+                return { before, outcome: 'already365' };
         }
         catch (readError) {
             ctx.logger.warn(ctx.phoneNumber, 'Could not read current authorization TTL, setting it anyway:', readError);
         }
-        const result = await ctx.client.invoke(new telegram_1.Api.account.SetAuthorizationTTL({ authorizationTtlDays }));
-        return Boolean(result ?? true);
+        const result = await ctx.client.invoke(new telegram_1.Api.account.SetAuthorizationTTL({ authorizationTtlDays: exports.AUTH_TTL_DAYS }));
+        if (result === false)
+            return { before, outcome: 'failed', error: 'SetAuthorizationTTL returned false' };
+        return { before, outcome: 'set' };
     }
     catch (error) {
-        ctx.logger.error(ctx.phoneNumber, `Error setting authorization TTL (${authorizationTtlDays}d):`, error);
-        return false;
+        ctx.logger.error(ctx.phoneNumber, `Error setting authorization TTL (${exports.AUTH_TTL_DAYS}d):`, error);
+        return { before, outcome: 'failed', error: (0, parseError_1.parseError)(error, 'SetAuthorizationTTL', false).message };
     }
 }
 async function set2fa(ctx) {
@@ -25437,6 +25442,16 @@ __decorate([
     (0, mongoose_1.Prop)({ required: false, type: Date }),
     __metadata("design:type", Date)
 ], BufferClient.prototype, "lastHealthCheckAttemptAt", void 0);
+__decorate([
+    (0, swagger_1.ApiPropertyOptional)({ description: 'Telegram inactive-session TTL (days) last seen on this account; 365 once set.' }),
+    (0, mongoose_1.Prop)({ required: false, type: Number }),
+    __metadata("design:type", Number)
+], BufferClient.prototype, "authTtlDays", void 0);
+__decorate([
+    (0, swagger_1.ApiPropertyOptional)({ description: 'When CMS last read or set the Telegram inactive-session TTL for this account.' }),
+    (0, mongoose_1.Prop)({ required: false, type: Date }),
+    __metadata("design:type", Date)
+], BufferClient.prototype, "authTtlCheckedAt", void 0);
 __decorate([
     (0, swagger_1.ApiPropertyOptional)({ description: 'Last successful connect by a join turn or a health/reconnect check (weekly reconnect order).' }),
     (0, mongoose_1.Prop)({ required: false, type: Date }),
@@ -52171,6 +52186,16 @@ __decorate([
     __metadata("design:type", Date)
 ], PromoteClient.prototype, "lastHealthCheckAttemptAt", void 0);
 __decorate([
+    (0, swagger_1.ApiPropertyOptional)({ description: 'Telegram inactive-session TTL (days) last seen on this account; 365 once set.' }),
+    (0, mongoose_1.Prop)({ required: false, type: Number }),
+    __metadata("design:type", Number)
+], PromoteClient.prototype, "authTtlDays", void 0);
+__decorate([
+    (0, swagger_1.ApiPropertyOptional)({ description: 'When CMS last read or set the Telegram inactive-session TTL for this account.' }),
+    (0, mongoose_1.Prop)({ required: false, type: Date }),
+    __metadata("design:type", Date)
+], PromoteClient.prototype, "authTtlCheckedAt", void 0);
+__decorate([
     (0, swagger_1.ApiPropertyOptional)({ description: 'Last successful connect by a join turn or a health/reconnect check (weekly reconnect order).' }),
     (0, mongoose_1.Prop)({ required: false, type: Date }),
     __metadata("design:type", Date)
@@ -55480,6 +55505,54 @@ function accountHealthCollectionOf(model) {
 
 /***/ },
 
+/***/ "./src/components/shared/auth-ttl.ts"
+/*!*******************************************!*\
+  !*** ./src/components/shared/auth-ttl.ts ***!
+  \*******************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.AUTH_TTL_RECHECK_MS = void 0;
+exports.authTtlFresh = authTtlFresh;
+exports.authTtlLine = authTtlLine;
+exports.applyAuthTtl = applyAuthTtl;
+const auth_operations_1 = __webpack_require__(/*! ../Telegram/manager/auth-operations */ "./src/components/Telegram/manager/auth-operations.ts");
+exports.AUTH_TTL_RECHECK_MS = 30 * 24 * 60 * 60 * 1000;
+function authTtlFresh(doc, now = Date.now()) {
+    const fields = (doc ?? {});
+    if (Number(fields.authTtlDays) !== auth_operations_1.AUTH_TTL_DAYS)
+        return false;
+    const raw = fields.authTtlCheckedAt;
+    const checked = raw instanceof Date ? raw.getTime() : typeof raw === 'string' ? Date.parse(raw) : NaN;
+    return Number.isFinite(checked) && now - checked < exports.AUTH_TTL_RECHECK_MS;
+}
+const maskLast4 = (mobile) => `****${String(mobile ?? '').slice(-4)}`;
+const cleanError = (text) => text.split('\n')[0].replace(/\d{7,}/g, '#').slice(0, 160);
+function authTtlLine(mobile, result) {
+    const error = result.error ? ` error=${cleanError(result.error)}` : '';
+    return `[auth-ttl] mobile=${maskLast4(mobile)} before=${result.before ?? 'unknown'} outcome=${result.outcome}${error}`;
+}
+async function applyAuthTtl(manager, mobile, logger) {
+    let result;
+    try {
+        result = await manager.setAuthorizationTTL();
+    }
+    catch (error) {
+        result = { before: null, outcome: 'failed', error: error instanceof Error ? error.message : String(error) };
+    }
+    const line = authTtlLine(mobile, result);
+    if (result.outcome === 'failed')
+        logger.warn(line);
+    else
+        logger.log(line);
+    const authTtlDays = result.outcome === 'failed' ? result.before ?? undefined : auth_operations_1.AUTH_TTL_DAYS;
+    return { ...(authTtlDays !== undefined ? { authTtlDays } : {}), authTtlCheckedAt: new Date() };
+}
+
+
+/***/ },
+
 /***/ "./src/components/shared/base-client.service.ts"
 /*!******************************************************!*\
   !*** ./src/components/shared/base-client.service.ts ***!
@@ -55576,6 +55649,7 @@ const session_retire_guard_1 = __webpack_require__(/*! ./session-retire-guard */
 const cms_pool_lease_1 = __webpack_require__(/*! ./cms-pool-lease */ "./src/components/shared/cms-pool-lease.ts");
 const auth_operations_1 = __webpack_require__(/*! ../Telegram/manager/auth-operations */ "./src/components/Telegram/manager/auth-operations.ts");
 const telegram_logger_1 = __webpack_require__(/*! ../Telegram/utils/telegram-logger */ "./src/components/Telegram/utils/telegram-logger.ts");
+const auth_ttl_1 = __webpack_require__(/*! ./auth-ttl */ "./src/components/shared/auth-ttl.ts");
 const channel_supply_1 = __webpack_require__(/*! ./channel-supply */ "./src/components/shared/channel-supply.ts");
 exports.NEW_LOGIN_SESSION = 'cms:new-login';
 const FOREIGN_2FA_REASON = 'foreign_2fa: Foreign 2FA password, not ours. Account unrecoverable if session dies';
@@ -57408,6 +57482,8 @@ class BaseClientService {
                 organicActivityAt: new Date(),
             });
             this.logger.debug(`Health check passed for ${(0, monitor_util_1.maskMobile)(mobile)}`);
+            if (poolSession && telegramClient && !(0, auth_ttl_1.authTtlFresh)(poolDoc))
+                await this.storeAuthTtl(mobile, await (0, auth_ttl_1.applyAuthTtl)(telegramClient, mobile, this.logger));
             if (poolSession && telegramClient?.client)
                 await this.ensureBackupOnPoolClient(mobile, poolSession, telegramClient.client, opts.backupBudget);
             await (0, Helpers_1.sleep)(5000);
@@ -57433,6 +57509,14 @@ class BaseClientService {
             if (!skipUnregister)
                 await connection_manager_1.connectionManager.unregisterClient(mobile);
             await this.endPoolLease(lease?.lease, !connection_manager_1.connectionManager.takeTeardownFailure?.(mobile), mobile);
+        }
+    }
+    async storeAuthTtl(mobile, fields) {
+        try {
+            await this.update(mobile, fields);
+        }
+        catch (error) {
+            this.logger.warn(`[auth-ttl] store failed mobile=${(0, monitor_util_1.maskMobile)(mobile)}: ${(0, parseError_1.parseError)(error, 'AuthTtlStore', false).message.split('\n')[0].slice(0, 120)}`);
         }
     }
     async ensureBackupOnPoolClient(mobile, poolSession, poolClient, budget) {
@@ -57618,7 +57702,9 @@ class BaseClientService {
         try {
             await (0, organic_activity_1.performOrganicActivity)(telegramClient, 'medium');
             await telegramClient.updatePrivacyforDeletedAccount();
+            const ttlFields = (0, auth_ttl_1.authTtlFresh)(doc) ? {} : await (0, auth_ttl_1.applyAuthTtl)(telegramClient, doc.mobile, this.logger);
             await this.update(doc.mobile, {
+                ...ttlFields,
                 privacyUpdatedAt: new Date(),
                 lastUpdateAttempt: new Date(),
                 failedUpdateAttempts: 0,
@@ -66594,6 +66680,16 @@ __decorate([
     __metadata("design:type", Date)
 ], User.prototype, "maintenanceRetryAt", void 0);
 __decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Telegram inactive-session TTL (days) last seen on this account; 365 once set', required: false }),
+    (0, mongoose_1.Prop)({ required: false, type: Number }),
+    __metadata("design:type", Number)
+], User.prototype, "authTtlDays", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'When CMS last read or set the Telegram inactive-session TTL for this account', required: false }),
+    (0, mongoose_1.Prop)({ required: false, type: Date }),
+    __metadata("design:type", Date)
+], User.prototype, "authTtlCheckedAt", void 0);
+__decorate([
     (0, swagger_1.ApiProperty)({ description: 'Call statistics', required: false }),
     (0, mongoose_1.Prop)({
         type: mongoose_2.default.Schema.Types.Mixed,
@@ -67824,6 +67920,7 @@ let UsersService = UsersService_1 = class UsersService {
             'sessionConfirmedAt',
             'maintenanceAt',
             'maintenanceRetryAt',
+            'authTtlCheckedAt',
         ]);
         const RANGE_OPS = new Set(['$gte', '$lte', '$gt', '$lt', '$eq', '$ne']);
         const toDate = (v) => {
@@ -71596,6 +71693,7 @@ const utils_1 = __webpack_require__(/*! ../../utils */ "./src/utils/index.ts");
 const channel_live_facts_1 = __webpack_require__(/*! ../../utils/telegram-utils/channel-live-facts */ "./src/utils/telegram-utils/channel-live-facts.ts");
 const channel_eligibility_1 = __webpack_require__(/*! ./channel-eligibility */ "./src/control-plane/maintenance/channel-eligibility.ts");
 const session_retire_guard_1 = __webpack_require__(/*! ../../components/shared/session-retire-guard */ "./src/components/shared/session-retire-guard.ts");
+const auth_ttl_1 = __webpack_require__(/*! ../../components/shared/auth-ttl */ "./src/components/shared/auth-ttl.ts");
 const client_channels_service_1 = __webpack_require__(/*! ../../components/client-channels/client-channels.service */ "./src/components/client-channels/client-channels.service.ts");
 const client_channel_create_1 = __webpack_require__(/*! ../../components/client-channels/client-channel-create */ "./src/components/client-channels/client-channel-create.ts");
 const client_channel_engage_outcome_1 = __webpack_require__(/*! ../../components/client-channels/client-channel-engage-outcome */ "./src/components/client-channels/client-channel-engage-outcome.ts");
@@ -71837,6 +71935,7 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
             ]);
             const lastActive = foreignLastActive ??
                 (user.lastActive ? undefined : new Date().toISOString().split('T')[0]);
+            const ttlFields = (0, auth_ttl_1.authTtlFresh)(user) ? {} : await (0, auth_ttl_1.applyAuthTtl)(manager, user.mobile, this.logger);
             await this.usersService.updateByFilter({ tgId: user.tgId }, {
                 ...(contacts && 'contacts' in contacts && Array.isArray(contacts.contacts) ? { contacts: contacts.contacts.length } : {}),
                 ...(calls ? { calls } : {}),
@@ -71864,21 +71963,13 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
                 maintenanceAt: new Date(),
                 maintenanceFailures: 0,
                 maintenanceRetryAt: null,
+                ...ttlFields,
             });
             try {
                 await manager.setOnlineStatus();
             }
             catch (statusError) {
                 this.logger.warn(`Online status update failed for ${user.mobile}: ${(0, utils_1.parseError)(statusError, 'UpdateStatus', false).message}`);
-            }
-            const createdMs = user.createdAt ? new Date(user.createdAt).getTime() : NaN;
-            if (Number.isFinite(createdMs) && Date.now() - createdMs >= 30 * 24 * 60 * 60 * 1000) {
-                try {
-                    await manager.setAuthorizationTTL(365);
-                }
-                catch (ttlError) {
-                    this.logger.warn(`Authorization TTL update failed for ${user.mobile}: ${(0, utils_1.parseError)(ttlError, 'SetAuthorizationTTL', false).message}`);
-                }
             }
             const dialogs = dialogCounts?.recentDialogs ?? await optionalStats('getDialogs', () => (0, stats_retry_1.retryStatsRequest)(() => manager.getDialogs({ limit: 5 })));
             await this.persistDiscoveredChannels(dialogs ?? []);
