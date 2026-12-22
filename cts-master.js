@@ -71731,8 +71731,6 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
         weekAgo.setDate(weekAgo.getDate() - 7);
         const monthAgo = new Date(now);
         monthAgo.setDate(monthAgo.getDate() - 30);
-        const twoMonthsAgo = new Date(now);
-        twoMonthsAgo.setDate(twoMonthsAgo.getDate() - 60);
         const [bufferClients, promoteClients] = await Promise.all([
             this.bufferClientService.findAll(),
             this.promoteClientService.findAll(),
@@ -71766,11 +71764,7 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
                     maintenanceAt: { $exists: false },
                 },
                 { createdAt: { $gt: monthAgo }, updatedAt: { $lt: weekAgo } },
-                {
-                    createdAt: { $lte: monthAgo, $gt: twoMonthsAgo },
-                    updatedAt: { $lt: monthAgo },
-                },
-                { createdAt: { $lte: twoMonthsAgo }, updatedAt: { $lt: twoMonthsAgo } },
+                { createdAt: { $lte: monthAgo }, updatedAt: { $lt: monthAgo } },
             ],
             maintenanceRetryAt: { $not: { $gt: now } },
             maintenanceFailures: { $not: { $gte: MAX_MAINTENANCE_FAILURES } },
