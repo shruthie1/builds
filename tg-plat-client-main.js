@@ -30059,6 +30059,120 @@ async function claimAccountDeadNotice(mobile, reason) {
 
 /***/ },
 
+/***/ "../../packages/tg-core/src/telegram-utils/auth-ttl.ts"
+/*!*************************************************************!*\
+  !*** ../../packages/tg-core/src/telegram-utils/auth-ttl.ts ***!
+  \*************************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   AUTH_TTL_DAYS: () => (/* binding */ AUTH_TTL_DAYS),
+/* harmony export */   AUTH_TTL_MAX_DELAY_MS: () => (/* binding */ AUTH_TTL_MAX_DELAY_MS),
+/* harmony export */   AUTH_TTL_MIN_DELAY_MS: () => (/* binding */ AUTH_TTL_MIN_DELAY_MS),
+/* harmony export */   ensureAuthTtl365: () => (/* binding */ ensureAuthTtl365),
+/* harmony export */   resetAuthTtlScheduleForTest: () => (/* binding */ resetAuthTtlScheduleForTest),
+/* harmony export */   scheduleAuthTtlOncePerBoot: () => (/* binding */ scheduleAuthTtlOncePerBoot)
+/* harmony export */ });
+/* harmony import */ var telegram__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! telegram */ "telegram");
+/* harmony import */ var telegram__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(telegram__WEBPACK_IMPORTED_MODULE_0__);
+/* harmony import */ var _utils_logger__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+// Owner 2026-12-23 (item C): pool accounts keep their sessions for 365 idle days. The process that already holds the
+// pool session sets the account's authorization TTL itself, so no new connection is made to a pool session.
+// GetAuthorizations and SetAuthorizationTTL are account-settings calls on the existing session: no login, no
+// other session is touched. A failure is logged and dropped: no retry, no swap, no permanent-failure handling.
+
+
+// Context "auth-ttl" prints each line as "[auth-ttl] mobile=****1234 before=<n> outcome=...".
+const logger = new _utils_logger__WEBPACK_IMPORTED_MODULE_1__.Logger("auth-ttl");
+const AUTH_TTL_DAYS = 365;
+/** Random delay after a healthy connect, so a boot with many mobiles spreads these calls out. */
+const AUTH_TTL_MIN_DELAY_MS = 60 * 1000;
+const AUTH_TTL_MAX_DELAY_MS = 10 * 60 * 1000;
+function maskTail(mobile) {
+    const digits = String(mobile ?? "");
+    return `****${digits.slice(-4)}`;
+}
+function errorText(error) {
+    if (error && typeof error === "object") {
+        const e = error;
+        if (typeof e.errorMessage === "string" && e.errorMessage)
+            return e.errorMessage;
+        if (typeof e.message === "string" && e.message)
+            return e.message;
+    }
+    return String(error);
+}
+function logResult(mobile, result) {
+    const line = `mobile=${maskTail(mobile)} before=${result.before ?? "-"} outcome=${result.outcome}`;
+    if (result.outcome === "failed")
+        logger.warn(`${line} err=${result.error ?? "-"}`);
+    else
+        logger.info(line);
+}
+/** Set the account's authorization TTL to 365 days when it is not already. Never throws. */
+async function ensureAuthTtl365(client, mobile) {
+    let before = null;
+    let result;
+    try {
+        const auths = (await client.invoke(new telegram__WEBPACK_IMPORTED_MODULE_0__.Api.account.GetAuthorizations()));
+        before = typeof auths?.authorizationTtlDays === "number" ? auths.authorizationTtlDays : null;
+        if (before === AUTH_TTL_DAYS) {
+            result = { outcome: "already365", before };
+        }
+        else {
+            await client.invoke(new telegram__WEBPACK_IMPORTED_MODULE_0__.Api.account.SetAuthorizationTTL({ authorizationTtlDays: AUTH_TTL_DAYS }));
+            result = { outcome: "set", before };
+        }
+    }
+    catch (error) {
+        result = { outcome: "failed", before, error: errorText(error) };
+    }
+    logResult(mobile, result);
+    return result;
+}
+/** Mobiles that have a check pending or done in this process. */
+const scheduled = new Set();
+/**
+ * Run ensureAuthTtl365 once per mobile per process boot, AUTH_TTL_MIN..MAX_DELAY_MS after the call. Call it after
+ * every healthy connect: only the first call per mobile schedules. `getClient` is read when the timer fires and
+ * returns the mobile's current connected client, or null when there is none; then the slot is freed so the next
+ * healthy connect schedules again. Returns true when this call scheduled a check.
+ */
+function scheduleAuthTtlOncePerBoot(mobile, getClient, random = Math.random) {
+    if (!mobile || scheduled.has(mobile))
+        return false;
+    scheduled.add(mobile);
+    const delayMs = AUTH_TTL_MIN_DELAY_MS + Math.floor(random() * (AUTH_TTL_MAX_DELAY_MS - AUTH_TTL_MIN_DELAY_MS));
+    const timer = setTimeout(() => {
+        let client = null;
+        try {
+            client = getClient();
+        }
+        catch {
+            client = null;
+        }
+        if (!client) {
+            scheduled.delete(mobile);
+            logger.info(`mobile=${maskTail(mobile)} no connected client; waiting for the next connect`);
+            return;
+        }
+        void ensureAuthTtl365(client, mobile).catch(() => undefined);
+    }, delayMs);
+    timer.unref?.();
+    return true;
+}
+/** Tests: clear the per-boot slots; `taken` mobiles count as already scheduled (no timer). */
+function resetAuthTtlScheduleForTest(taken = []) {
+    scheduled.clear();
+    for (const mobile of taken)
+        scheduled.add(mobile);
+}
+
+
+/***/ },
+
 /***/ "../../packages/tg-core/src/telegram-utils/channel-live-facts.ts"
 /*!***********************************************************************!*\
   !*** ../../packages/tg-core/src/telegram-utils/channel-live-facts.ts ***!
@@ -66534,8 +66648,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "5bfc2f12e2776257433a8d0e1256c685b7d70483" : 0;
-    const builtAt =  true ? "2026-12-22T19:17:26.392Z" : 0;
+    const sha =  true ? "a983c892c46a33aa2cfafccb25ec2b1b51d32111" : 0;
+    const builtAt =  true ? "2026-12-22T20:42:13.300Z" : 0;
     return { sha, builtAt };
 }
 
@@ -137197,19 +137311,20 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! @tg/core/account-lease */ "../../packages/tg-core/src/account-lease/index.ts");
 /* harmony import */ var _entity_cache__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! ./entity-cache */ "./src/telegram/entity-cache.ts");
 /* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
-/* harmony import */ var _tg_core_utils_fetchWithTimeout__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(/*! @tg/core/utils/fetchWithTimeout */ "../../packages/tg-core/src/utils/fetchWithTimeout.ts");
-/* harmony import */ var _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__ = __webpack_require__(/*! @tg/core/utils/TelegramBots.config */ "../../packages/tg-core/src/utils/TelegramBots.config.ts");
-/* harmony import */ var _conversation_respond_to_msgs__WEBPACK_IMPORTED_MODULE_24__ = __webpack_require__(/*! ../conversation/respond-to-msgs */ "./src/conversation/respond-to-msgs.ts");
-/* harmony import */ var _index__WEBPACK_IMPORTED_MODULE_25__ = __webpack_require__(/*! ../index */ "./src/index.ts");
-/* harmony import */ var _handlers_outhandler__WEBPACK_IMPORTED_MODULE_26__ = __webpack_require__(/*! ../handlers/outhandler */ "./src/handlers/outhandler.ts");
-/* harmony import */ var _permanent_failure__WEBPACK_IMPORTED_MODULE_27__ = __webpack_require__(/*! ./permanent-failure */ "./src/telegram/permanent-failure/index.ts");
-/* harmony import */ var _tg_core_telegram_utils_isPermanentError__WEBPACK_IMPORTED_MODULE_28__ = __webpack_require__(/*! @tg/core/telegram-utils/isPermanentError */ "../../packages/tg-core/src/telegram-utils/isPermanentError.ts");
-/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_29__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
-/* harmony import */ var _tg_persona_persona_verifier__WEBPACK_IMPORTED_MODULE_30__ = __webpack_require__(/*! @tg/persona/persona-verifier */ "../../packages/tg-persona/src/persona-verifier.ts");
-/* harmony import */ var _tg_persona_persona_timestamps__WEBPACK_IMPORTED_MODULE_31__ = __webpack_require__(/*! @tg/persona/persona-timestamps */ "../../packages/tg-persona/src/persona-timestamps.ts");
-/* harmony import */ var _config_runtime_config__WEBPACK_IMPORTED_MODULE_32__ = __webpack_require__(/*! ../config/runtime-config */ "./src/config/runtime-config.ts");
-/* harmony import */ var _tg_core_utils_apiKey__WEBPACK_IMPORTED_MODULE_33__ = __webpack_require__(/*! @tg/core/utils/apiKey */ "../../packages/tg-core/src/utils/apiKey.ts");
-/* harmony import */ var _shared_deadline__WEBPACK_IMPORTED_MODULE_34__ = __webpack_require__(/*! ../shared/deadline */ "./src/shared/deadline.ts");
+/* harmony import */ var _tg_core_telegram_utils_auth_ttl__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(/*! @tg/core/telegram-utils/auth-ttl */ "../../packages/tg-core/src/telegram-utils/auth-ttl.ts");
+/* harmony import */ var _tg_core_utils_fetchWithTimeout__WEBPACK_IMPORTED_MODULE_23__ = __webpack_require__(/*! @tg/core/utils/fetchWithTimeout */ "../../packages/tg-core/src/utils/fetchWithTimeout.ts");
+/* harmony import */ var _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_24__ = __webpack_require__(/*! @tg/core/utils/TelegramBots.config */ "../../packages/tg-core/src/utils/TelegramBots.config.ts");
+/* harmony import */ var _conversation_respond_to_msgs__WEBPACK_IMPORTED_MODULE_25__ = __webpack_require__(/*! ../conversation/respond-to-msgs */ "./src/conversation/respond-to-msgs.ts");
+/* harmony import */ var _index__WEBPACK_IMPORTED_MODULE_26__ = __webpack_require__(/*! ../index */ "./src/index.ts");
+/* harmony import */ var _handlers_outhandler__WEBPACK_IMPORTED_MODULE_27__ = __webpack_require__(/*! ../handlers/outhandler */ "./src/handlers/outhandler.ts");
+/* harmony import */ var _permanent_failure__WEBPACK_IMPORTED_MODULE_28__ = __webpack_require__(/*! ./permanent-failure */ "./src/telegram/permanent-failure/index.ts");
+/* harmony import */ var _tg_core_telegram_utils_isPermanentError__WEBPACK_IMPORTED_MODULE_29__ = __webpack_require__(/*! @tg/core/telegram-utils/isPermanentError */ "../../packages/tg-core/src/telegram-utils/isPermanentError.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_30__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _tg_persona_persona_verifier__WEBPACK_IMPORTED_MODULE_31__ = __webpack_require__(/*! @tg/persona/persona-verifier */ "../../packages/tg-persona/src/persona-verifier.ts");
+/* harmony import */ var _tg_persona_persona_timestamps__WEBPACK_IMPORTED_MODULE_32__ = __webpack_require__(/*! @tg/persona/persona-timestamps */ "../../packages/tg-persona/src/persona-timestamps.ts");
+/* harmony import */ var _config_runtime_config__WEBPACK_IMPORTED_MODULE_33__ = __webpack_require__(/*! ../config/runtime-config */ "./src/config/runtime-config.ts");
+/* harmony import */ var _tg_core_utils_apiKey__WEBPACK_IMPORTED_MODULE_34__ = __webpack_require__(/*! @tg/core/utils/apiKey */ "../../packages/tg-core/src/utils/apiKey.ts");
+/* harmony import */ var _shared_deadline__WEBPACK_IMPORTED_MODULE_35__ = __webpack_require__(/*! ../shared/deadline */ "./src/shared/deadline.ts");
 var _a;
 
 
@@ -137247,11 +137362,12 @@ var _a;
 
 
 
+
 const require = /* createRequire() */ undefined;
-const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_29__.Logger("tg-aut:TelegramManager");
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_30__.Logger("tg-aut:TelegramManager");
 async function sendTelegramManagerNotification(category, notification, context) {
     try {
-        const sent = await _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.BotConfig.getInstance().sendMessage(category, notification);
+        const sent = await _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_24__.BotConfig.getInstance().sendMessage(category, notification);
         (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.logUnsentNotification)(sent, "TelegramManager notification returned false", context);
     }
     catch (error) {
@@ -137333,23 +137449,23 @@ async function triggerBufferProfilePhotoRefresh(client, mobile, clientId, profil
         logger.debug(`[Persona] Skipping CMS profile pic refresh for ${mobile}: assigned profile pic URLs are missing or too small`);
         return;
     }
-    logger.debug(`🧍 PERSONA photo-refresh gate | ${mobile} | photos ${(0,_tg_persona_persona_timestamps__WEBPACK_IMPORTED_MODULE_31__.formatPersonaTimestampShort)(profilePicsUpdatedAt)} | assigned ${assignedPhotoCount} | pool ${poolPhotoCount}`);
+    logger.debug(`🧍 PERSONA photo-refresh gate | ${mobile} | photos ${(0,_tg_persona_persona_timestamps__WEBPACK_IMPORTED_MODULE_32__.formatPersonaTimestampShort)(profilePicsUpdatedAt)} | assigned ${assignedPhotoCount} | pool ${poolPhotoCount}`);
     const currentPhotoCount = await getCurrentProfilePhotoCount(client, mobile);
     if (currentPhotoCount >= 2) {
         logger.debug(`🧍 PERSONA photo-refresh skip | ${mobile} | telegram photos ${currentPhotoCount}`);
         return;
     }
-    const tgCmsBase = (0,_config_runtime_config__WEBPACK_IMPORTED_MODULE_32__.getRuntimeConfigBaseOrNull)();
+    const tgCmsBase = (0,_config_runtime_config__WEBPACK_IMPORTED_MODULE_33__.getRuntimeConfigBaseOrNull)();
     if (!tgCmsBase) {
         logger.warn(`[Persona] Cannot trigger CMS profile pic refresh for ${mobile}: no CMS base URL configured`);
         return;
     }
     logger.info(`🧍 PERSONA photo-refresh trigger | ${clientId} | ${mobile} | telegram ${currentPhotoCount} | pool ${poolPhotoCount}`);
-    const response = await (0,_tg_core_utils_fetchWithTimeout__WEBPACK_IMPORTED_MODULE_22__.fetchWithTimeout)(`${tgCmsBase}/bufferclients/profile-pics/refresh/${encodeURIComponent(mobile)}`, {
+    const response = await (0,_tg_core_utils_fetchWithTimeout__WEBPACK_IMPORTED_MODULE_23__.fetchWithTimeout)(`${tgCmsBase}/bufferclients/profile-pics/refresh/${encodeURIComponent(mobile)}`, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
-            'x-api-key': (0,_tg_core_utils_apiKey__WEBPACK_IMPORTED_MODULE_33__.getApiKey)(),
+            'x-api-key': (0,_tg_core_utils_apiKey__WEBPACK_IMPORTED_MODULE_34__.getApiKey)(),
         },
         data: {},
         timeout: 15000,
@@ -137433,7 +137549,7 @@ class TelegramManager {
                     .finally(() => { _a.pendingConnect = null; });
             }
             try {
-                await (0,_shared_deadline__WEBPACK_IMPORTED_MODULE_34__.settleWithin)(_a.pendingConnect, _a.CONNECT_DEADLINE_MS, `[${mobile}] Telegram connect`);
+                await (0,_shared_deadline__WEBPACK_IMPORTED_MODULE_35__.settleWithin)(_a.pendingConnect, _a.CONNECT_DEADLINE_MS, `[${mobile}] Telegram connect`);
             }
             catch (error) {
                 logger.error(`[${mobile}] Failed to reconnect:`, error);
@@ -137642,7 +137758,7 @@ class TelegramManager {
                 instanceId: this.mobile,
                 instanceName: this.clientId,
                 store: _data_db__WEBPACK_IMPORTED_MODULE_17__.channelsStore,
-                onAccountError: (error) => (0,_permanent_failure__WEBPACK_IMPORTED_MODULE_27__.startNewUserProcess)(error, `Reactions:${this.clientId}`),
+                onAccountError: (error) => (0,_permanent_failure__WEBPACK_IMPORTED_MODULE_28__.startNewUserProcess)(error, `Reactions:${this.clientId}`),
                 onTelegramRuntimeFailure: async () => { await _a.recoverRuntime(this.mobile); },
                 // Per-mobile daily reaction analytics (best-effort). tg-aut previously left
                 // reaction counters empty. Mirrors promote-clients: record
@@ -137833,8 +137949,8 @@ class TelegramManager {
                         instanceId: this.clientId,
                         instanceName: this.mobile,
                         callbacks: {
-                            onIsPermanentError: (errorDetails) => (0,_tg_core_telegram_utils_isPermanentError__WEBPACK_IMPORTED_MODULE_28__["default"])(errorDetails),
-                            onPermanentFailure: (error) => (0,_permanent_failure__WEBPACK_IMPORTED_MODULE_27__.handlePermanentTelegramFailure)(error, `DialogManager:${this.clientId}`),
+                            onIsPermanentError: (errorDetails) => (0,_tg_core_telegram_utils_isPermanentError__WEBPACK_IMPORTED_MODULE_29__["default"])(errorDetails),
+                            onPermanentFailure: (error) => (0,_permanent_failure__WEBPACK_IMPORTED_MODULE_28__.handlePermanentTelegramFailure)(error, `DialogManager:${this.clientId}`),
                         },
                     });
                     await this.dialogManager.initialize();
@@ -137882,8 +137998,8 @@ class TelegramManager {
                             const activeMobile = me?.phone || this.mobile;
                             const bufferDoc = await db.getBufferClientDoc(activeMobile);
                             if (bufferDoc) {
-                                logger.debug(`🧍 PERSONA buffer-doc | ${this.clientId} | ${bufferDoc.mobile} | first ${!!bufferDoc.assignedFirstName} | last ${!!bufferDoc.assignedLastName} | bio ${!!bufferDoc.assignedBio} | pics ${bufferDoc.assignedProfilePics?.length || 0} | nameBio ${(0,_tg_persona_persona_timestamps__WEBPACK_IMPORTED_MODULE_31__.formatPersonaTimestampShort)(bufferDoc.nameBioUpdatedAt)} | privacy ${(0,_tg_persona_persona_timestamps__WEBPACK_IMPORTED_MODULE_31__.formatPersonaTimestampShort)(bufferDoc.privacyUpdatedAt)} | photos ${(0,_tg_persona_persona_timestamps__WEBPACK_IMPORTED_MODULE_31__.formatPersonaTimestampShort)(bufferDoc.profilePicsUpdatedAt)}`);
-                                const result = await (0,_tg_persona_persona_verifier__WEBPACK_IMPORTED_MODULE_30__.verifyAndCorrectPersona)(this.client, bufferDoc.mobile, pool, {
+                                logger.debug(`🧍 PERSONA buffer-doc | ${this.clientId} | ${bufferDoc.mobile} | first ${!!bufferDoc.assignedFirstName} | last ${!!bufferDoc.assignedLastName} | bio ${!!bufferDoc.assignedBio} | pics ${bufferDoc.assignedProfilePics?.length || 0} | nameBio ${(0,_tg_persona_persona_timestamps__WEBPACK_IMPORTED_MODULE_32__.formatPersonaTimestampShort)(bufferDoc.nameBioUpdatedAt)} | privacy ${(0,_tg_persona_persona_timestamps__WEBPACK_IMPORTED_MODULE_32__.formatPersonaTimestampShort)(bufferDoc.privacyUpdatedAt)} | photos ${(0,_tg_persona_persona_timestamps__WEBPACK_IMPORTED_MODULE_32__.formatPersonaTimestampShort)(bufferDoc.profilePicsUpdatedAt)}`);
+                                const result = await (0,_tg_persona_persona_verifier__WEBPACK_IMPORTED_MODULE_31__.verifyAndCorrectPersona)(this.client, bufferDoc.mobile, pool, {
                                     mobile: bufferDoc.mobile,
                                     assignedFirstName: bufferDoc.assignedFirstName || null,
                                     assignedLastName: bufferDoc.assignedLastName || null,
@@ -137959,8 +138075,8 @@ class TelegramManager {
                 // Phone from Telegram is normally our own mobile, so it's redundant — only surface
                 // it when it actually differs (a mismatch is worth seeing).
                 const connectedPhone = me?.phone && me.phone !== this.mobile ? me.phone : null;
-                await sendTelegramManagerNotification(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.ChannelCategory.CLIENT_UPDATES, {
-                    severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.NotificationSeverity.SUCCESS,
+                await sendTelegramManagerNotification(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_24__.ChannelCategory.CLIENT_UPDATES, {
+                    severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_24__.NotificationSeverity.SUCCESS,
                     title: "TG connected",
                     fields: [
                         { label: "Mobile", value: this.mobile },
@@ -137977,12 +138093,19 @@ class TelegramManager {
                     this.registerHandler((event) => this.callManager.handlePhoneCallEvent(event), undefined);
                     this.handlersRegistered = true;
                 }
-                void Promise.resolve((0,_conversation_respond_to_msgs__WEBPACK_IMPORTED_MODULE_24__.replier)()).catch((error) => {
+                void Promise.resolve((0,_conversation_respond_to_msgs__WEBPACK_IMPORTED_MODULE_25__.replier)()).catch((error) => {
                     (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(error, "TelegramManager.replierStartup");
                 });
                 this.started = true;
+                // Owner 2026-12-23: 365-day session TTL on the main, once per boot, 1-10 min after a healthy start.
+                // Fire-and-forget; a failure is only logged (no retry, no swap, no permanent-failure handling).
+                const ttlMobile = this.mobile;
+                (0,_tg_core_telegram_utils_auth_ttl__WEBPACK_IMPORTED_MODULE_22__.scheduleAuthTtlOncePerBoot)(ttlMobile, () => {
+                    const inst = _a.activeInstances.get(ttlMobile);
+                    return inst && !inst.destroyed && inst.client?.connected ? inst.client : null;
+                });
                 const setupClient = this.client;
-                void (0,_index__WEBPACK_IMPORTED_MODULE_25__.initSetup)(setupClient).catch((error) => {
+                void (0,_index__WEBPACK_IMPORTED_MODULE_26__.initSetup)(setupClient).catch((error) => {
                     (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(error, "TelegramManager.initSetup", false);
                 });
             }
@@ -138012,9 +138135,9 @@ class TelegramManager {
                 // Check original error first, then side-effect error (e.g. FROZEN_METHOD_INVALID
                 // from SetPrivacy reveals the account is frozen even when the original error was
                 // a non-permanent PEER_ID_INVALID from SendMessage)
-                const handled = await (0,_permanent_failure__WEBPACK_IMPORTED_MODULE_27__.handlePermanentTelegramFailure)(error, `TelegramManager.startTg:${this.clientId}`);
+                const handled = await (0,_permanent_failure__WEBPACK_IMPORTED_MODULE_28__.handlePermanentTelegramFailure)(error, `TelegramManager.startTg:${this.clientId}`);
                 if (!handled && sideEffectError) {
-                    await (0,_permanent_failure__WEBPACK_IMPORTED_MODULE_27__.handlePermanentTelegramFailure)(sideEffectError, `TelegramManager.startTg:${this.clientId}:side-effect`);
+                    await (0,_permanent_failure__WEBPACK_IMPORTED_MODULE_28__.handlePermanentTelegramFailure)(sideEffectError, `TelegramManager.startTg:${this.clientId}:side-effect`);
                 }
                 throw error; // surface to callers if needed
             }
@@ -138065,10 +138188,10 @@ class TelegramManager {
         this.eventHandlers.push([filter, handler]);
     }
     async handleIncoming(event) {
-        return _index__WEBPACK_IMPORTED_MODULE_25__.handleEvents.call(this, event);
+        return _index__WEBPACK_IMPORTED_MODULE_26__.handleEvents.call(this, event);
     }
     async handleOutgoing(event) {
-        return _handlers_outhandler__WEBPACK_IMPORTED_MODULE_26__.OutEventPrint.call(this, event);
+        return _handlers_outhandler__WEBPACK_IMPORTED_MODULE_27__.OutEventPrint.call(this, event);
     }
     /**
      * Public teardown. Idempotent and race-safe. `final` (shutdown only): see deleteInstance.
@@ -138263,7 +138386,7 @@ class TelegramManager {
         }
         catch (error) {
             (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_21__.parseError)(error, `${this.mobile}: Error during client cleanup`);
-            await (0,_permanent_failure__WEBPACK_IMPORTED_MODULE_27__.startNewUserProcess)(error);
+            await (0,_permanent_failure__WEBPACK_IMPORTED_MODULE_28__.startNewUserProcess)(error);
         }
     }
 }
@@ -138284,9 +138407,9 @@ TelegramManager.liveLeases = (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_
     resolveStore: () => (0,_data_db__WEBPACK_IMPORTED_MODULE_17__.getRepositories)()?.accountLeases,
     logger,
     // LIVE_OVERRIDE: this process took the lease from ANOTHER live client (not a dead pid on this host).
-    alert: (event) => sendTelegramManagerNotification(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.ChannelCategory.ACCOUNT_NOTIFICATIONS, {
+    alert: (event) => sendTelegramManagerNotification(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_24__.ChannelCategory.ACCOUNT_NOTIFICATIONS, {
         title: "Live lease override",
-        severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.NotificationSeverity.WARNING,
+        severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_24__.NotificationSeverity.WARNING,
         fields: [
             { label: "Mobile", value: event.mobile },
             { label: "Step", value: event.where },
