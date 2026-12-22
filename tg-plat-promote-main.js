@@ -38040,7 +38040,8 @@ function isRealPaymentReference(raw) {
     if (typeof raw !== 'string')
         return false;
     const u = raw.replace(/[\s\-.:]/g, '').toUpperCase();
-    if (/^\d{12}$/.test(u) || /^\d{18}$/.test(u) || /^T?\d{20,22}$/.test(u))
+    // PhonePe ids: T + 22 only (audit 2026-12-22, decide.ts isPhonePeTxnId); bare 20-22 digits unchanged.
+    if (/^\d{12}$/.test(u) || /^\d{18}$/.test(u) || /^T\d{22}$/.test(u) || /^\d{20,22}$/.test(u))
         return true;
     return /^[A-Z0-9]{12,35}$/.test(u) && /[A-Z]/.test(u) && /\d/.test(u) && !/^T\d+$/.test(u);
 }
@@ -55715,8 +55716,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "e9cbb5c4c65feb1fe3fbd1475f498d3ac5d3cd38" : 0;
-    const builtAt =  true ? "2026-12-20T17:35:56.063Z" : 0;
+    const sha =  true ? "b2256b862147123d42609c65cc4b21461bb32ddd" : 0;
+    const builtAt =  true ? "2026-12-22T18:11:21.494Z" : 0;
     return { sha, builtAt };
 }
 
