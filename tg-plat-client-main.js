@@ -44691,7 +44691,8 @@ function isRealPaymentReference(raw) {
     if (typeof raw !== 'string')
         return false;
     const u = raw.replace(/[\s\-.:]/g, '').toUpperCase();
-    if (/^\d{12}$/.test(u) || /^\d{18}$/.test(u) || /^T?\d{20,22}$/.test(u))
+    // PhonePe ids: T + 22 only (audit 2026-12-22, decide.ts isPhonePeTxnId); bare 20-22 digits unchanged.
+    if (/^\d{12}$/.test(u) || /^\d{18}$/.test(u) || /^T\d{22}$/.test(u) || /^\d{20,22}$/.test(u))
         return true;
     return /^[A-Z0-9]{12,35}$/.test(u) && /[A-Z]/.test(u) && /\d/.test(u) && !/^T\d+$/.test(u);
 }
@@ -66533,8 +66534,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "e9cbb5c4c65feb1fe3fbd1475f498d3ac5d3cd38" : 0;
-    const builtAt =  true ? "2026-12-20T17:35:53.538Z" : 0;
+    const sha =  true ? "b2256b862147123d42609c65cc4b21461bb32ddd" : 0;
+    const builtAt =  true ? "2026-12-22T18:11:22.159Z" : 0;
     return { sha, builtAt };
 }
 
@@ -92496,15 +92497,17 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ../../payments/proof-check/upi-ownership */ "./src/payments/proof-check/upi-ownership.ts");
 /* harmony import */ var _payments_proof_check__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../../payments/proof-check */ "./src/payments/proof-check/index.ts");
 /* harmony import */ var _payments_proof_gate_flow__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../../payments/proof-gate/flow */ "./src/payments/proof-gate/flow.ts");
-/* harmony import */ var _payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../../payments/proof-gate/signals */ "./src/payments/proof-gate/signals.ts");
-/* harmony import */ var _payments_payment_time__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../../payments/payment-time */ "./src/payments/payment-time.ts");
-/* harmony import */ var _payments_proof_archive_recorder__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../../payments/proof-archive/recorder */ "./src/payments/proof-archive/recorder.ts");
-/* harmony import */ var _payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ../../payments/proof-archive/verdict */ "./src/payments/proof-archive/verdict.ts");
-/* harmony import */ var _payments_ladder__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ../../payments/ladder */ "./src/payments/ladder.ts");
-/* harmony import */ var _payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ../../payments/screenshot/paid-to-us */ "./src/payments/screenshot/paid-to-us.ts");
-/* harmony import */ var _payments_screenshot_image_details__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! ../../payments/screenshot/image-details */ "./src/payments/screenshot/image-details.ts");
-/* harmony import */ var _payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(/*! ../../payments/screenshot/parse-image */ "./src/payments/screenshot/parse-image.ts");
-/* harmony import */ var _payments_screenshot_screen_verdict__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(/*! ../../payments/screenshot/screen-verdict */ "./src/payments/screenshot/screen-verdict.ts");
+/* harmony import */ var _payments_proof_gate_decide__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../../payments/proof-gate/decide */ "./src/payments/proof-gate/decide.ts");
+/* harmony import */ var _payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../../payments/proof-gate/signals */ "./src/payments/proof-gate/signals.ts");
+/* harmony import */ var _payments_payment_time__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../../payments/payment-time */ "./src/payments/payment-time.ts");
+/* harmony import */ var _payments_proof_archive_recorder__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ../../payments/proof-archive/recorder */ "./src/payments/proof-archive/recorder.ts");
+/* harmony import */ var _payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ../../payments/proof-archive/verdict */ "./src/payments/proof-archive/verdict.ts");
+/* harmony import */ var _payments_ladder__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ../../payments/ladder */ "./src/payments/ladder.ts");
+/* harmony import */ var _payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! ../../payments/screenshot/paid-to-us */ "./src/payments/screenshot/paid-to-us.ts");
+/* harmony import */ var _payments_screenshot_image_details__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(/*! ../../payments/screenshot/image-details */ "./src/payments/screenshot/image-details.ts");
+/* harmony import */ var _payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(/*! ../../payments/screenshot/parse-image */ "./src/payments/screenshot/parse-image.ts");
+/* harmony import */ var _payments_screenshot_screen_verdict__WEBPACK_IMPORTED_MODULE_23__ = __webpack_require__(/*! ../../payments/screenshot/screen-verdict */ "./src/payments/screenshot/screen-verdict.ts");
+
 
 
 
@@ -92669,7 +92672,7 @@ function createWebChatVerifyHandler(overrides = {}) {
             const askSince = new Date(nowMs - SERVED_ASK_WINDOW_MS);
             const webChatId = webChatIdOf(webUserId);
             const webMsgId = webMsgIdOf(nowMs);
-            const proofId = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_17__.proofIdOf)(clientId, webChatId, webMsgId) ?? undefined;
+            const proofId = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_18__.proofIdOf)(clientId, webChatId, webMsgId) ?? undefined;
             const webUserIdMasked = maskUtr(webUserId);
             // 1b. Pre-Vision user block check (keyed on webUserId+clientId, never shared IP; 0 Vision calls)
             const priorUser = await webChatUsers.findOne({ webUserId, clientId }, { projection: { totalPaid: 1, watchedVideos: 1, blocked: 1, fakeAttempts: 1 } });
@@ -92716,7 +92719,7 @@ function createWebChatVerifyHandler(overrides = {}) {
                     return;
                 try {
                     const extInfo = opts.vision?.extraction;
-                    const record = new _payments_proof_archive_recorder__WEBPACK_IMPORTED_MODULE_16__.ProofRecord({
+                    const record = new _payments_proof_archive_recorder__WEBPACK_IMPORTED_MODULE_17__.ProofRecord({
                         chatId: webChatId,
                         msgId: webMsgId,
                         clientId,
@@ -92866,8 +92869,8 @@ function createWebChatVerifyHandler(overrides = {}) {
             // to" screen paid to us is a fake (4.3); status unknown needs a UTR (4.5). The web chat also refuses the model's
             // own failed / pending status (owner 2026-12-20; Telegram credits a status-unknown page with a real reference), but
             // never before the fake screen (owner 2026-12-20: a "Payment to" page with failed words stays a fraud).
-            const details = (0,_payments_screenshot_image_details__WEBPACK_IMPORTED_MODULE_20__.imageDetailsOf)(vision, nowMs);
-            const screen = (0,_payments_screenshot_screen_verdict__WEBPACK_IMPORTED_MODULE_22__.screenVerdictOf)(details, { ...(0,_payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_21__.parseImage)(details), localFailed: (0,_payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_21__.isLocalFailed)(details) });
+            const details = (0,_payments_screenshot_image_details__WEBPACK_IMPORTED_MODULE_21__.imageDetailsOf)(vision, nowMs);
+            const screen = (0,_payments_screenshot_screen_verdict__WEBPACK_IMPORTED_MODULE_23__.screenVerdictOf)(details, { ...(0,_payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_22__.parseImage)(details), localFailed: (0,_payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_22__.isLocalFailed)(details) });
             const visionNotDone = screen !== "fake_screen" && (ext.status === "failed" || ext.status === "pending");
             if (screen === "failed" || screen === "unfinished" || visionNotDone) {
                 await archiveAttempt({
@@ -92915,10 +92918,10 @@ function createWebChatVerifyHandler(overrides = {}) {
             }
             const amount = Math.round(ext.amount);
             // ONE text for every check below and the screen verdict above (image-details.ts screenTextOf; ocrText first, as Telegram).
-            const rawText = (0,_payments_screenshot_image_details__WEBPACK_IMPORTED_MODULE_20__.screenTextOf)(details);
+            const rawText = (0,_payments_screenshot_image_details__WEBPACK_IMPORTED_MODULE_21__.screenTextOf)(details);
             const personaNames = deps.getPersonaNames();
             // 4.3 Authenticity / fake-score / fabricated-text / payee check via tg-aut proof-check + proof-gate
-            const payeeResult = (0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_19__.payeeVerdict)({
+            const payeeResult = (0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_20__.payeeVerdict)({
                 text: rawText,
                 payeeName: ext.payeeName,
                 payeeUpiId: ext.payeeUpiId,
@@ -92929,7 +92932,7 @@ function createWebChatVerifyHandler(overrides = {}) {
                 personaNames,
                 upiListLoaded: ownUpiIds.length > 0,
             });
-            const payeeClass = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_17__.payeeClassOf)(payeeResult);
+            const payeeClass = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_18__.payeeClassOf)(payeeResult);
             const gateDecision = (0,_payments_proof_check__WEBPACK_IMPORTED_MODULE_12__.proofCheck)({
                 vision,
                 ctx: {
@@ -92944,7 +92947,7 @@ function createWebChatVerifyHandler(overrides = {}) {
                 ownUpiIds,
                 personaNames,
             });
-            const hardFakeReasons = (0,_payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_14__.fakeReasonsOf)({
+            const hardFakeReasons = (0,_payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_15__.fakeReasonsOf)({
                 fakeText: false,
                 details: { text: rawText, time: ext.time?.raw ?? null },
                 arrivalMs: nowMs,
@@ -92963,7 +92966,12 @@ function createWebChatVerifyHandler(overrides = {}) {
                 || payeeResult.verdict === "TAMPERED"
                 || hardFakeReasons.length > 0
                 || screenFakeReasons.length > 0;
+            // A PhonePe id with the wrong digit count (real ones are T + 22) is a doubt, never proof (2026-12-22): Telegram
+            // holds it for the details page; web chat has no hold, so it gets the neutral refusal, never counted or marked.
+            const wrongLengthTxnId = (0,_payments_proof_gate_decide__WEBPACK_IMPORTED_MODULE_14__.phonePeTxnIdWrongLength)(ext.utr) || (0,_payments_proof_gate_decide__WEBPACK_IMPORTED_MODULE_14__.phonePeTxnIdWrongLength)((0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_18__.txnIdOf)(rawText));
+            const doubtReasons = wrongLengthTxnId ? ["IMPOSSIBLE_REFERENCE"] : [];
             const isSuspectedFake = isConclusiveFake
+                || wrongLengthTxnId
                 || gateDecision.decision === "BLOCK"
                 || nonPayeeGateAsk
                 || ext.authenticity?.verdict === "fake"
@@ -92974,6 +92982,7 @@ function createWebChatVerifyHandler(overrides = {}) {
                     ...hardFakeReasons,
                     ...screenFakeReasons,
                     ...payeeResult.reasons,
+                    ...doubtReasons,
                 ]));
                 logger.warn(`[web-chat] fake_suspected client=${clientId} user=${webUserIdMasked} conclusive=${isConclusiveFake} payee=${payeeResult.verdict} reasons=${allReasons.join(",")}`);
                 // Fair auto-block: NEVER auto-block on a single uncertain or model-only detection or shared IP.
@@ -93108,11 +93117,11 @@ function createWebChatVerifyHandler(overrides = {}) {
             }
             // 4.4b Receipt time check (pure payment-time helpers — no live ops alerts, never auto-blocks)
             const timeRawStr = ext.time?.raw ?? null;
-            const parsedTimeDate = timeRawStr ? (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_15__.parsePaymentTime)(timeRawStr, nowDate, rawText) : null;
-            const paymentMs = (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_15__.phonePeTxnTimeMs)(rawText)
+            const parsedTimeDate = timeRawStr ? (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_16__.parsePaymentTime)(timeRawStr, nowDate, rawText) : null;
+            const paymentMs = (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_16__.phonePeTxnTimeMs)(rawText)
                 ?? (typeof ext.time?.epochMs === "number" && Number.isFinite(ext.time.epochMs) ? ext.time.epochMs : null)
                 ?? (parsedTimeDate ? parsedTimeDate.getTime() : null);
-            if (paymentMs !== null && ((0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_15__.paymentDay)(paymentMs, nowMs) === "old" || nowMs - paymentMs > _payments_payment_time__WEBPACK_IMPORTED_MODULE_15__.REFERENCE_MAX_AGE_MS)) {
+            if (paymentMs !== null && ((0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_16__.paymentDay)(paymentMs, nowMs) === "old" || nowMs - paymentMs > _payments_payment_time__WEBPACK_IMPORTED_MODULE_16__.REFERENCE_MAX_AGE_MS)) {
                 logger.log(`[web-chat] old_receipt client=${clientId} user=${webUserIdMasked} ageMin=${Math.round((nowMs - paymentMs) / 60000)}`);
                 await archiveAttempt({
                     outcome: "old_time",
@@ -93134,13 +93143,13 @@ function createWebChatVerifyHandler(overrides = {}) {
             // 4.5 Canonical UTR / TxnID via servedRefsOf.
             // Align with tg-aut: allow first-time < SECOND_SHOW_MIN (₹30-₹99 demo) summary screens without UTR
             // (already verified OURS, not fake, not old, and image-deduped); ₹100+ and repeat payers still require a UTR.
-            const txnId = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_17__.txnIdOf)(rawText) ?? null;
+            const txnId = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_18__.txnIdOf)(rawText) ?? null;
             const refs = (0,_tg_db_collections_payment_reference__WEBPACK_IMPORTED_MODULE_2__.servedRefsOf)({ utr: ext.utr, txnId });
             // The no-UTR demo is once per user across all clients: a user who paid on any client needs a UTR. A status-unknown
             // page always needs one (Telegram: proof-gate STATUS_UNKNOWN ask).
             const allowNoUtrDemo = refs.length === 0
                 && screen !== "status_unknown"
-                && amount < _payments_ladder__WEBPACK_IMPORTED_MODULE_18__.SECOND_SHOW_MIN
+                && amount < _payments_ladder__WEBPACK_IMPORTED_MODULE_19__.SECOND_SHOW_MIN
                 && (priorUser?.totalPaid ?? 0) === 0
                 && (await webChatUsers.findOne({ webUserId, totalPaid: { $gt: 0 } }, { projection: { clientId: 1 } })) === null;
             if (refs.length === 0 && !allowNoUtrDemo) {
@@ -93229,8 +93238,8 @@ function createWebChatVerifyHandler(overrides = {}) {
             // 4.7 Determine prior demo / paid state so upfront ₹100+ payers receive demo + paid show credits
             const hasPriorDemo = Boolean((priorUser?.watchedVideos && priorUser.watchedVideos.length > 0)
                 || (typeof priorUser?.totalPaid === "number" && priorUser.totalPaid > 0));
-            const creditsToAdd = !hasPriorDemo && amount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_18__.SECOND_SHOW_MIN ? 2 : 1;
-            const servedService = amount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_18__.FULL_SHOW_MIN ? "full-show" : amount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_18__.SECOND_SHOW_MIN ? "second-show" : "demo";
+            const creditsToAdd = !hasPriorDemo && amount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_19__.SECOND_SHOW_MIN ? 2 : 1;
+            const servedService = amount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_19__.FULL_SHOW_MIN ? "full-show" : amount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_19__.SECOND_SHOW_MIN ? "second-show" : "demo";
             // 4.8 Claim in paymentProofs first so Telegram tg-aut cannot double-credit the same receipt
             if (paymentProofs?.insert && paymentProofs?.markServed) {
                 const proofKey = {
@@ -110414,6 +110423,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   parsePaymentTime: () => (/* binding */ parsePaymentTime),
 /* harmony export */   parseRawPaymentTime: () => (/* binding */ parseRawPaymentTime),
 /* harmony export */   paymentDay: () => (/* binding */ paymentDay),
+/* harmony export */   phonePeTxnStampMs: () => (/* binding */ phonePeTxnStampMs),
 /* harmony export */   phonePeTxnTimeMs: () => (/* binding */ phonePeTxnTimeMs),
 /* harmony export */   timezoneLeadMin: () => (/* binding */ timezoneLeadMin),
 /* harmony export */   withoutProofStore: () => (/* binding */ withoutProofStore),
@@ -110513,16 +110523,30 @@ function paymentDay(paymentMs, arrivalMs) {
         return "today";
     return day === today - 1 && arrivalMs - paymentMs <= YESTERDAY_GRACE_MS ? "today" : "old";
 }
-const PHONEPE_TXN_ID = /\bt\s?(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})\d{8,10}\b/i;
+// T + 22 digits only (audit 2026-12-22): a wrong digit count is a misread or an edit (the proof gate holds it for the
+// details page, outcome.ts IMPOSSIBLE_REFERENCE), never the payment time that decides "old payment".
+const PHONEPE_TXN_ID = /\bt\s?(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})\d{10}\b/i;
 /**
- * The payment moment encoded in a PhonePe transaction id ("T" + YYMMDDhhmmss IST + 8-10 digits). Live 2026-10-13:
+ * The payment moment encoded in a PhonePe transaction id ("T" + YYMMDDhhmmss IST + 10 digits). Live 2026-10-13:
  * shruthi2 8872981660 sent ₹50/₹100/₹150 receipts with no readable time whose ids all said 7 Sep
  * (t260907105901..., t260907115008..., t260907110612...); divya2's genuine 12 Oct 02:57 receipt carried
  * t261012025657... Null when absent or not a valid date. PhonePe's server stamps it in IST whatever the phone's clock
  * or time zone says, so it is the machine time the time check (isRecentValidPayment) and the proof gate trust.
  */
 function phonePeTxnTimeMs(text) {
-    const m = PHONEPE_TXN_ID.exec(String(text ?? ""));
+    return txnStampMs(PHONEPE_TXN_ID.exec(String(text ?? "")));
+}
+/** Any PhonePe-shaped id, T + 20-24 digits, including a wrong digit count (an OCR digit lost or doubled in the tail). */
+const PHONEPE_TXN_ID_ANY_LENGTH = /\bt\s?(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})\d{8,12}\b/i;
+/**
+ * The time stamp in the first 12 digits of a PhonePe-shaped id of ANY length (T + 20-24). Only to EXCUSE a printed
+ * clock (proof-gate signals.ts amPmFlipConfirmed: the AM/PM flip), never to refuse: a wrong-length id is a doubt
+ * (held for the details page), so it never decides "old payment" (phonePeTxnTimeMs reads T + 22 only). Review 2026-12-22 F1.
+ */
+function phonePeTxnStampMs(text) {
+    return txnStampMs(PHONEPE_TXN_ID_ANY_LENGTH.exec(String(text ?? "")));
+}
+function txnStampMs(m) {
     if (!m)
         return null;
     const [yy, mo, dd, hh, mi, ss] = m.slice(1, 7).map(Number);
@@ -112636,12 +112660,14 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   impossibleReferenceAskOpen: () => (/* binding */ impossibleReferenceAskOpen),
 /* harmony export */   isDifferentPicture: () => (/* binding */ isDifferentPicture),
 /* harmony export */   isImpossibleReference: () => (/* binding */ isImpossibleReference),
+/* harmony export */   isPhonePeTxnId: () => (/* binding */ isPhonePeTxnId),
 /* harmony export */   isRealReference: () => (/* binding */ isRealReference),
 /* harmony export */   minutePayeeKey: () => (/* binding */ minutePayeeKey),
 /* harmony export */   normalizePayeeName: () => (/* binding */ normalizePayeeName),
 /* harmony export */   normalizePayeeUpi: () => (/* binding */ normalizePayeeUpi),
 /* harmony export */   normalizeUtr: () => (/* binding */ normalizeUtr),
 /* harmony export */   otherPayee: () => (/* binding */ otherPayee),
+/* harmony export */   phonePeTxnIdWrongLength: () => (/* binding */ phonePeTxnIdWrongLength),
 /* harmony export */   pictureDistance: () => (/* binding */ pictureDistance),
 /* harmony export */   printedMinuteOf: () => (/* binding */ printedMinuteOf),
 /* harmony export */   referenceCutOf: () => (/* binding */ referenceCutOf),
@@ -112681,7 +112707,7 @@ const FRAUD_GRACE_MS = 15 * MINUTE_MS;
 /** An open request can be answered for this long (also after the block). */
 const ASK_ANSWER_WINDOW_MS = 24 * 60 * MINUTE_MS;
 /** old_time reasons only a real reference answers (confirmsAsk). FAKE_STREAK / CHAT_PROVEN_FAKE: chat-fakes.ts holds. */
-const NEEDS_REAL_REFERENCE_REASONS = new Set(['IMPOSSIBLE_REFERENCE', 'NO_UTR_NO_TIME_SAME_AMOUNT', 'FAKE_STREAK', 'CHAT_PROVEN_FAKE', 'NO_UTR_VELOCITY', 'NAME_ONLY_HIGH_AMOUNT', 'MODEL_DOUBT', 'COPY_ACROSS_PERSONAS', 'STATUS_UNKNOWN', 'SAME_MINUTE_OTHER_AMOUNT', 'PRINTED_BEFORE_CALL_NO_UTR', 'COPIED_REFERENCE']);
+const NEEDS_REAL_REFERENCE_REASONS = new Set(['IMPOSSIBLE_REFERENCE', 'NO_UTR_NO_TIME_SAME_AMOUNT', 'FAKE_STREAK', 'CHAT_PROVEN_FAKE', 'NO_UTR_VELOCITY', 'NAME_ONLY_HIGH_AMOUNT', 'MODEL_DOUBT', 'COPY_ACROSS_PERSONAS', 'STATUS_UNKNOWN', 'SAME_MINUTE_OTHER_AMOUNT', 'PRINTED_BEFORE_CALL_NO_UTR', 'COPIED_REFERENCE', 'CLOSE_REFERENCE', 'UTR_REUSED_UNCREDITED']);
 /** Uppercase, separators removed. Null for masked ("XXXX", "****"), too short, or no digits at all. */
 function normalizeUtr(raw) {
     if (typeof raw !== 'string')
@@ -112693,14 +112719,14 @@ function normalizeUtr(raw) {
 }
 /**
  * A transaction reference in a format real apps print (measured on the week of 2026-10-06, accepted screenshots):
- * UPI reference / RRN, 12 digits (327); Paytm transaction id, 18 digits (58); PhonePe transaction id, T + 20-22
- * digits (11); a long mixed letters+digits id, e.g. GPay (19). Edited numbers (11 / 13 digits, as on the sowmya1
+ * UPI reference / RRN, 12 digits (327); Paytm transaction id, 18 digits (58); PhonePe transaction id, T + exactly
+ * 22 digits (11; T + 20/21 is phonePeTxnIdWrongLength since 2026-12-22, bare 20-22 digits unchanged); a long mixed letters+digits id, e.g. GPay (19). Edited numbers (11 / 13 digits, as on the sowmya1
  * 1118222077 fakes) and short numbers are not.
  */
 function isRealReference(utr) {
     if (typeof utr !== 'string')
         return false;
-    if (/^\d{12}$/.test(utr) || /^\d{18}$/.test(utr) || /^T?\d{20,22}$/.test(utr))
+    if (/^\d{12}$/.test(utr) || /^\d{18}$/.test(utr) || isPhonePeTxnId(utr) || /^\d{20,22}$/.test(utr))
         return true;
     return /^[A-Z0-9]{12,35}$/.test(utr) && /[A-Z]/.test(utr) && /\d/.test(utr) && !/^T\d+$/.test(utr);
 }
@@ -112719,7 +112745,7 @@ function referenceFormat(utr) {
         return 'rrn12';
     if (/^\d{18}$/.test(utr))
         return 'num18';
-    if (/^T?\d{20,22}$/.test(utr))
+    if (isPhonePeTxnId(utr) || /^\d{20,22}$/.test(utr))
         return 'phonepeT';
     return 'mixed';
 }
@@ -112735,7 +112761,22 @@ function differentFormatSamePayment(a, b) {
  * is not called fake: the payer is asked (politely) for the details page, and only a real reference answers.
  */
 function isImpossibleReference(utr) {
-    return typeof utr === 'string' && /^(?:\d{11}|\d{13})$/.test(utr);
+    return typeof utr === 'string' && (/^(?:\d{11}|\d{13})$/.test(utr) || phonePeTxnIdWrongLength(utr));
+}
+/**
+ * A PhonePe transaction id: "T" + exactly 22 digits (YYMMDDhhmmss + 10). Every genuine PhonePe credit since October 2026
+ * (201 of 201, audit 2026-12-22) has exactly 22.
+ */
+function isPhonePeTxnId(utr) {
+    return typeof utr === 'string' && /^T\d{22}$/i.test(utr.trim());
+}
+/**
+ * A PhonePe-style id ("T" + 20-24 digits, the proof-archive txnIdOf shape) that is not exactly 22 digits (audit
+ * 2026-12-22: 0 genuine credits in 7 days). A misread digit is possible, so it is never fake: it is the details-page ask
+ * (IMPOSSIBLE_REFERENCE), which only a real reference answers.
+ */
+function phonePeTxnIdWrongLength(utr) {
+    return typeof utr === 'string' && /^T\d{20,24}$/i.test(utr.trim()) && !isPhonePeTxnId(utr);
 }
 /**
  * Two real references of the same length that differ in exactly one character: one reference misread (live L6 k shape,
@@ -113229,9 +113270,12 @@ function fraudGraceOpen(row, nowMs) {
  * This screenshot shows the same payment as a fake warning's row: the History page the warning asked for, not a second
  * fake (owner 2026-12-09: divya1 ₹350 paid to our id that was missing from /upi-ids, blocked as SECOND_FAKE when the user
  * sent the History page). Same amount and the same UTR; when either side has no UTR, the same amount, payee and printed
- * minute. A different receipt is still a second fake.
+ * minute. A different receipt is still a second fake. The very same file (sha256) is the same screenshot whatever the model
+ * reads from it this time (audit 2026-12-22: one file sent twice was blocked as SECOND_FAKE instead of the reminder).
  */
 function samePaymentAsWarning(facts, row) {
+    if (facts.sha256 && row.imageSha256 === facts.sha256)
+        return true;
     if (!sameAmount(row.amount, facts.amount))
         return false;
     const rowUtr = normalizeUtr(row.utr);
@@ -113727,7 +113771,9 @@ class PaymentFlow {
             return;
         }
         await this.io.reply(this.pick(_messages__WEBPACK_IMPORTED_MODULE_3__.ASK_FAMILY[outcome.wording]));
-        const summary = outcome.reasons[0] === 'IMPOSSIBLE_REFERENCE' ? `Reference ${f.utr} has ${f.utr?.length} digits (real ones have 12).` : outcome.ops;
+        const tId = [f.utr, f.txnId].find((r) => (0,_decide__WEBPACK_IMPORTED_MODULE_0__.phonePeTxnIdWrongLength)(r));
+        const summary = outcome.reasons[0] !== 'IMPOSSIBLE_REFERENCE' ? outcome.ops
+            : tId ? `PhonePe id ${tId} has ${tId.length - 1} digits after T (real ones have 22).` : `Reference ${f.utr} has ${f.utr?.length} digits (real ones have 12).`;
         await notify({ title: 'Asked pay page', summary });
     }
     /** CREDIT: claim it (race guard), then close what this payment answers. */
@@ -114495,6 +114541,9 @@ function proofGateFrom(getRepositories) {
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   CLOSE_REFERENCE: () => (/* binding */ CLOSE_REFERENCE),
+/* harmony export */   CLOSE_UTR_MAX_GAP: () => (/* binding */ CLOSE_UTR_MAX_GAP),
+/* harmony export */   CLOSE_UTR_MAX_PER_MINUTE: () => (/* binding */ CLOSE_UTR_MAX_PER_MINUTE),
 /* harmony export */   COPIED_REFERENCE: () => (/* binding */ COPIED_REFERENCE),
 /* harmony export */   COPY_ACROSS_PERSONAS: () => (/* binding */ COPY_ACROSS_PERSONAS),
 /* harmony export */   NAME_ONLY_HIGH_AMOUNT: () => (/* binding */ NAME_ONLY_HIGH_AMOUNT),
@@ -114503,12 +114552,16 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   NO_UTR_VELOCITY: () => (/* binding */ NO_UTR_VELOCITY),
 /* harmony export */   PRINTED_BEFORE_CALL_NO_UTR: () => (/* binding */ PRINTED_BEFORE_CALL_NO_UTR),
 /* harmony export */   SAME_MINUTE_OTHER_AMOUNT: () => (/* binding */ SAME_MINUTE_OTHER_AMOUNT),
+/* harmony export */   UNCREDITED_REUSE_MIN_AMOUNT: () => (/* binding */ UNCREDITED_REUSE_MIN_AMOUNT),
+/* harmony export */   UTR_REUSED_UNCREDITED: () => (/* binding */ UTR_REUSED_UNCREDITED),
 /* harmony export */   clockLagVouch: () => (/* binding */ clockLagVouch),
+/* harmony export */   closeReferenceRow: () => (/* binding */ closeReferenceRow),
 /* harmony export */   copiedReferenceRow: () => (/* binding */ copiedReferenceRow),
 /* harmony export */   historyVerdict: () => (/* binding */ historyVerdict),
 /* harmony export */   isNameOnlyHighAmount: () => (/* binding */ isNameOnlyHighAmount),
 /* harmony export */   noUtrVelocityHold: () => (/* binding */ noUtrVelocityHold),
-/* harmony export */   sameMinuteOtherAmount: () => (/* binding */ sameMinuteOtherAmount)
+/* harmony export */   sameMinuteOtherAmount: () => (/* binding */ sameMinuteOtherAmount),
+/* harmony export */   uncreditedUtrEdit: () => (/* binding */ uncreditedUtrEdit)
 /* harmony export */ });
 /* harmony import */ var _decide__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ./decide */ "./src/payments/proof-gate/decide.ts");
 /* harmony import */ var _resend__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ./resend */ "./src/payments/proof-gate/resend.ts");
@@ -114520,7 +114573,8 @@ __webpack_require__.r(__webpack_exports__);
  * What this user's history says about one payment screenshot: ONE pure decision over ONE read batch (gate.ts check()).
  * Order (rewrite 2026-11-14, docs/PAYMENT-SCREENSHOT-FLOW.md section 0): the same payment credited before, or held by the gate in
  * ANOTHER chat (classifyAgainstServed), then the re-send rule resend.ts, the very same held file, an open ask this
- * screenshot answers, an open ask only a real reference answers, then the post-rules holds (copied reference, chat fakes,
+ * screenshot answers, an open ask only a real reference answers, then the post-rules holds (copied reference, close or
+ * lower-read UTR (answerable), chat fakes,
  * R1, same minute other amount, R2, re-send ask) for outcome.ts to raise after the credit rules accepted, and the clock-lag fact
  * that lets a leniency accept credit (clockLagVouch).
  */
@@ -114576,6 +114630,10 @@ const COPY_LOOKBACK_MS = 7 * 24 * 60 * 60000;
 const SAME_MINUTE_OTHER_AMOUNT = 'SAME_MINUTE_OTHER_AMOUNT';
 /** A reference edited from one this chat already showed (decide.ts copiedReference; owner 2026-11-17). */
 const COPIED_REFERENCE = 'COPIED_REFERENCE';
+/** A 12-digit UTR close to an earlier one of this chat (closeReferenceRow; audit 2026-12-22). Answerable. */
+const CLOSE_REFERENCE = 'CLOSE_REFERENCE';
+/** This UTR read lower on an earlier uncredited screenshot of this chat (uncreditedUtrEdit; audit 2026-12-22). Answerable. */
+const UTR_REUSED_UNCREDITED = 'UTR_REUSED_UNCREDITED';
 const SAME_MINUTE_LOOKBACK_MS = 48 * 60 * 60000;
 /**
  * Owner option D (2026-11-15): a receipt the credit rules accepted only by their leniency (printed before our last call,
@@ -114583,7 +114641,7 @@ const SAME_MINUTE_LOOKBACK_MS = 48 * 60 * 60000;
  */
 const PRINTED_BEFORE_CALL_NO_UTR = 'PRINTED_BEFORE_CALL_NO_UTR';
 const CLOCK_LAG_MATCH_MS = 5 * 60000;
-const NO_HOLDS = { chatFake: null, noUtrVelocity: false, copy: null, resendAsk: null, sameMinute: null, copiedRef: null, lagVouch: null };
+const NO_HOLDS = { chatFake: null, noUtrVelocity: false, copy: null, resendAsk: null, sameMinute: null, copiedRef: null, answerable: null, lagVouch: null };
 function ms(v) {
     return v instanceof Date ? v.getTime() : typeof v === 'string' || typeof v === 'number' ? new Date(v).getTime() : NaN;
 }
@@ -114666,6 +114724,97 @@ function copiedReferenceRow(f, recent) {
         if (r.chatId !== f.chatId || isSelf(f, r))
             continue;
         if ((0,_decide__WEBPACK_IMPORTED_MODULE_0__.copiedReference)(f.utr, (0,_decide__WEBPACK_IMPORTED_MODULE_0__.normalizeUtr)(r.utr || r.servedUtr || null)))
+            return r;
+    }
+    return null;
+}
+/**
+ * Close UTR (audit 2026-12-22): this 12-digit UTR is within CLOSE_UTR_MAX_GAP of an earlier 12-digit UTR of this chat (any
+ * persona, credited or not) and moved less than CLOSE_UTR_MAX_PER_MINUTE per minute between them. The CLOSE_REFERENCE
+ * details-page ask, which the payer CAN answer (answerableHolds). Live 7 days to 2026-12-22 (credited pairs within 1,000):
+ * 3 trip it, all on fake-marked chats; 0 genuine.
+ */
+function closeReferenceRow(f, recent, nowMs = Date.now()) {
+    if (!(0,_decide__WEBPACK_IMPORTED_MODULE_0__.isRealReference)(f.utr))
+        return null;
+    for (const r of recent) {
+        if (r.chatId !== f.chatId || isSelf(f, r))
+            continue;
+        if (closeReference(f, r, (0,_decide__WEBPACK_IMPORTED_MODULE_0__.normalizeUtr)(r.utr || r.servedUtr || null), nowMs))
+            return r;
+    }
+    return null;
+}
+/** Close UTR: at most this far from an earlier 12-digit UTR of this chat (audit 2026-12-22). */
+const CLOSE_UTR_MAX_GAP = 1000;
+/** ...and moving fewer than this many numbers per minute between the two times: slower than any bank counter. */
+const CLOSE_UTR_MAX_PER_MINUTE = 10;
+/**
+ * Close UTR (audit 2026-12-22, 7 days: 0 genuine credits affected): two different 12-digit UTRs of this chat (any persona,
+ * any decision) at most CLOSE_UTR_MAX_GAP apart whose gap per minute between the two times is below
+ * CLOSE_UTR_MAX_PER_MINUTE. A bank's UTR counter moves far faster between two real payments, so a slow-moving near UTR
+ * is an edit of the earlier one. Times: the printed minute (factsPrintedMinute / rowPrintedMinute), else when the
+ * screenshot arrived (facts.arrivalMs / row.createdAt); the same minute counts as one minute apart. The identical UTR is
+ * the repeat / reuse rules' and the same file (a re-send of one receipt) never counts.
+ */
+function closeReference(f, r, rowRef, nowMs) {
+    if (!f.utr || !rowRef || f.utr === rowRef || !/^\d{12}$/.test(f.utr) || !/^\d{12}$/.test(rowRef))
+        return false;
+    if (f.sha256 && r.imageSha256 === f.sha256)
+        return false;
+    const gap = Number(BigInt(f.utr) - BigInt(rowRef));
+    if (Math.abs(gap) > CLOSE_UTR_MAX_GAP)
+        return false;
+    const factsMinute = (0,_decide__WEBPACK_IMPORTED_MODULE_0__.factsPrintedMinute)(f) ?? Math.floor((f.arrivalMs ?? nowMs) / 60000);
+    const created = ms(r.createdAt);
+    const rowMinute = (0,_decide__WEBPACK_IMPORTED_MODULE_0__.rowPrintedMinute)(r) ?? (Number.isFinite(created) ? Math.floor(created / 60000) : null);
+    if (rowMinute === null)
+        return false;
+    const minutes = Math.max(1, Math.abs(factsMinute - rowMinute));
+    return Math.abs(gap) / minutes < CLOSE_UTR_MAX_PER_MINUTE;
+}
+/**
+ * The answerable holds (review 2026-12-22 F3): CLOSE_REFERENCE, then UTR_REUSED_UNCREDITED. Never a fake warning: the earlier
+ * row keeps only the amount read, so a misread there (₹25 for ₹250) cannot be told from an edit here. The page that answers
+ * the hold's ask lifts it: a different picture (confirmsAsk) with a real reference that is the held screenshot's own UTR,
+ * the same amount, and (the credit rules) our payee.
+ */
+function answerableHold(f, recent, asked, nowMs) {
+    const lifted = (reason) => !!asked && (asked.ask?.reasons ?? []).includes(reason)
+        && !!f.utr && (0,_decide__WEBPACK_IMPORTED_MODULE_0__.normalizeUtr)(asked.utr) === f.utr && (0,_decide__WEBPACK_IMPORTED_MODULE_0__.sameAmount)(asked.amount, f.amount);
+    const close = lifted(CLOSE_REFERENCE) ? null : closeReferenceRow(f, recent, nowMs);
+    if (close)
+        return { reason: CLOSE_REFERENCE, row: close };
+    const lower = lifted(UTR_REUSED_UNCREDITED) ? null : uncreditedUtrEdit(f, recent, nowMs);
+    return lower ? { reason: UTR_REUSED_UNCREDITED, row: lower } : null;
+}
+/** An earlier uncredited reading below this is no evidence of an edit (a ₹1 misread of a genuine ₹50). */
+const UNCREDITED_REUSE_MIN_AMOUNT = 20;
+/**
+ * UTR from an earlier uncredited screenshot (audit 2026-12-22; 7 days: 0 genuine credits affected): an earlier row of this
+ * chat (any persona) that was NOT credited, read the same UTR at ₹20 or more, and this screenshot reads a higher amount on
+ * it: the amount may have been edited. A hold (the UTR_REUSED_UNCREDITED details-page ask, follow-up 2026-12-22), never the
+ * fake warning: the row stores only the amount read (no ₹ sign, no printed field), so a misread earlier row (₹25 read
+ * for a genuine ₹250) must not lead to the 15-min block and a CMS fake mark. The same file is heldSameFile's (one
+ * screenshot read twice), and a lower or equal amount is left to the other rules.
+ */
+function uncreditedUtrEdit(f, recent, nowMs) {
+    if (!f.utr || !(f.amount > 0))
+        return null;
+    const at = f.arrivalMs ?? nowMs;
+    for (const r of recent) {
+        if (r.chatId !== f.chatId || isSelf(f, r) || r.servedAt)
+            continue;
+        if (f.sha256 && r.imageSha256 === f.sha256)
+            continue;
+        if ((0,_decide__WEBPACK_IMPORTED_MODULE_0__.normalizeUtr)(r.utr) !== f.utr)
+            continue;
+        const created = ms(r.createdAt);
+        if (Number.isFinite(created) && created > at)
+            continue;
+        if (typeof r.amount !== 'number' || r.amount < UNCREDITED_REUSE_MIN_AMOUNT)
+            continue;
+        if (f.amount > r.amount && !(0,_decide__WEBPACK_IMPORTED_MODULE_0__.sameAmount)(r.amount, f.amount))
             return r;
     }
     return null;
@@ -114775,6 +114924,8 @@ function historyVerdict(f, rows, nowMs, ownName) {
         sameMinute: answered.has(SAME_MINUTE_OTHER_AMOUNT) ? null : sameMinuteOtherAmount(f, creditedRows, nowMs),
         // Not lifted by an answer (a forged answer edits the reference once more).
         copiedRef: copiedReferenceRow(f, recent),
+        // Lifted by the page that answers it with the held screenshot's own UTR and amount (review 2026-12-22 F3).
+        answerable: answerableHold(f, recent, asked, nowMs),
         lagVouch: clockLagVouch(f, creditedRows, nowMs),
     };
     if (asked)
@@ -114953,13 +115104,15 @@ __webpack_require__.r(__webpack_exports__);
 /** A status-unknown screenshot with no real reference: the details-page ask (only a real reference answers it). */
 const STATUS_UNKNOWN = 'STATUS_UNKNOWN';
 const OPS_SUMMARY = {
-    IMPOSSIBLE_REFERENCE: 'Reference has an impossible length (real ones have 12 digits).',
+    IMPOSSIBLE_REFERENCE: 'Reference has an impossible length (real UTRs have 12 digits, PhonePe ids T + 22).',
     FAKE_STREAK: 'FAKE_STREAK: 2+ fake screenshots since the open fake warning; the details page decides.',
     CHAT_PROVEN_FAKE: 'CHAT_PROVEN_FAKE: no UTR, and this chat sent a proven fake before; the details page decides.',
     [_history__WEBPACK_IMPORTED_MODULE_1__.NO_UTR_VELOCITY]: 'NO_UTR_VELOCITY: no UTR, and this chat\'s no-UTR credits in 24 h reach ₹300; the details page decides.',
     [_history__WEBPACK_IMPORTED_MODULE_1__.NAME_ONLY_HIGH_AMOUNT]: 'NAME_ONLY_HIGH_AMOUNT: receipt is ₹200+ with payee name only (no UPI ID); the details page decides.',
     [_history__WEBPACK_IMPORTED_MODULE_1__.SAME_MINUTE_OTHER_AMOUNT]: 'SAME_MINUTE_OTHER_AMOUNT: a payment printed in the same minute with another amount was credited on this chat in 48 h; the details page decides.',
     [_history__WEBPACK_IMPORTED_MODULE_1__.COPIED_REFERENCE]: 'COPIED_REFERENCE: the UTR is an edit of one this chat already sent (at most 9 apart, or the same last 4 with 1-2 digits changed); the details page decides.',
+    [_history__WEBPACK_IMPORTED_MODULE_1__.CLOSE_REFERENCE]: 'CLOSE_REFERENCE: the 12-digit UTR is within 1,000 of one this chat already sent, moving < 10 per minute; the details page with the same UTR and amount credits.',
+    [_history__WEBPACK_IMPORTED_MODULE_1__.UTR_REUSED_UNCREDITED]: 'UTR_REUSED_UNCREDITED: an earlier uncredited screenshot of this chat read this UTR at a lower amount; the details page with the same UTR and amount credits.',
     [_history__WEBPACK_IMPORTED_MODULE_1__.COPY_ACROSS_PERSONAS]: 'COPY_ACROSS_PERSONAS: the same amount, printed within 2 min, was credited on another persona of this chat; the details page decides.',
     [_history__WEBPACK_IMPORTED_MODULE_1__.NO_UTR_NO_TIME_SAME_AMOUNT]: 'Same amount credited in the last 48 h; nothing shows this is a new payment.',
     DETAILS_PAGE_AWAITED: 'Screenshot shows no real transaction reference; the details page is still awaited.',
@@ -114982,6 +115135,8 @@ const HOLD_WORDING = {
     [STATUS_UNKNOWN]: 'copy',
     [_history__WEBPACK_IMPORTED_MODULE_1__.SAME_MINUTE_OTHER_AMOUNT]: 'copy',
     [_history__WEBPACK_IMPORTED_MODULE_1__.COPIED_REFERENCE]: 'copy',
+    [_history__WEBPACK_IMPORTED_MODULE_1__.CLOSE_REFERENCE]: 'copy',
+    [_history__WEBPACK_IMPORTED_MODULE_1__.UTR_REUSED_UNCREDITED]: 'copy',
     [_history__WEBPACK_IMPORTED_MODULE_1__.COPY_ACROSS_PERSONAS]: 'copy',
     [_history__WEBPACK_IMPORTED_MODULE_1__.PRINTED_BEFORE_CALL_NO_UTR]: 'copy',
 };
@@ -115019,13 +115174,20 @@ function decideGate(e) {
         return { kind: 'reject', verdict: e.rules };
     const confirmed = h.kind === 'confirms' ? h.asked : null;
     // Holds after the rules accepted: fake is not proven for THIS screenshot; the details page decides.
-    if ((0,_decide__WEBPACK_IMPORTED_MODULE_0__.isImpossibleReference)(e.facts.utr))
+    // A PhonePe T-id that is not T + 22 digits, read as the UTR or printed beside it (audit 2026-12-22), is the same ask.
+    // Beside a 12-digit UTR it is answered by the page that answers an open ask with that same UTR and amount (review
+    // 2026-12-22 F4: arpitha1 105379, a genuine T + 23): a misread id on the details page too does not hold it again.
+    const answersWithSameUtr = confirmed !== null && /^\d{12}$/.test(e.facts.utr ?? '')
+        && (0,_decide__WEBPACK_IMPORTED_MODULE_0__.normalizeUtr)(confirmed.utr) === e.facts.utr && (0,_decide__WEBPACK_IMPORTED_MODULE_0__.sameAmount)(confirmed.amount, e.facts.amount);
+    if ((0,_decide__WEBPACK_IMPORTED_MODULE_0__.isImpossibleReference)(e.facts.utr) || ((0,_decide__WEBPACK_IMPORTED_MODULE_0__.phonePeTxnIdWrongLength)(e.facts.txnId) && !answersWithSameUtr))
         return holdAsk('IMPOSSIBLE_REFERENCE');
     // Copied reference (owner 2026-11-17): the UTR is an edit of one this chat sent before. Not proven fake on its own
     // (owner: ask when unproven); the details page, which only an unrelated real reference answers. Also covers the credit
     // rules' "never-credited UTR" excuse for an old printed time (screenshot/helpers.ts): that accept lands here.
     if (e.holds.copiedRef)
         return holdAsk(_history__WEBPACK_IMPORTED_MODULE_1__.COPIED_REFERENCE);
+    if (e.holds.answerable)
+        return holdAsk(e.holds.answerable.reason);
     if (e.holds.chatFake)
         return holdAsk(e.holds.chatFake);
     // Status unknown (option (a)): a real reference is the evidence the status cannot give; without one, the details
@@ -115750,10 +115912,12 @@ function printedDates(text) {
     return out;
 }
 /**
- * A T-number of PhonePe's length ("T" + 20-22 digits: YYMMDDhhmmss + 8-10), the only form phonePeTxnTimeMs reads. A
- * longer one (23+ digits, an OCR'd extra digit: arpitha1 105379, credited, genuine) or a shorter one is not judged here.
+ * A T-number of PhonePe's length ("T" + exactly 22 digits: YYMMDDhhmmss + 10; every genuine PhonePe credit since October
+ * 2026, 201 of 201, audit 2026-12-22). A longer one (23+ digits, an OCR'd extra digit: arpitha1 105379, credited, genuine)
+ * or a shorter one is not judged here: it is never a fake mark, decide.ts phonePeTxnIdWrongLength holds it for the
+ * details page.
  */
-const PHONEPE_LENGTH_T_NUMBER = /\bt\s?\d{20,22}\b/i;
+const PHONEPE_LENGTH_T_NUMBER = /\bt\s?\d{22}\b/i;
 /**
  * A Kotak / Kotak811 "Kotak txn ID": "K811T" + the payment's Unix time in seconds (10 digits) + 20 hex digits
  * ("K811T1793889466057ae3e84d5344bcb800" = 05 Nov 2026 20:07:46 IST, printed "08:07 pm"). OCR may read the 1s as I.
@@ -116008,8 +116172,8 @@ function txnIdDateReasons(text, opts = {}) {
     }
     return [];
 }
-/** The PhonePe T-id's digits (T + 20-22 digits, the PHONEPE_LENGTH_T_NUMBER shape). */
-const PHONEPE_T_DIGITS = /\bt\s?(\d{20,22})\b/i;
+/** The PhonePe T-id's digits (T + 22 digits, the PHONEPE_LENGTH_T_NUMBER shape; another length is held, not judged). */
+const PHONEPE_T_DIGITS = /\bt\s?(\d{22})\b/i;
 /** TXN_ID_SEQUENTIAL: a T-id ending in this many or more consecutive ascending digits. */
 const TXN_ID_ASCENDING_TAIL = 6;
 /**
@@ -116071,7 +116235,9 @@ function istParts(ms) {
 function amPmFlipConfirmed(readMs, arrivalMs, text) {
     const flippedMs = readMs - TWELVE_HOURS_MS;
     if (TXN_T_NUMBER.test(String(text ?? ''))) {
-        const txnMs = (0,_payment_time__WEBPACK_IMPORTED_MODULE_0__.phonePeTxnTimeMs)(text);
+        // The id's time stamp at any PhonePe length (review 2026-12-22 F1): a digit lost in the tail (T + 21) leaves the
+        // stamp intact, and it only excuses here; a wrong-length id never refuses (phonePeTxnTimeMs, T + 22 only).
+        const txnMs = (0,_payment_time__WEBPACK_IMPORTED_MODULE_0__.phonePeTxnTimeMs)(text) ?? (0,_payment_time__WEBPACK_IMPORTED_MODULE_0__.phonePeTxnStampMs)(text);
         return txnMs !== null && (0,_payment_time__WEBPACK_IMPORTED_MODULE_0__.paymentDay)(txnMs, arrivalMs) !== 'future' && Math.abs(flippedMs - txnMs) <= _payment_time__WEBPACK_IMPORTED_MODULE_0__.RESEND_WINDOW_MS;
     }
     const amPmMs = (0,_payment_time__WEBPACK_IMPORTED_MODULE_0__.correctAmPmAhead)(readMs, arrivalMs);
@@ -116082,8 +116248,9 @@ function amPmFlipConfirmed(readMs, arrivalMs, text) {
  * other fake signals. "Future" is the same-day rule's (paymentDay, payment-time.ts): more than FUTURE_LEAD_MS (3 h) ahead.
  * Up to 3 h ahead is a phone clock ahead of IST (Nepal .. Singapore) or running fast, also when its date already reads
  * tomorrow just after midnight; a date edited to tomorrow is more than 3 h ahead at any other hour.
- *  - FUTURE_DATE: the date is after the arrival's IST day. Not when the text prints dates and none is the one read
- *    (the model misread the day: nidhi1 2026-10-20 "21st Oct 26" read as 26 Oct).
+ *  - FUTURE_DATE: the date is after the arrival's IST day and the text prints that date. Not when the text prints no
+ *    date (the day is the model's guess; audit 2026-12-22), nor when it prints dates and none is the one read (the model
+ *    misread the day: nidhi1 2026-10-20 "21st Oct 26" read as 26 Oct).
  *  - FUTURE_TIME: same day, later clock. Not when the AM/PM is not printed with that clock and the other half of the
  *    day is not in the future: the earlier reading is taken (a genuine payer is never called fake on an AM/PM misread).
  *    Not either when the clock is the 12 h AM/PM flip of the payment (amPmFlipConfirmed: by the PhonePe T-number when
@@ -116107,8 +116274,9 @@ function futurePaymentTimeReasons(details, arrivalMs) {
     const text = String(details.text ?? '').replace(/\s+/g, ' ');
     const read = istParts(readMs);
     if (read.day > istParts(arrivalMs).day) {
-        const dates = printedDates(text);
-        return dates.length > 0 && !dates.some((p) => p.d === read.d && p.mo === read.mo) ? [] : ['FUTURE_DATE'];
+        // Only a printed date that is the day read: with no date in the text the day came from the model alone (audit
+        // 2026-12-22: dateless receipts marked FUTURE_DATE on the model's guess), and none matching is a misread.
+        return printedDates(text).some((p) => p.d === read.d && p.mo === read.mo) ? ['FUTURE_DATE'] : [];
     }
     const otherHalfMs = readMs + (read.h >= 12 ? -TWELVE_HOURS_MS : TWELVE_HOURS_MS);
     if ((0,_payment_time__WEBPACK_IMPORTED_MODULE_0__.paymentDay)(otherHalfMs, arrivalMs) !== 'future' && !clockPrintedAs(text, read.h, read.mi))
@@ -116865,10 +117033,26 @@ function showsOursApartFromPayeeUpi(e, ownUpiIds) {
     const others = ownUpiIds.filter((id) => typeof id === 'string' && !related(id));
     return e.upiTokens.some((token) => !related(token) && isOurUpiIdToken(token, others)) || showsOurUpiId(e.textNoUpi, others);
 }
-/** "laxmi" in the payee name, the note or the text outside UPI ids; inside a stranger's UPI id only, it is not ours (owner 2026-10-22). */
+/**
+ * "laxmi" in the payee's fields: the payee name, the note, the "Paid to" line and the text outside UPI ids, never the
+ * payer's half (owner rule 2 reads targeted receipt fields; audit 2026-12-22: a payer named "...Laxmi" paying our banking
+ * name and UPI id was marked fake). The payer line ("From: ...", "Paid by ...") and the payer name as read are dropped.
+ * Inside a stranger's UPI id only, it is not ours (owner 2026-10-22).
+ */
 function showsLaxmi(e) {
-    const t = `${e.payeeName} ${e.note.replace(/[a-z0-9][a-z0-9._-]*@[a-z][a-z0-9.]*/gi, ' ')} ${e.textNoUpi}`.toLowerCase().replace(/dhan\s*laxmi/g, '');
-    return t.includes('laxmi');
+    const has = (s) => s.toLowerCase().replace(/dhan\s*laxmi/g, '').includes('laxmi');
+    if (has(`${e.payeeName} ${e.toLine}`))
+        return true;
+    // The rest of the receipt (note + text without UPI ids and the payer line). The payer's name is dropped only where a
+    // payer label prints it ("From: Sri Laxmi Narayana"), never anywhere else: a payer read as "Laxmi" must not wipe the
+    // payee's "To Ravva Laxmi" (review 2026-12-22).
+    let rest = (0,_receipt_entities__WEBPACK_IMPORTED_MODULE_1__.personaSearchText)(e).toLowerCase().replace(/\s+/g, ' ');
+    const payer = e.payerName.toLowerCase().replace(/[a-z0-9][a-z0-9._-]*@[a-z][a-z0-9.]*/gi, ' ').replace(/\s+/g, ' ').trim();
+    if (payer.length >= 3) {
+        const name = payer.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+');
+        rest = rest.replace(new RegExp(`\\b(?:from|paid by|debited from|sent by)\\s*:?\\s*${name}`, 'g'), ' ');
+    }
+    return has(rest);
 }
 /**
  * Rule 1: a persona printed AS THE PAYEE (payee name or the "Paid to" line) without one of our banking names. A persona in
