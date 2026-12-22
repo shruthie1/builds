@@ -66534,8 +66534,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "b2256b862147123d42609c65cc4b21461bb32ddd" : 0;
-    const builtAt =  true ? "2026-12-22T18:11:22.159Z" : 0;
+    const sha =  true ? "5bfc2f12e2776257433a8d0e1256c685b7d70483" : 0;
+    const builtAt =  true ? "2026-12-22T19:17:26.392Z" : 0;
     return { sha, builtAt };
 }
 
@@ -93017,8 +93017,9 @@ function createWebChatVerifyHandler(overrides = {}) {
                             totalPaid: 0,
                             highestPaid: 0,
                             callCredits: 0,
-                            paidUtrs: [],
-                            paidImageHashes: [],
+                            // No paidUtrs / paidImageHashes here (2026-12-23): both have UNIQUE sparse indexes, and a sparse index
+                            // still indexes an empty array, so a second doc with [] fails E11000 and the fake sender is never
+                            // blocked. The credit's $addToSet creates them.
                             watchedVideos: [],
                             createdAt: nowDate,
                         },
