@@ -68909,11 +68909,11 @@ __decorate([
     __metadata("design:type", String)
 ], WebChatUser.prototype, "linkedMobile", void 0);
 __decorate([
-    (0, mongoose_1.Prop)({ type: [String], default: [] }),
+    (0, mongoose_1.Prop)({ type: [String], default: undefined }),
     __metadata("design:type", Array)
 ], WebChatUser.prototype, "paidUtrs", void 0);
 __decorate([
-    (0, mongoose_1.Prop)({ type: [String], default: [] }),
+    (0, mongoose_1.Prop)({ type: [String], default: undefined }),
     __metadata("design:type", Array)
 ], WebChatUser.prototype, "paidImageHashes", void 0);
 __decorate([
@@ -69150,8 +69150,6 @@ let WebChatService = class WebChatService {
             totalPaid: 0,
             highestPaid: 0,
             callCredits: 0,
-            paidUtrs: [],
-            paidImageHashes: [],
         };
         if (typeof dto.stage === 'string' && dto.stage.trim()) {
             setFields.stage = dto.stage.trim();
@@ -69235,8 +69233,6 @@ let WebChatService = class WebChatService {
                 totalPaid: 0,
                 highestPaid: 0,
                 callCredits: 0,
-                paidUtrs: [],
-                paidImageHashes: [],
                 watchedVideos: [],
             },
             $push: {
