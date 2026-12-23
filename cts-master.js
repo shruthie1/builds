@@ -9272,7 +9272,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.NEW_SESSION_TEARDOWN_WAIT_MS = exports.AUTH_TTL_DAYS = void 0;
+exports.NEW_SESSION_TEARDOWN_WAIT_MS = exports.AUTH_TTL_MIN_SESSION_AGE_MS = exports.AUTH_TTL_DAYS = void 0;
 exports.isOwnAuth = isOwnAuth;
 exports.removeExternalLoginSessions = removeExternalLoginSessions;
 exports.getAuths = getAuths;
@@ -9431,6 +9431,8 @@ async function hasPassword(ctx) {
     }
 }
 exports.AUTH_TTL_DAYS = 365;
+exports.AUTH_TTL_MIN_SESSION_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const FRESH_ERROR = 'FRESH_RESET_AUTHORISATION_FORBIDDEN';
 async function setAuthorizationTTL(ctx) {
     if (!ctx.client)
         throw new Error('Client is not initialized');
@@ -9442,6 +9444,10 @@ async function setAuthorizationTTL(ctx) {
             before = Number.isFinite(days) ? days : null;
             if (before === exports.AUTH_TTL_DAYS)
                 return { before, outcome: 'already365' };
+            const own = (current?.authorizations ?? []).find((auth) => auth?.current);
+            const created = Number(own?.dateCreated);
+            if (created > 0 && Date.now() - created * 1000 < exports.AUTH_TTL_MIN_SESSION_AGE_MS)
+                return { before, outcome: 'too_fresh' };
         }
         catch (readError) {
             ctx.logger.warn(ctx.phoneNumber, 'Could not read current authorization TTL, setting it anyway:', readError);
@@ -9452,6 +9458,10 @@ async function setAuthorizationTTL(ctx) {
         return { before, outcome: 'set' };
     }
     catch (error) {
+        const raw = error;
+        if (`${raw?.errorMessage ?? ''} ${raw?.message ?? ''}`.includes(FRESH_ERROR)) {
+            return { before, outcome: 'too_fresh', error: FRESH_ERROR };
+        }
         ctx.logger.error(ctx.phoneNumber, `Error setting authorization TTL (${exports.AUTH_TTL_DAYS}d):`, error);
         return { before, outcome: 'failed', error: (0, parseError_1.parseError)(error, 'SetAuthorizationTTL', false).message };
     }
@@ -55546,7 +55556,8 @@ async function applyAuthTtl(manager, mobile, logger) {
         logger.warn(line);
     else
         logger.log(line);
-    const authTtlDays = result.outcome === 'failed' ? result.before ?? undefined : auth_operations_1.AUTH_TTL_DAYS;
+    const done = result.outcome === 'already365' || result.outcome === 'set';
+    const authTtlDays = done ? auth_operations_1.AUTH_TTL_DAYS : result.before ?? undefined;
     return { ...(authTtlDays !== undefined ? { authTtlDays } : {}), authTtlCheckedAt: new Date() };
 }
 
@@ -71782,7 +71793,7 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
             this.logger.log(`Post-confirm updateUser skipped for channel owner ${user.mobile}`);
             return false;
         }
-        await this.updateUser(user);
+        await this.updateUser(user, { skipAuthTtl: true });
         return true;
     }
     async processEligibleUsers(limit = 300, skip = 0) {
@@ -71902,7 +71913,7 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
             this.logger.error(`Could not record maintenance backoff for ${user.mobile}: ${(0, utils_1.parseError)(recordError, 'RecordMaintenanceFailure', false).message}`);
         }
     }
-    async updateUser(user) {
+    async updateUser(user, options = {}) {
         let manager;
         try {
             manager = await components_1.connectionManager.getClient(user.mobile, {
@@ -71935,7 +71946,7 @@ let AccountMaintenanceService = AccountMaintenanceService_1 = class AccountMaint
             ]);
             const lastActive = foreignLastActive ??
                 (user.lastActive ? undefined : new Date().toISOString().split('T')[0]);
-            const ttlFields = (0, auth_ttl_1.authTtlFresh)(user) ? {} : await (0, auth_ttl_1.applyAuthTtl)(manager, user.mobile, this.logger);
+            const ttlFields = options.skipAuthTtl || (0, auth_ttl_1.authTtlFresh)(user) ? {} : await (0, auth_ttl_1.applyAuthTtl)(manager, user.mobile, this.logger);
             await this.usersService.updateByFilter({ tgId: user.tgId }, {
                 ...(contacts && 'contacts' in contacts && Array.isArray(contacts.contacts) ? { contacts: contacts.contacts.length } : {}),
                 ...(calls ? { calls } : {}),
