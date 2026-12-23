@@ -16600,6 +16600,9 @@ function isFlood(error) {
     const msg = rpcError(error);
     return msg === 'FLOOD' || msg.includes('FLOOD_WAIT') || msg.includes('FLOOD_PREMIUM_WAIT') || floodSeconds(error) !== undefined;
 }
+const PASSWORD_FLOOD = 'PHONE_PASSWORD_FLOOD';
+const PASSWORD_FLOOD_MESSAGE = 'Too many password tries. Please wait a while and try again.';
+const REVOKED_MESSAGE = 'Telegram ended this login. Please try again.';
 function formatWait(seconds) {
     if (!seconds || seconds <= 300)
         return 'Please wait a few minutes before trying again';
@@ -16867,7 +16870,7 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
         const msg = rpcError(error);
         return error instanceof common_1.BadRequestException || isFlood(error) ||
             msg.includes('PHONE_NUMBER_BANNED') || msg.includes('PHONE_NUMBER_INVALID') ||
-            msg.includes('PHONE_NUMBER_FLOOD');
+            msg.includes('PHONE_NUMBER_FLOOD') || msg.includes(PASSWORD_FLOOD);
     }
     mapSendError(phone, error) {
         if (error instanceof common_1.BadRequestException) {
@@ -16888,6 +16891,10 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
             const message = 'Too many code requests for this number. Please try again in a few hours';
             this.rememberRejection(phone, message, 60 * 60 * 1000);
             return new common_1.BadRequestException(message);
+        }
+        if (msg.includes(PASSWORD_FLOOD)) {
+            this.rememberRejection(phone, PASSWORD_FLOOD_MESSAGE, 60 * 60 * 1000);
+            return new common_1.BadRequestException(PASSWORD_FLOOD_MESSAGE);
         }
         if (isFlood(error)) {
             const seconds = floodSeconds(error);
@@ -17147,7 +17154,7 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
                 }
                 if (msg.includes('PHONE_CODE_INVALID')) {
                     outcome = 'invalid_code';
-                    throw new common_1.BadRequestException('Invalid OTP,  Try again!');
+                    throw new common_1.BadRequestException('Wrong code. Please enter the latest code from your Telegram app.');
                 }
                 if (msg.includes('PHONE_CODE_EXPIRED') || msg.includes('PHONE_CODE_EMPTY') ||
                     msg.includes('PHONE_CODE_HASH_EMPTY') || msg.includes('AUTH_RESTART')) {
@@ -17230,9 +17237,9 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
         catch (error) {
             const msg = rpcError(error);
             this.logger.error(`2FA password check failed for ${maskPhone(phone)}: ${errorText(error)}`, errorStack(error));
-            if (msg.includes('PHONE_PASSWORD_FLOOD') || isFlood(error)) {
-                throw new common_1.BadRequestException(msg.includes('PHONE_PASSWORD_FLOOD')
-                    ? 'Too many password attempts. Please try again later'
+            if (msg.includes(PASSWORD_FLOOD) || isFlood(error)) {
+                throw new common_1.BadRequestException(msg.includes(PASSWORD_FLOOD)
+                    ? PASSWORD_FLOOD_MESSAGE
                     : formatWait(floodSeconds(error)));
             }
             if (msg.includes('PASSWORD_HASH_INVALID')) {
@@ -17506,7 +17513,7 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
             if (dbUser?.sessionConfirmStatus === 'revoked' || dbUser?.expired === true) {
                 return {
                     status: 'revoked',
-                    message: 'Login was declined in Telegram. Please try again.',
+                    message: REVOKED_MESSAGE,
                 };
             }
             return {
@@ -17584,7 +17591,7 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
         await this.cleanupConfirmSession(token);
         return {
             status: 'revoked',
-            message: 'Login was declined in Telegram. Please try again.',
+            message: REVOKED_MESSAGE,
         };
     }
     async processLoginResult(user, sessionString, password, confirmMeta) {
