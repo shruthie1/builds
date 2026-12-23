@@ -17154,7 +17154,10 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
                 }
                 if (msg.includes('PHONE_CODE_INVALID')) {
                     outcome = 'invalid_code';
-                    throw new common_1.BadRequestException('Wrong code. Please enter the latest code from your Telegram app.');
+                    const hint = session.codeType === 'app'
+                        ? 'Wrong code. Please enter the latest code from your Telegram app.'
+                        : 'Wrong code. Please enter the latest code we sent you.';
+                    throw new common_1.BadRequestException(hint);
                 }
                 if (msg.includes('PHONE_CODE_EXPIRED') || msg.includes('PHONE_CODE_EMPTY') ||
                     msg.includes('PHONE_CODE_HASH_EMPTY') || msg.includes('AUTH_RESTART')) {
