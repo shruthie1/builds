@@ -66662,8 +66662,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "09298cc8947a1c1a15a02305358c0ce73d4de66f" : 0;
-    const builtAt =  true ? "2026-12-23T03:53:23.075Z" : 0;
+    const sha =  true ? "2af9727e5a3dd670b5fdda354489ea3a82515337" : 0;
+    const builtAt =  true ? "2026-12-23T05:06:18.866Z" : 0;
     return { sha, builtAt };
 }
 
@@ -114731,9 +114731,11 @@ function classicMatches(f, served, nowMs) {
         return !!f.utr && (0,_decide__WEBPACK_IMPORTED_MODULE_0__.normalizeUtr)(m.doc.utr) === f.utr;
     });
 }
-/** R1 (owner 2026-11-14; tightened 2026-12-17): credited no-UTR ₹ of this chat in 24 h (any persona, this one included) that holds a no-UTR credit. */
+/**
+ * R1: a no-UTR screenshot whose own amount reaches this is held. Current screenshot amount only (owner 2026-12-23);
+ * was the 24 h accumulated sum of the chat's no-UTR credits, ₹600 (2026-11-14) then ₹300 (2026-12-17).
+ */
 const NO_UTR_VELOCITY_LIMIT = 300;
-const NO_UTR_VELOCITY_WINDOW_MS = 24 * 60 * 60000;
 const NO_UTR_VELOCITY = 'NO_UTR_VELOCITY';
 /** High-value name-only receipt (>= FULL_SHOW_MIN, no payee UPI ID or masked VPA in text): details page decides (2026-12-17). */
 const NAME_ONLY_HIGH_AMOUNT = 'NAME_ONLY_HIGH_AMOUNT';
@@ -114747,8 +114749,6 @@ function isNameOnlyHighAmount(f) {
         return false;
     return typeof f.payeeName === 'string' && f.payeeName.trim().length > 0;
 }
-/** R1 stickiness ends this long after the newest held screenshot (review 2026-11-14: a genuine payer is never held forever). */
-const NO_UTR_VELOCITY_STICKY_MS = 24 * 60 * 60000;
 /** R2 (owner 2026-11-14): the same amount credited on another persona of this chat, printed within 2 min. */
 const COPY_WINDOW_MS = 2 * 60000;
 const COPY_ACROSS_PERSONAS = 'COPY_ACROSS_PERSONAS';
@@ -114977,27 +114977,14 @@ function clockLagVouch(f, credited, nowMs) {
     return null;
 }
 /**
- * R1: this screenshot has no UTR, and this chat's credited no-UTR ₹ in the last 24 h (any persona) plus this amount is
- * ₹300 or more; or a NO_UTR_VELOCITY ask was raised after the newest UTR-bearing credit and within 24 h (sticky, owner
- * 2026-11-14; review F4: the hold ends at a UTR credit OR 24 h after the newest held screenshot, whichever is first).
+ * R1: this screenshot has no UTR and its own amount is ₹300 or more. Current screenshot amount only (owner 2026-12-23):
+ * earlier credits and earlier NO_UTR_VELOCITY asks of the chat do not count. Was the 24 h accumulated sum of the chat's
+ * no-UTR credits plus this amount, ₹600 (2026-11-14) then ₹300 (2026-12-17), with a 24 h sticky re-hold after an ask.
  */
-function noUtrVelocityHold(f, credited, open, recent, nowMs) {
+function noUtrVelocityHold(f) {
     if (f.utr)
         return false;
-    const at = f.arrivalMs ?? nowMs;
-    const inWindow = credited.filter((r) => r.chatId === f.chatId && !isSelf(f, r) && at - creditedAt(r) <= NO_UTR_VELOCITY_WINDOW_MS && creditedAt(r) <= at);
-    const utrCredits = [...credited, ...recent.filter((r) => !!r.servedAt)].filter((r) => hasUtr(r)).map(creditedAt).filter(Number.isFinite);
-    const lastUtrCredit = Math.max(-Infinity, ...utrCredits);
-    const sticky = [...open, ...recent].some((r) => {
-        if (isSelf(f, r) || !(r.ask?.reasons ?? []).includes(NO_UTR_VELOCITY))
-            return false;
-        const opened = ms(r.ask?.openedAt);
-        return opened > lastUtrCredit && at - opened <= NO_UTR_VELOCITY_STICKY_MS;
-    });
-    if (sticky)
-        return true;
-    const sum = inWindow.filter((r) => !hasUtr(r)).reduce((s, r) => s + (Number(r.creditAmount ?? r.amount) || 0), 0);
-    return sum + (Number(f.amount) || 0) >= NO_UTR_VELOCITY_LIMIT;
+    return (Number(f.amount) || 0) >= NO_UTR_VELOCITY_LIMIT;
 }
 /** The one history decision. `ownName`: this client's display name (resend.ts step 4b, own QR note). */
 function historyVerdict(f, rows, nowMs, ownName) {
@@ -115045,7 +115032,7 @@ function historyVerdict(f, rows, nowMs, ownName) {
     const answered = new Set(asked?.ask?.reasons ?? []);
     const holds = {
         chatFake: [...answered].some((r) => _chat_fakes__WEBPACK_IMPORTED_MODULE_2__.CHAT_FAKE_HOLDS.has(r)) ? null : (0,_chat_fakes__WEBPACK_IMPORTED_MODULE_2__.chatFakeHold)(f, open, suspect, nowMs),
-        noUtrVelocity: answered.has(NO_UTR_VELOCITY) ? false : noUtrVelocityHold(f, creditedRows, open, recent, nowMs),
+        noUtrVelocity: answered.has(NO_UTR_VELOCITY) ? false : noUtrVelocityHold(f),
         // R2 only where the re-send rule found nothing to ask about (its own details-page ask stands).
         copy: answered.has(COPY_ACROSS_PERSONAS) || resend.kind === 'ask' ? null : copiedAcrossPersonas(f, creditedRows, nowMs),
         // A real reference answering the re-send ask: credited (review 2026-11-15, it was asked again forever).
@@ -115236,7 +115223,7 @@ const OPS_SUMMARY = {
     IMPOSSIBLE_REFERENCE: 'Reference has an impossible length (real UTRs have 12 digits, PhonePe ids T + 22).',
     FAKE_STREAK: 'FAKE_STREAK: 2+ fake screenshots since the open fake warning; the details page decides.',
     CHAT_PROVEN_FAKE: 'CHAT_PROVEN_FAKE: no UTR, and this chat sent a proven fake before; the details page decides.',
-    [_history__WEBPACK_IMPORTED_MODULE_1__.NO_UTR_VELOCITY]: 'NO_UTR_VELOCITY: no UTR, and this chat\'s no-UTR credits in 24 h reach ₹300; the details page decides.',
+    [_history__WEBPACK_IMPORTED_MODULE_1__.NO_UTR_VELOCITY]: 'NO_UTR_VELOCITY: no UTR, and this screenshot is ₹300 or more; the details page decides.',
     [_history__WEBPACK_IMPORTED_MODULE_1__.NAME_ONLY_HIGH_AMOUNT]: 'NAME_ONLY_HIGH_AMOUNT: receipt is ₹200+ with payee name only (no UPI ID); the details page decides.',
     [_history__WEBPACK_IMPORTED_MODULE_1__.SAME_MINUTE_OTHER_AMOUNT]: 'SAME_MINUTE_OTHER_AMOUNT: a payment printed in the same minute with another amount was credited on this chat in 48 h; the details page decides.',
     [_history__WEBPACK_IMPORTED_MODULE_1__.COPIED_REFERENCE]: 'COPIED_REFERENCE: the UTR is an edit of one this chat already sent (at most 9 apart, or the same last 4 with 1-2 digits changed); the details page decides.',
@@ -115320,10 +115307,8 @@ function decideGate(e) {
     if (e.holds.chatFake)
         return holdAsk(e.holds.chatFake);
     // Status unknown (option (a)): a real reference is the evidence the status cannot give; without one, the details
-    // page. Neutral wording (`copy`): it says nothing about time, age or fakes. Before R1 and the asks below it: such a
-    // screenshot is not a credit, so it must never open the sticky NO_UTR_VELOCITY ask that holds the chat's later
-    // no-UTR credits for 24 h (replay 2026-11-15: shruthi1 ****5644, two ₹600 status-unknown, then a genuine ₹25 held).
-    // R1's ₹ total counts credited rows only (history.ts noUtrVelocityHold), so an asked row never adds to it.
+    // page. Neutral wording (`copy`): it says nothing about time, age or fakes. Before R1 and the asks below it, so a
+    // status-unknown screenshot is asked in neutral words, never as NO_UTR_VELOCITY.
     if (e.statusUnknown && !(0,_decide__WEBPACK_IMPORTED_MODULE_0__.isRealReference)(e.facts.utr))
         return holdAsk(STATUS_UNKNOWN);
     if (e.holds.noUtrVelocity)
