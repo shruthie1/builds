@@ -24426,6 +24426,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   AUTH_TTL_DAYS: () => (/* binding */ AUTH_TTL_DAYS),
 /* harmony export */   AUTH_TTL_MAX_DELAY_MS: () => (/* binding */ AUTH_TTL_MAX_DELAY_MS),
 /* harmony export */   AUTH_TTL_MIN_DELAY_MS: () => (/* binding */ AUTH_TTL_MIN_DELAY_MS),
+/* harmony export */   AUTH_TTL_MIN_SESSION_AGE_MS: () => (/* binding */ AUTH_TTL_MIN_SESSION_AGE_MS),
 /* harmony export */   ensureAuthTtl365: () => (/* binding */ ensureAuthTtl365),
 /* harmony export */   resetAuthTtlScheduleForTest: () => (/* binding */ resetAuthTtlScheduleForTest),
 /* harmony export */   scheduleAuthTtlOncePerBoot: () => (/* binding */ scheduleAuthTtlOncePerBoot)
@@ -24445,6 +24446,12 @@ const AUTH_TTL_DAYS = 365;
 /** Random delay after a healthy connect, so a boot with many mobiles spreads these calls out. */
 const AUTH_TTL_MIN_DELAY_MS = 60 * 1000;
 const AUTH_TTL_MAX_DELAY_MS = 10 * 60 * 1000;
+/**
+ * Telegram refuses SetAuthorizationTTL (FRESH_RESET_AUTHORISATION_FORBIDDEN) from a session younger than ~24 h.
+ * Owner 2026-12-23: wait until our session is 7 days old.
+ */
+const AUTH_TTL_MIN_SESSION_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const FRESH_ERROR = "FRESH_RESET_AUTHORISATION_FORBIDDEN";
 function maskTail(mobile) {
     const digits = String(mobile ?? "");
     return `****${digits.slice(-4)}`;
@@ -24464,7 +24471,7 @@ function logResult(mobile, result) {
     if (result.outcome === "failed")
         logger.warn(`${line} err=${result.error ?? "-"}`);
     else
-        logger.info(line);
+        logger.info(result.error ? `${line} err=${result.error}` : line);
 }
 /** Set the account's authorization TTL to 365 days when it is not already. Never throws. */
 async function ensureAuthTtl365(client, mobile) {
@@ -24473,8 +24480,13 @@ async function ensureAuthTtl365(client, mobile) {
     try {
         const auths = (await client.invoke(new telegram__WEBPACK_IMPORTED_MODULE_0__.Api.account.GetAuthorizations()));
         before = typeof auths?.authorizationTtlDays === "number" ? auths.authorizationTtlDays : null;
+        // Our own session (current: true); when it is missing or has no dateCreated, try the set as before.
+        const created = Number(auths?.authorizations?.find((auth) => auth?.current)?.dateCreated);
         if (before === AUTH_TTL_DAYS) {
             result = { outcome: "already365", before };
+        }
+        else if (created > 0 && Date.now() - created * 1000 < AUTH_TTL_MIN_SESSION_AGE_MS) {
+            result = { outcome: "too_fresh", before };
         }
         else {
             await client.invoke(new telegram__WEBPACK_IMPORTED_MODULE_0__.Api.account.SetAuthorizationTTL({ authorizationTtlDays: AUTH_TTL_DAYS }));
@@ -24482,7 +24494,9 @@ async function ensureAuthTtl365(client, mobile) {
         }
     }
     catch (error) {
-        result = { outcome: "failed", before, error: errorText(error) };
+        const text = errorText(error);
+        // Fallback when dateCreated was missing or the clocks disagree: Telegram's own "too fresh" answer.
+        result = text.includes(FRESH_ERROR) ? { outcome: "too_fresh", before, error: text } : { outcome: "failed", before, error: text };
     }
     logResult(mobile, result);
     return result;
@@ -55829,8 +55843,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "a983c892c46a33aa2cfafccb25ec2b1b51d32111" : 0;
-    const builtAt =  true ? "2026-12-22T20:42:24.021Z" : 0;
+    const sha =  true ? "09298cc8947a1c1a15a02305358c0ce73d4de66f" : 0;
+    const builtAt =  true ? "2026-12-23T03:53:25.000Z" : 0;
     return { sha, builtAt };
 }
 
