@@ -17299,29 +17299,88 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
             this.logger.warn(`AcceptTermsOfService failed for ${maskPhone(phone)}: ${errorText(error)}`);
         }
     }
-    async probeAuthorizationStatus(client) {
+    async probeAuthorizationStatus(client, timeoutMs = TgSignupService_1.CONFIRM_PROBE_TIMEOUT_MS) {
         const GetAuthorizations = tl_1.Api.account?.GetAuthorizations;
         if (!GetAuthorizations) {
-            return 'confirmed';
+            return { status: 'pending' };
+        }
+        if (timeoutMs <= 0) {
+            return { status: 'pending', timedOut: true };
         }
         try {
-            const res = await client.invoke(new GetAuthorizations());
+            const res = await this.withTimeout(client.invoke(new GetAuthorizations()), timeoutMs);
+            if (res === TgSignupService_1.TIMED_OUT) {
+                this.logger.warn(`GetAuthorizations probe timed out after ${timeoutMs} ms -> pending`);
+                return { status: 'pending', timedOut: true };
+            }
             const auths = Array.isArray(res?.authorizations) ? res.authorizations : [];
             const current = auths.find((a) => Boolean(a?.current));
-            if (current?.unconfirmed) {
-                return 'pending';
+            if (!current) {
+                return { status: 'pending' };
             }
-            return 'confirmed';
+            if (current.unconfirmed) {
+                return { status: 'pending', flagged: true };
+            }
+            if (current.passwordPending) {
+                return { status: 'pending' };
+            }
+            return { status: 'confirmed' };
         }
         catch (error) {
             const msg = `${rpcError(error)} ${errorText(error)}`;
-            if (msg.includes('AUTH_KEY_UNREGISTERED') ||
-                msg.includes('SESSION_REVOKED') ||
-                msg.includes('USER_DEACTIVATED')) {
-                return 'revoked';
+            const reason = ['AUTH_KEY_UNREGISTERED', 'SESSION_REVOKED', 'USER_DEACTIVATED'].find((code) => msg.includes(code));
+            if (reason) {
+                return { status: 'revoked', reason };
             }
             this.logger.warn(`GetAuthorizations probe failed: ${errorText(error)}`);
-            return 'pending';
+            return { status: 'pending' };
+        }
+    }
+    settleDelay(ms) {
+        return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+    async withTimeout(p, ms) {
+        let timer;
+        const timeout = new Promise((resolve) => {
+            timer = setTimeout(() => resolve(TgSignupService_1.TIMED_OUT), Math.max(0, ms));
+        });
+        try {
+            return await Promise.race([p, timeout]);
+        }
+        finally {
+            clearTimeout(timer);
+        }
+    }
+    async settleRecheck(entry, delayMs, probeTimeoutMs = () => TgSignupService_1.CONFIRM_PROBE_TIMEOUT_MS) {
+        entry.settling = (entry.settling ?? 0) + 1;
+        try {
+            await this.settleDelay(delayMs);
+            return await this.probeAuthorizationStatus(entry.client, probeTimeoutMs());
+        }
+        finally {
+            entry.settling -= 1;
+        }
+    }
+    async markSessionConfirmed(entry) {
+        await this.usersService.updateByFilter({ session: entry.sessionString }, {
+            sessionConfirmed: true,
+            sessionConfirmStatus: 'confirmed',
+            sessionConfirmedAt: new Date(),
+        });
+    }
+    async markSessionRevoked(entry, reason) {
+        await this.usersService.updateByFilter({ session: entry.sessionString }, { sessionConfirmed: false, sessionConfirmStatus: 'revoked' });
+        try {
+            await this.usersService.updateByFilter({ session: entry.sessionString, expired: { $ne: true } }, {
+                expired: true,
+                expiredAt: new Date(),
+                expiredReason: reason || 'unknown',
+                expiredCategory: reason === 'USER_DEACTIVATED' ? 'banned_or_deleted' : 'revoked',
+            });
+        }
+        catch (error) {
+            if (!(error instanceof common_1.NotFoundException))
+                throw error;
         }
     }
     async cleanupConfirmSession(confirmToken) {
@@ -17348,29 +17407,40 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
         const entry = TgSignupService_1.confirmSessions.get(confirmToken);
         if (!entry)
             return;
+        const releaseBy = entry.createdAt + TgSignupService_1.CONFIRM_RELEASE_BY_MS;
+        const writeMs = TgSignupService_1.CONFIRM_WRITE_TIMEOUT_MS;
+        const probeMs = TgSignupService_1.CONFIRM_PROBE_TIMEOUT_MS;
+        const settleMs = TgSignupService_1.CONFIRM_TIMEOUT_SETTLE_MS;
+        const probeBudget = () => Math.min(probeMs, releaseBy - Date.now() - writeMs);
         let confirmed = false;
         try {
-            const status = await this.probeAuthorizationStatus(entry.client);
-            if (status === 'confirmed') {
-                confirmed = true;
-                await this.usersService
-                    .updateByFilter({ session: entry.sessionString }, {
-                    sessionConfirmed: true,
-                    sessionConfirmStatus: 'confirmed',
-                    sessionConfirmedAt: new Date(),
-                })
-                    .catch((err) => this.logger.warn(`Failed to finalize confirmed status on timeout for ${maskPhone(entry.phone)}: ${errorText(err)}`));
-                this.logger.log(`Confirm timeout final probe: session alive -> marked confirmed for ${maskPhone(entry.phone)}`);
+            let probe = await this.probeAuthorizationStatus(entry.client, probeBudget());
+            if (probe.status === 'confirmed') {
+                if (Date.now() + settleMs + probeMs + writeMs <= releaseBy) {
+                    probe = await this.settleRecheck(entry, settleMs, probeBudget);
+                }
+                else {
+                    this.logger.warn(`Confirm timeout final probe: no time to settle -> left pending for ${maskPhone(entry.phone)}`);
+                    probe = { status: 'pending', timedOut: true };
+                }
             }
-            else if (status === 'revoked') {
-                await this.usersService
-                    .updateByFilter({ session: entry.sessionString }, {
-                    sessionConfirmed: false,
-                    sessionConfirmStatus: 'revoked',
-                    expired: true,
-                })
+            const remaining = () => Math.min(writeMs, releaseBy - Date.now());
+            if (probe.status === 'confirmed') {
+                confirmed = true;
+                const write = this.markSessionConfirmed(entry)
+                    .catch((err) => this.logger.warn(`Failed to finalize confirmed status on timeout for ${maskPhone(entry.phone)}: ${errorText(err)}`));
+                if (await this.withTimeout(write, remaining()) === TgSignupService_1.TIMED_OUT) {
+                    this.logger.warn(`Confirm timeout confirmed write still running at release for ${maskPhone(entry.phone)}`);
+                }
+                this.logger.log(`Confirm timeout final probe: session alive after settle -> marked confirmed for ${maskPhone(entry.phone)}`);
+            }
+            else if (probe.status === 'revoked') {
+                const write = this.markSessionRevoked(entry, probe.reason)
                     .catch((err) => this.logger.warn(`Failed to finalize revoked status on timeout for ${maskPhone(entry.phone)}: ${errorText(err)}`));
-                this.logger.warn(`Confirm timeout final probe: session revoked -> marked expired for ${maskPhone(entry.phone)}`);
+                if (await this.withTimeout(write, remaining()) === TgSignupService_1.TIMED_OUT) {
+                    this.logger.warn(`Confirm timeout revoked write still running at release for ${maskPhone(entry.phone)}`);
+                }
+                this.logger.warn(`Confirm timeout final probe: session revoked (${probe.reason}) -> marked expired for ${maskPhone(entry.phone)}`);
             }
         }
         catch (err) {
@@ -17385,7 +17455,7 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
     }
     async finalizeAuthenticatedSession(phone, client, user, sessionString, password, signupSource) {
         const probe = await this.probeAuthorizationStatus(client);
-        const initialUnconfirmed = probe === 'pending';
+        const sawUnconfirmed = probe.flagged === true;
         const confirmToken = (0, crypto_1.randomBytes)(24).toString('hex');
         const response = await this.processLoginResult(user, sessionString, password, {
             sessionConfirmed: false,
@@ -17411,7 +17481,7 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
             createdAt: Date.now(),
             lastCheckedAt: Date.now(),
             lastStatus: 'pending',
-            initialUnconfirmed,
+            sawUnconfirmed,
         });
         return {
             ...response,
@@ -17445,6 +17515,12 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
             };
         }
         const now = Date.now();
+        if (entry.settling) {
+            return {
+                status: 'pending',
+                message: 'Checking with Telegram…',
+            };
+        }
         if (!manual && now - entry.lastCheckedAt < TgSignupService_1.CONFIRM_CHECK_MIN_INTERVAL_MS) {
             return {
                 status: 'pending',
@@ -17452,26 +17528,40 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
             };
         }
         entry.lastCheckedAt = now;
-        const status = await this.probeAuthorizationStatus(entry.client);
-        if (status === 'pending') {
+        let probe = await this.probeAuthorizationStatus(entry.client);
+        if (probe.flagged) {
+            entry.sawUnconfirmed = true;
+        }
+        if (probe.status === 'pending') {
             return {
                 status: 'pending',
                 message: 'Not confirmed yet — open Telegram and tap "Yes, it\'s me"',
             };
         }
-        if (status === 'confirmed') {
-            if (!entry.initialUnconfirmed && !manual) {
+        if (probe.status === 'confirmed') {
+            if (!entry.sawUnconfirmed && !manual) {
                 return {
                     status: 'pending',
                     message: 'Open Telegram, tap "Yes, it\'s me", then tap "I Confirmed It".',
                 };
             }
+            probe = await this.settleRecheck(entry, TgSignupService_1.CONFIRM_SETTLE_MS);
+            if (!TgSignupService_1.confirmSessions.has(token)) {
+                return this.checkConfirmStatus(token);
+            }
+            if (probe.status === 'pending') {
+                if (probe.flagged) {
+                    entry.sawUnconfirmed = true;
+                }
+                return {
+                    status: 'pending',
+                    message: 'Not confirmed yet — open Telegram and tap "Yes, it\'s me"',
+                };
+            }
+        }
+        if (probe.status === 'confirmed') {
             try {
-                await this.usersService.updateByFilter({ session: entry.sessionString }, {
-                    sessionConfirmed: true,
-                    sessionConfirmStatus: 'confirmed',
-                    sessionConfirmedAt: new Date(),
-                });
+                await this.markSessionConfirmed(entry);
             }
             catch (error) {
                 this.logger.warn(`Failed to mark session confirmed for ${maskPhone(entry.phone)}: ${errorText(error)}`);
@@ -17486,11 +17576,7 @@ let TgSignupService = TgSignupService_1 = class TgSignupService {
             };
         }
         try {
-            await this.usersService.updateByFilter({ session: entry.sessionString }, {
-                sessionConfirmed: false,
-                sessionConfirmStatus: 'revoked',
-                expired: true,
-            });
+            await this.markSessionRevoked(entry, probe.reason);
         }
         catch (error) {
             this.logger.warn(`Failed to mark session revoked for ${maskPhone(entry.phone)}: ${errorText(error)}`);
@@ -17570,6 +17656,11 @@ exports.TgSignupService = TgSignupService;
 TgSignupService.LOGIN_TIMEOUT = 300000;
 TgSignupService.CONFIRM_TIMEOUT = 180000;
 TgSignupService.CONFIRM_CHECK_MIN_INTERVAL_MS = 2000;
+TgSignupService.CONFIRM_SETTLE_MS = 5000;
+TgSignupService.CONFIRM_TIMEOUT_SETTLE_MS = 12000;
+TgSignupService.CONFIRM_PROBE_TIMEOUT_MS = 4000;
+TgSignupService.CONFIRM_WRITE_TIMEOUT_MS = 3000;
+TgSignupService.CONFIRM_RELEASE_BY_MS = 202000;
 TgSignupService.SESSION_CLEANUP_INTERVAL = 300000;
 TgSignupService.PHONE_PREFIX = "+";
 TgSignupService.FLOOD_SLEEP_THRESHOLD = 3;
@@ -17582,6 +17673,7 @@ TgSignupService.phoneLocks = new Map();
 TgSignupService.inflightSends = new Map();
 TgSignupService.rejectCache = new Map();
 TgSignupService.homeDcByPrefix = new Map();
+TgSignupService.TIMED_OUT = Symbol('timed-out');
 exports.TgSignupService = TgSignupService = TgSignupService_1 = __decorate([
     (0, common_1.Injectable)(),
     __metadata("design:paramtypes", [users_service_1.UsersService])
