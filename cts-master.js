@@ -72912,6 +72912,8 @@ const ALLOWED_IPS = [
 ];
 const ALLOWED_ORIGINS = [
     'https://paidgirls.site',
+    'https://paidgirl.netlify.app',
+    'http://paidgirls.site',
     'https://zomcall.netlify.app',
     'https://tgchats.netlify.app',
     'https://tg-chats.netlify.app',
