@@ -22913,6 +22913,10 @@ __webpack_require__.r(__webpack_exports__);
 const AUTH_ALLOWED_IPS = ['31.97.59.2', '148.230.84.50', '13.228.225.19', '18.142.128.26', '54.254.162.138'];
 const AUTH_ALLOWED_ORIGINS = [
     'https://paidgirls.site',
+    // Old addresses of the payment app, now redirected to https://paidgirls.site (owner 2026-12-25). Kept so tabs
+    // already open and cached old pages can still POST /web-chat/verify-payment. Same access as https://paidgirls.site.
+    'https://paidgirl.netlify.app',
+    'http://paidgirls.site',
     'https://zomcall.netlify.app',
     'https://tgchats.netlify.app',
     'https://tg-chats.netlify.app',
@@ -55843,8 +55847,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "09298cc8947a1c1a15a02305358c0ce73d4de66f" : 0;
-    const builtAt =  true ? "2026-12-23T03:53:25.000Z" : 0;
+    const sha =  true ? "c0b6b84d7f6a235ef8e024d5489d6a1439e0b1da" : 0;
+    const builtAt =  true ? "2026-12-24T18:47:36.237Z" : 0;
     return { sha, builtAt };
 }
 
