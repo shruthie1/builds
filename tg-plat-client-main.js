@@ -51030,12 +51030,20 @@ __webpack_require__.r(__webpack_exports__);
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   MAX_LADDER_CALLS: () => (/* binding */ MAX_LADDER_CALLS),
+/* harmony export */   OWED_PAUSED_REMINDER_TEXT: () => (/* binding */ OWED_PAUSED_REMINDER_TEXT),
+/* harmony export */   OWED_REMINDER_AFTER_MS: () => (/* binding */ OWED_REMINDER_AFTER_MS),
+/* harmony export */   OWED_REMINDER_MIN_RINGS: () => (/* binding */ OWED_REMINDER_MIN_RINGS),
+/* harmony export */   OWED_REMINDER_TEXT: () => (/* binding */ OWED_REMINDER_TEXT),
 /* harmony export */   buildInHouseEventLadder: () => (/* binding */ buildInHouseEventLadder),
 /* harmony export */   buildInHouseFollowUp: () => (/* binding */ buildInHouseFollowUp),
 /* harmony export */   buildInHousePrivacyProbes: () => (/* binding */ buildInHousePrivacyProbes),
+/* harmony export */   buildOwedReminder: () => (/* binding */ buildOwedReminder),
 /* harmony export */   buildPaidEventLadder: () => (/* binding */ buildPaidEventLadder),
-/* harmony export */   buildPostInHouseFailureLadder: () => (/* binding */ buildPostInHouseFailureLadder)
+/* harmony export */   buildPostInHouseFailureLadder: () => (/* binding */ buildPostInHouseFailureLadder),
+/* harmony export */   isOwedReminder: () => (/* binding */ isOwedReminder)
 /* harmony export */ });
+/* harmony import */ var _event_schema__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ./event.schema */ "../../packages/tg-events/src/event.schema.ts");
+
 const MIN = 60 * 1000;
 // Uniform tightening factor: scales every ladder step's delay so the whole sequence is
 // more compressed (steps fire closer together). 1 = original spacing; 0.7 = 30% tighter.
@@ -51135,7 +51143,8 @@ function vcuiLink(chatId, clientId) {
  * Ladder for accounts that ring with in-house Telegram video calls. Each `call` rings again with the
  * real show, with exponential back-off between rings (1, 2.5, 5, 10, 20, 40 min) so an unanswered
  * user is not spammed; only four messages: two "pick up" nudges, the VCUI link once mid-way as a
- * fallback and once at the end. Pending events are deleted as soon as a show call connects.
+ * fallback and once at the end. Pending events are deleted as soon as a show call connects. The owed-show reminder
+ * (buildOwedReminder) is set beside it.
  */
 function buildInHouseEventLadder(chatId, clientId, type, now) {
     const call = (mins) => ({ type: 'call', chatId, clientId, time: now + Math.round(mins * MIN), payload: {}, attempts: 0 });
@@ -51152,6 +51161,30 @@ function buildInHouseEventLadder(chatId, clientId, type, now) {
         call(20),
         call(40), msg(40.5, `Whenever you're free baby 💋\n\n<b>Call me here</b> 👇\n\n${zoom}`),
     ];
+}
+/**
+ * The owed-show reminder (owner 2026-12-24): one text this long after the in-house ladder was scheduled (the payment).
+ * Sent only to a payer still owed a show, at the call attempt cap (or stopped by our account's call pause) and silent
+ * since the ladder began; the executor decides (decideEventAction + its owedReminderDue). A reply is a user action:
+ * past the cap it earns one more ring (calls/call-attempt-cap.ts), and the re-ring path rings an owed payer, so the text
+ * promises a call after a reply and nothing more. Stored under owedReminderKey(clientId) (event.schema).
+ */
+const OWED_REMINDER_AFTER_MS = 6 * 60 * MIN;
+const OWED_REMINDER_TEXT = "Baby I tried calling you so many times 🥺\n\nReply me when you are free\nI'll call you 📞";
+/** Rings that make "I tried calling you so many times" true when a call pause, not the cap, stopped the calls. */
+const OWED_REMINDER_MIN_RINGS = 3;
+/**
+ * Owner 2026-12-24: the same reminder for an owed payer our account's call pause stopped before OWED_REMINDER_MIN_RINGS
+ * rings (or who paid during the pause, never rung). Same record, same rules; only the text differs. Line layout as
+ * OWED_REMINDER_TEXT.
+ */
+const OWED_PAUSED_REMINDER_TEXT = "Baby Telegram stopped my calls for a while 🥺\n\nReply me when you are free\nI'll call you 📞";
+function buildOwedReminder(chatId, clientId, now) {
+    return { type: 'message', chatId, clientId: (0,_event_schema__WEBPACK_IMPORTED_MODULE_0__.owedReminderKey)(clientId), time: now + OWED_REMINDER_AFTER_MS, payload: { message: OWED_REMINDER_TEXT, owedReminder: true, since: now }, attempts: 0 };
+}
+/** True for the owed-show reminder (not a ladder step). */
+function isOwedReminder(event) {
+    return event.payload?.owedReminder === true;
 }
 /**
  * After an in-house show was cut short: ring again after `delayMs` (it resumes where it stopped),
@@ -51352,6 +51385,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   EventStore: () => (/* binding */ EventStore)
 /* harmony export */ });
+/* harmony import */ var _event_schema__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ./event.schema */ "../../packages/tg-events/src/event.schema.ts");
+
 /**
  * The sole owner of the `events` collection. It deliberately does NOT live in @tg/db.
  *
@@ -51408,7 +51443,7 @@ class EventStore {
     // in batches instead of one huge blocking tick (which would stall the loop + trip FLOOD_WAIT).
     async findDue(clientId, now, limit = 50) {
         return this.collection
-            .find({ clientId, time: { $lte: now } })
+            .find({ clientId: { $in: [clientId, (0,_event_schema__WEBPACK_IMPORTED_MODULE_0__.owedReminderKey)(clientId)] }, time: { $lte: now } })
             .sort({ time: 1 })
             .limit(limit)
             .toArray();
@@ -51417,10 +51452,27 @@ class EventStore {
         await this.collection.deleteOne({ _id: id });
     }
     // Scoped by clientId: cancelling a chat's ladder must NOT delete other clients' events
-    // for the same chatId (they share one collection).
-    async deleteByChat(chatId, clientId) {
-        const res = await this.collection.deleteMany({ chatId, clientId });
+    // for the same chatId (they share one collection). The chat's owed-show reminder goes too, unless keepReminder (the
+    // ladder is replaced or stopped, the payer is still owed the show).
+    async deleteByChat(chatId, clientId, opts = {}) {
+        const res = await this.collection.deleteMany(opts.keepReminder ? { chatId, clientId } : { chatId, clientId: { $in: [clientId, (0,_event_schema__WEBPACK_IMPORTED_MODULE_0__.owedReminderKey)(clientId)] } });
         return res.deletedCount ?? 0;
+    }
+    /**
+     * Set the chat's owed-show reminder (one per chat: an upsert on {chatId, reminder key}, so a second ladder replaces
+     * it rather than adding one). `reminder` comes from event-ladders buildOwedReminder.
+     */
+    async putReminder(reminder) {
+        const { _id, chatId, clientId, ...rest } = reminder;
+        await this.collection.updateOne({ chatId, clientId }, { $set: rest }, { upsert: true });
+    }
+    /**
+     * Our account's call pause stopped this chat's calls: mark its owed-show reminder `paused`, or set `reminder` (from
+     * buildOwedReminder) when the chat has none.
+     */
+    async keepReminderForPause(reminder) {
+        const { chatId, clientId, time, type, attempts, payload } = reminder;
+        await this.collection.updateOne({ chatId, clientId }, { $set: { 'payload.paused': true }, $setOnInsert: { type, time, attempts: attempts ?? 0, 'payload.message': payload.message, 'payload.owedReminder': true, 'payload.since': payload.since } }, { upsert: true });
     }
     async reschedule(id, time, attempts) {
         await this.collection.updateOne({ _id: id }, { $set: { time, attempts } });
@@ -51450,11 +51502,16 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   EVENTS_COLLECTION: () => (/* binding */ EVENTS_COLLECTION),
 /* harmony export */   EVENTS_DB: () => (/* binding */ EVENTS_DB),
-/* harmony export */   MAX_EVENT_ATTEMPTS: () => (/* binding */ MAX_EVENT_ATTEMPTS)
+/* harmony export */   MAX_EVENT_ATTEMPTS: () => (/* binding */ MAX_EVENT_ATTEMPTS),
+/* harmony export */   owedReminderKey: () => (/* binding */ owedReminderKey)
 /* harmony export */ });
 const EVENTS_DB = 'tgclients';
 const EVENTS_COLLECTION = 'events';
 const MAX_EVENT_ATTEMPTS = 3;
+/** The events key of a client's owed-show reminders (EventPayload.owedReminder). */
+function owedReminderKey(clientId) {
+    return `${clientId}::owed`;
+}
 
 
 /***/ },
@@ -51479,12 +51536,16 @@ __webpack_require__.r(__webpack_exports__);
 function isUrlMessage(text) {
     return /https?:\/\/|zomcall\.netlify\.app/i.test(text || '');
 }
-function decideEventAction(event, user, isAmountEligible) {
+function decideEventAction(event, user, isAmountEligible, owedReminderDue = () => false) {
     // Universal gate: no user or banned → no ops of any kind.
     if (!user || user.canReply === 0)
         return 'BLOCK';
     if (event.type === 'call')
         return 'CALL';
+    // The owed-show reminder (event-ladders owedReminder): sent only when the caller says it is due (still owed a show,
+    // at the call attempt cap, silent since the ladder began, not declined, not marked fake). Never by the amount gate.
+    if (event.payload?.owedReminder === true)
+        return owedReminderDue(user) ? 'SEND' : 'SKIP';
     const text = event.payload?.message ?? '';
     if (isUrlMessage(text))
         return 'SEND'; // URL bypasses the amount gate
@@ -51566,17 +51627,24 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   EventStore: () => (/* reexport safe */ _event_store__WEBPACK_IMPORTED_MODULE_2__.EventStore),
 /* harmony export */   MAX_EVENT_ATTEMPTS: () => (/* reexport safe */ _event_schema__WEBPACK_IMPORTED_MODULE_0__.MAX_EVENT_ATTEMPTS),
 /* harmony export */   MAX_LADDER_CALLS: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.MAX_LADDER_CALLS),
+/* harmony export */   OWED_PAUSED_REMINDER_TEXT: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.OWED_PAUSED_REMINDER_TEXT),
+/* harmony export */   OWED_REMINDER_AFTER_MS: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.OWED_REMINDER_AFTER_MS),
+/* harmony export */   OWED_REMINDER_MIN_RINGS: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.OWED_REMINDER_MIN_RINGS),
+/* harmony export */   OWED_REMINDER_TEXT: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.OWED_REMINDER_TEXT),
 /* harmony export */   buildInHouseEventLadder: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.buildInHouseEventLadder),
 /* harmony export */   buildInHouseFollowUp: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.buildInHouseFollowUp),
 /* harmony export */   buildInHousePrivacyProbes: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.buildInHousePrivacyProbes),
+/* harmony export */   buildOwedReminder: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.buildOwedReminder),
 /* harmony export */   buildPaidEventLadder: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.buildPaidEventLadder),
 /* harmony export */   buildPostInHouseFailureLadder: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.buildPostInHouseFailureLadder),
 /* harmony export */   classifyError: () => (/* reexport safe */ _executor_types__WEBPACK_IMPORTED_MODULE_1__.classifyError),
 /* harmony export */   decideEventAction: () => (/* reexport safe */ _executor_types__WEBPACK_IMPORTED_MODULE_1__.decideEventAction),
 /* harmony export */   isBadTargetError: () => (/* reexport safe */ _executor_types__WEBPACK_IMPORTED_MODULE_1__.isBadTargetError),
 /* harmony export */   isFloodError: () => (/* reexport safe */ _executor_types__WEBPACK_IMPORTED_MODULE_1__.isFloodError),
+/* harmony export */   isOwedReminder: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.isOwedReminder),
 /* harmony export */   isRpcError: () => (/* reexport safe */ _executor_types__WEBPACK_IMPORTED_MODULE_1__.isRpcError),
-/* harmony export */   isUrlMessage: () => (/* reexport safe */ _executor_types__WEBPACK_IMPORTED_MODULE_1__.isUrlMessage)
+/* harmony export */   isUrlMessage: () => (/* reexport safe */ _executor_types__WEBPACK_IMPORTED_MODULE_1__.isUrlMessage),
+/* harmony export */   owedReminderKey: () => (/* reexport safe */ _event_schema__WEBPACK_IMPORTED_MODULE_0__.owedReminderKey)
 /* harmony export */ });
 /* harmony import */ var _event_schema__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ./event.schema */ "../../packages/tg-events/src/event.schema.ts");
 /* harmony import */ var _executor_types__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ./executor.types */ "../../packages/tg-events/src/executor.types.ts");
@@ -66666,8 +66734,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "c0b6b84d7f6a235ef8e024d5489d6a1439e0b1da" : 0;
-    const builtAt =  true ? "2026-12-24T18:47:38.634Z" : 0;
+    const sha =  true ? "3df2c4b3db088e26068b2e4c2ed6cdf63c774301" : 0;
+    const builtAt =  true ? "2026-12-24T19:18:31.178Z" : 0;
     return { sha, builtAt };
 }
 
@@ -66954,6 +67022,10 @@ class CallAttemptCap {
     waitMs(chatId, user) {
         const verdict = this.check(chatId, user);
         return verdict.reason === 'backoff' ? verdict.waitMs : 0;
+    }
+    /** Attempts counted in chatId's current episode (0 = none, or a new credit / show since). Pure check. */
+    episodeAttempts(chatId, user) {
+        return this.current(chatId, user)?.attempts ?? 0;
     }
     /** True when chatId reached the cap in its current episode (no call will be placed until a credit or a show). */
     isCapped(chatId, user) {
@@ -67486,6 +67558,29 @@ async function proceedWithCallSetup(userDetails, chatId, reason) {
     // credited here): the ring is refused at dispatch, so no "calling you" text either (journey F3b). A failed block read
     // is not blocked, as for the ring.
     const blocked = (await callManager?.isBlocked?.(chatId)) === true;
+    // Our account is call-limited (FLOOD_WAIT pause): no call can be placed, so no "Wait, I am Calling you", no ladder and
+    // no ring. The existing "Telegram is not letting me call right now" text with the Zoom link answers them instead.
+    // A blocked chat gets nothing here (as before the pause). With in-house calls off there is no service to send the
+    // link: the request goes on as before (the dial is skipped at requestCall's cooldown check).
+    if (!blocked && callManager?.isCallLimited?.()) {
+        let inHouseSvc = null;
+        try {
+            inHouseSvc = (await callManager.getInHouse?.()) ?? null;
+        }
+        catch (error) {
+            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_8__.parseError)(error, `Cannot load in-house calls for ${chatId}`, false);
+        }
+        if (inHouseSvc?.leaveFloodLimited) {
+            logger.log(`[CALL] ${chatId}: account calls paused (FLOOD_WAIT); the Zoom link instead (${reason})`);
+            try {
+                await inHouseSvc.leaveFloodLimited(chatId, { reply: true });
+            }
+            catch (error) {
+                (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_8__.parseError)(error, `Cannot answer ${chatId} while calls are paused`, false);
+            }
+            return false;
+        }
+    }
     const inHouse = await (0,_inhouse_active__WEBPACK_IMPORTED_MODULE_17__.inHouseCallsActive)(callManager);
     try {
         await (0,_telegram_typing__WEBPACK_IMPORTED_MODULE_5__.setTyping)(userDetails.chatId);
@@ -67684,9 +67779,11 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! @tg/core/state/state-redis */ "../../packages/tg-core/src/state/state-redis.ts");
 /* harmony import */ var _after_call_records__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ./after-call-records */ "./src/calls/after-call-records.ts");
 /* harmony import */ var _jobs_delayed__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../jobs/delayed */ "./src/jobs/delayed.ts");
-/* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ../data/user-data-crud */ "./src/data/user-data-crud.ts");
-/* harmony import */ var _inhouse_video_policy__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ./inhouse/video-policy */ "./src/calls/inhouse/video-policy.ts");
-/* harmony import */ var _chat_proofs__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ./chat-proofs */ "./src/calls/chat-proofs.ts");
+/* harmony import */ var _telegram_setup_client__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ../telegram/setup-client */ "./src/telegram/setup-client.ts");
+/* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ../data/user-data-crud */ "./src/data/user-data-crud.ts");
+/* harmony import */ var _inhouse_video_policy__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ./inhouse/video-policy */ "./src/calls/inhouse/video-policy.ts");
+/* harmony import */ var _chat_proofs__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! ./chat-proofs */ "./src/calls/chat-proofs.ts");
+
 
 
 
@@ -67784,6 +67881,7 @@ class CallManager {
         this.instanceName = options.instanceName || `CallManager-${this.instanceId}`;
         CallManager.activeInstances.set(this.instanceId, this);
         requeueTarget = this;
+        (0,_telegram_setup_client__WEBPACK_IMPORTED_MODULE_17__.setLiveShowProbe)(() => this.hasActiveInHouseCalls());
     }
     // Static methods for debugging and tracking
     static getInstanceCount() {
@@ -68036,6 +68134,11 @@ class CallManager {
                     await this.waitForChange();
                     continue;
                 }
+                // A swap waits for the live show (setup-client): nothing new starts, so the wait cannot be extended.
+                if ((0,_telegram_setup_client__WEBPACK_IMPORTED_MODULE_17__.swapWaitingForShow)()) {
+                    await Promise.race([(0,telegram_Helpers__WEBPACK_IMPORTED_MODULE_3__.sleep)(IN_HOUSE_BUSY_WAIT_MS), this.waitForChange()]);
+                    continue;
+                }
                 const inHouse = await this.getInHouse();
                 if (inHouse && typeof inHouse.isBusy === 'function' && (await inHouse.isAvailable?.())) {
                     // In-house: one call per free slot, in parallel; wait for a slot to free when full.
@@ -68170,7 +68273,8 @@ class CallManager {
         if (!_call_attempt_cap__WEBPACK_IMPORTED_MODULE_11__.callAttemptCap.claimCapNotice(chatId))
             return;
         const link = `https://ZomCall.netlify.app/${process.env.clientId}/${chatId}`;
-        this.stopLadder(chatId)
+        // The owed-show reminder stays: a capped payer who goes silent gets it ~6 h after the ladder began.
+        this.stopLadder(chatId, { keepReminder: true })
             .then(() => (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_1__.floodSafeSend)(this.client, chatId, { message: (0,_conversation_messages_call_messages__WEBPACK_IMPORTED_MODULE_12__.callStatusMessage)(_call_attempt_cap__WEBPACK_IMPORTED_MODULE_11__.callCappedMessages, chatId, 'capped', { link }) }, { kind: 'call-text', label: 'callManager.capped', maxAgeMs: 90000, intent: 'call' }))
             .catch((error) => { logger.error(`[CallManager] Error sending the capped-call link:`, error); });
     }
@@ -68179,9 +68283,14 @@ class CallManager {
         if (result.status === 'delivered')
             _call_attempt_cap__WEBPACK_IMPORTED_MODULE_11__.callAttemptCap.served(chatId);
         else if (result.status === 'busy_engine' || result.status === 'already_in_call' || result.status === 'not_eligible'
-            || (result.status === 'flood_limited' && (result.reason === 'account_cooldown' || result.reason === 'chat_refused'))) {
+            || (result.status === 'flood_limited' && (result.reason === 'account_cooldown' || result.reason === 'chat_refused'))
+            || (result.status === 'cancelled' && result.reason === 'stale_peer_retry')) {
             _call_attempt_cap__WEBPACK_IMPORTED_MODULE_11__.callAttemptCap.refund(chatId);
         }
+    }
+    /** True while Telegram has call-limited this account (FLOOD_WAIT): no call can be placed, so say no "calling you". */
+    isCallLimited() {
+        return this.callCooldown.isActive();
     }
     /** True when chatId reached the call attempt cap (no ring until a payment or a delivered show): say no "calling you". */
     isCallCapped(chatId, user) {
@@ -68204,12 +68313,12 @@ class CallManager {
         let own = null;
         let rowRead = false;
         try {
-            const db = _data_user_data_crud__WEBPACK_IMPORTED_MODULE_17__.UserDataDtoCrud.getInstance();
+            const db = _data_user_data_crud__WEBPACK_IMPORTED_MODULE_18__.UserDataDtoCrud.getInstance();
             const [row, others] = await Promise.all([db.read(chatId), db.readOtherPersonaRows(chatId)]);
             own = row ?? null;
             rowRead = true;
-            const elsewhere = await (0,_chat_proofs__WEBPACK_IMPORTED_MODULE_19__.readBlockedElsewhere)(chatId, others ?? [], (id) => (0,_chat_proofs__WEBPACK_IMPORTED_MODULE_19__.readChatProofs)(db, id, Date.now()));
-            const block = (0,_inhouse_video_policy__WEBPACK_IMPORTED_MODULE_18__.callBlock)(chatId, row, elsewhere);
+            const elsewhere = await (0,_chat_proofs__WEBPACK_IMPORTED_MODULE_20__.readBlockedElsewhere)(chatId, others ?? [], (id) => (0,_chat_proofs__WEBPACK_IMPORTED_MODULE_20__.readChatProofs)(db, id, Date.now()));
+            const block = (0,_inhouse_video_policy__WEBPACK_IMPORTED_MODULE_19__.callBlock)(chatId, row, elsewhere);
             if (!block)
                 return { blocked: false, own, rowRead };
             logger.log(`[CallManager] Call to ${chatId} skipped: chat is blocked (canReply 0) on ${block === 'own' ? 'this client' : 'another client, not overridden by a clean payment here'}`);
@@ -68235,7 +68344,7 @@ class CallManager {
                 .then(({ createInHouseCallService }) => {
                 this.inHouse = createInHouseCallService(this.client, {
                     requeue: (chatId, delayMs) => { (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_16__.scheduleDelayed)(chatId, "callRequeue", {}, delayMs); },
-                    isLineBusy: () => this.isCallActive(),
+                    isLineBusy: () => this.isCallActive() || (0,_telegram_setup_client__WEBPACK_IMPORTED_MODULE_17__.swapWaitingForShow)(),
                     callEnded: (chatId) => this.onInHouseCallEnded(chatId),
                     dequeue: (chatId) => { this.removeFromQueue(chatId); },
                     hasQueuedCalls: () => this.callQueue.length > 0,
@@ -68448,10 +68557,10 @@ class CallManager {
     }
     /** Fire-and-forget call-status text through the outbound queue; never blocks call state. */
     /** A ring that can never succeed (privacy, unreachable): delete the chat's remaining ladder rings. */
-    async stopLadder(chatId) {
+    async stopLadder(chatId, opts = {}) {
         try {
             const { deleteEventsForChat } = await Promise.resolve(/*! import() */).then(__webpack_require__.bind(__webpack_require__, /*! ./event-ladder/event-cleanup */ "./src/calls/event-ladder/event-cleanup.ts"));
-            await deleteEventsForChat(chatId);
+            await deleteEventsForChat(chatId, opts);
         }
         catch (error) {
             logger.warn(`[CallManager] clearing the ladder for ${chatId} failed`, error?.message ?? error);
@@ -68565,7 +68674,7 @@ class CallManager {
      * resolved id equals chatId (resolveByUsername). The stored accessHash belongs to the old account and is not used.
      */
     async resolveByStoredUsername(chatId) {
-        const row = await _data_user_data_crud__WEBPACK_IMPORTED_MODULE_17__.UserDataDtoCrud.getInstance().read(chatId).catch(() => null);
+        const row = await _data_user_data_crud__WEBPACK_IMPORTED_MODULE_18__.UserDataDtoCrud.getInstance().read(chatId).catch(() => null);
         const username = row?.username;
         if (!username)
             return null;
@@ -68740,7 +68849,11 @@ function noteCallPauseFromText(chatId, text, now = Date.now()) {
  * at its end instead of ~1 min later, and sends no "pick up na" texts meanwhile. "call me" or a complaint ends it.
  */
 function noteCallDeclined(chatId, now = Date.now()) {
-    if (!chatId || callPauseLeftMs(chatId, now) > 0)
+    if (!chatId)
+        return;
+    // A user who declined is not chased: the owed-show reminder reads this (calls/event-ladder/event-executor).
+    (0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_2__.noteMoment)(chatId, 'callDeclined', now);
+    if (callPauseLeftMs(chatId, now) > 0)
         return;
     (0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_2__.noteMoment)(chatId, 'callPausedUntil', now + CALL_PAUSE_MS);
     logger.log(`[call-pause] ${chatId}: ring declined, calls paused ${Math.round(CALL_PAUSE_MS / 60000)} min`);
@@ -69046,8 +69159,9 @@ __webpack_require__.r(__webpack_exports__);
 
 
 const store = () => new _tg_events__WEBPACK_IMPORTED_MODULE_0__.EventStore(_data_user_data_crud__WEBPACK_IMPORTED_MODULE_1__.UserDataDtoCrud.getInstance().getEventsCollection());
-async function deleteEventsForChat(chatId) {
-    return store().deleteByChat(chatId, process.env.clientId);
+/** keepReminder keeps the owed-show reminder (event-ladders owedReminder): only for the call attempt cap. */
+async function deleteEventsForChat(chatId, opts = {}) {
+    return store().deleteByChat(chatId, process.env.clientId, opts);
 }
 
 
@@ -69062,11 +69176,14 @@ async function deleteEventsForChat(chatId) {
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   OWED_REMINDER_SPREAD_MS: () => (/* binding */ OWED_REMINDER_SPREAD_MS),
 /* harmony export */   deferEventsForChat: () => (/* binding */ deferEventsForChat),
 /* harmony export */   executeEvent: () => (/* binding */ executeEvent),
 /* harmony export */   hasPendingEventsForChat: () => (/* binding */ hasPendingEventsForChat),
 /* harmony export */   hasPendingEventsForClient: () => (/* binding */ hasPendingEventsForClient),
 /* harmony export */   holdCallsUntil: () => (/* binding */ holdCallsUntil),
+/* harmony export */   keepOwedReminderForPause: () => (/* binding */ keepOwedReminderForPause),
+/* harmony export */   owedReminderStagger: () => (/* binding */ owedReminderStagger),
 /* harmony export */   scheduleInHouseFollowUp: () => (/* binding */ scheduleInHouseFollowUp),
 /* harmony export */   scheduleInHousePrivacyProbes: () => (/* binding */ scheduleInHousePrivacyProbes),
 /* harmony export */   scheduleLadder: () => (/* binding */ scheduleLadder),
@@ -69076,14 +69193,17 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var ___WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! .. */ "./src/calls/index.ts");
 /* harmony import */ var _call_pause__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../call-pause */ "./src/calls/call-pause.ts");
 /* harmony import */ var _call_attempt_cap__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ../call-attempt-cap */ "./src/calls/call-attempt-cap.ts");
-/* harmony import */ var _telegram_client_access__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ../../telegram/client-access */ "./src/telegram/client-access.ts");
-/* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ../../data/user-data-crud */ "./src/data/user-data-crud.ts");
-/* harmony import */ var _payments_ladder__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../../payments/ladder */ "./src/payments/ladder.ts");
-/* harmony import */ var _telegram_typing__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ../../telegram/typing */ "./src/telegram/typing.ts");
-/* harmony import */ var _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ../../conversation/state/user-state */ "./src/conversation/state/user-state.ts");
-/* harmony import */ var _telegram_send_message__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ../../telegram/send-message */ "./src/telegram/send-message.ts");
-/* harmony import */ var _telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ../../telegram/flood-safe-send */ "./src/telegram/flood-safe-send.ts");
-/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _call_flood_cooldown__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ../call-flood-cooldown */ "./src/calls/call-flood-cooldown.ts");
+/* harmony import */ var _telegram_client_access__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ../../telegram/client-access */ "./src/telegram/client-access.ts");
+/* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../../data/user-data-crud */ "./src/data/user-data-crud.ts");
+/* harmony import */ var _payments_ladder__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ../../payments/ladder */ "./src/payments/ladder.ts");
+/* harmony import */ var _payments_service_eligibility__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ../../payments/service-eligibility */ "./src/payments/service-eligibility.ts");
+/* harmony import */ var _conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ../../conversation/state/chat-moments */ "./src/conversation/state/chat-moments.ts");
+/* harmony import */ var _telegram_typing__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ../../telegram/typing */ "./src/telegram/typing.ts");
+/* harmony import */ var _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ../../conversation/state/user-state */ "./src/conversation/state/user-state.ts");
+/* harmony import */ var _telegram_send_message__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../../telegram/send-message */ "./src/telegram/send-message.ts");
+/* harmony import */ var _telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../../telegram/flood-safe-send */ "./src/telegram/flood-safe-send.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
 
 
 
@@ -69096,30 +69216,33 @@ __webpack_require__.r(__webpack_exports__);
 
 
 
-const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_11__.Logger('tg-aut:event-executor');
+
+
+
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_14__.Logger('tg-aut:event-executor');
 /**
  * Legacy ladder lines that promise a ring right now ("Wait wait, I'm calling you again", "Wait, let me try you again":
  * packages/tg-events event-ladders). The in-house "pick up, I'm calling you" nudges are not these: they go out while
  * the ring is ringing (journey U ring ladder).
  */
 const LADDER_CALLING_LINE = /^Wait\b/i;
-const store = () => new _tg_events__WEBPACK_IMPORTED_MODULE_0__.EventStore(_data_user_data_crud__WEBPACK_IMPORTED_MODULE_5__.UserDataDtoCrud.getInstance().getEventsCollection());
+const store = () => new _tg_events__WEBPACK_IMPORTED_MODULE_0__.EventStore(_data_user_data_crud__WEBPACK_IMPORTED_MODULE_6__.UserDataDtoCrud.getInstance().getEventsCollection());
 async function sendMessage(chatId, text) {
-    const client = _telegram_client_access__WEBPACK_IMPORTED_MODULE_4__.TelegramManager.getClient();
+    const client = _telegram_client_access__WEBPACK_IMPORTED_MODULE_5__.TelegramManager.getClient();
     // cache/dialogs -> stored accessHash -> cached username (a bare chatId is unaddressable after a
     // restart or account swap). A total miss throws so classifyError/retry handle it as before.
-    const entity = await (0,_telegram_send_message__WEBPACK_IMPORTED_MODULE_9__.resolveAutomatedPeer)(client, chatId);
+    const entity = await (0,_telegram_send_message__WEBPACK_IMPORTED_MODULE_12__.resolveAutomatedPeer)(client, chatId);
     if (!entity)
         throw new Error(`Could not resolve ${chatId}: no cached entity, accessHash or username match`);
     // Show a "typing…" indicator before sending so the message feels human (setTyping also
     // waits ~2s, giving a natural pause). Best-effort — it swallows its own errors.
-    await (0,_telegram_typing__WEBPACK_IMPORTED_MODULE_7__.setTyping)(entity);
+    await (0,_telegram_typing__WEBPACK_IMPORTED_MODULE_10__.setTyping)(entity);
     // Messages with <b> bold or a link render via HTML; show the link preview card for URLs.
     const html = /<b>|<\/b>|<a /i.test(text);
     const hasLink = (0,_tg_events__WEBPACK_IMPORTED_MODULE_0__.isUrlMessage)(text);
     // Through the OutboundQueue (reminder tier). A flood the queue could not outwait still reaches
     // classifyError below, which DEFERs the event as before.
-    await (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_10__.floodSafeSend)(client, entity, {
+    await (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_13__.floodSafeSend)(client, entity, {
         message: text,
         parseMode: html ? 'html' : undefined,
         linkPreview: hasLink,
@@ -69127,13 +69250,32 @@ async function sendMessage(chatId, text) {
 }
 async function executeEvent(event) {
     try {
-        if (!_telegram_client_access__WEBPACK_IMPORTED_MODULE_4__.TelegramManager.instanceExist()) {
+        if (!_telegram_client_access__WEBPACK_IMPORTED_MODULE_5__.TelegramManager.instanceExist()) {
             logger.warn(`instance not ready chat=${event.chatId} — TRANSIENT`);
             return 'TRANSIENT';
         }
-        const userDetail = await _data_user_data_crud__WEBPACK_IMPORTED_MODULE_5__.UserDataDtoCrud.getInstance().read(event.chatId);
+        const userDetail = await _data_user_data_crud__WEBPACK_IMPORTED_MODULE_6__.UserDataDtoCrud.getInstance().read(event.chatId);
+        // The owed-show reminder never goes out while our account's calls are paused (a reply could not be rung): it is set
+        // again for the end of the pause. Never turned into a ring by the user's own "wait" pause below either.
+        if ((0,_tg_events__WEBPACK_IMPORTED_MODULE_0__.isOwedReminder)(event)) {
+            const pauseMs = _call_flood_cooldown__WEBPACK_IMPORTED_MODULE_4__.callFloodCooldown.remainingMs();
+            if (pauseMs > 0) {
+                // A new record (this one is deleted on SUCCESS): the same reminder, after the pause.
+                const { _id, ...rest } = event;
+                await store().createMultiple([{ ...rest, time: Date.now() + pauseMs + 15000 + owedReminderStagger(event.chatId), attempts: 0 }]);
+                logger.log(`owed-show reminder held chat=${event.chatId}: account calls paused (${Math.ceil(pauseMs / 60000)} min left)`);
+                return 'SUCCESS';
+            }
+            if ((0,_call_pause__WEBPACK_IMPORTED_MODULE_2__.callPauseLeftMs)(event.chatId) > 0) {
+                logger.log(`owed-show reminder skipped chat=${event.chatId}: the user paused calls`);
+                return 'PERMANENT';
+            }
+            // The cap's episodes come back from Redis only before the first dispatch after a boot; a reminder due before any
+            // ring in this process must still see the rings the last process made (journey OWR1).
+            await _call_attempt_cap__WEBPACK_IMPORTED_MODULE_3__.callAttemptCap.ensureSeeded();
+        }
         // Pure gate decision (all product rules live in decideEventAction — see @tg/events).
-        const action = (0,_tg_events__WEBPACK_IMPORTED_MODULE_0__.decideEventAction)(event, userDetail, (u) => (0,_payments_ladder__WEBPACK_IMPORTED_MODULE_6__.canStartService)(u, u.payAmount ?? 0));
+        const action = (0,_tg_events__WEBPACK_IMPORTED_MODULE_0__.decideEventAction)(event, userDetail, (u) => (0,_payments_ladder__WEBPACK_IMPORTED_MODULE_7__.canStartService)(u, u.payAmount ?? 0), (u) => owedReminderDue(event, u));
         if (action === 'BLOCK') {
             logger.warn(`no-ops chat=${event.chatId} (missing user or canReply=0) — PERMANENT`);
             return 'PERMANENT';
@@ -69142,9 +69284,13 @@ async function executeEvent(event) {
             logger.warn(`not eligible chat=${event.chatId} (payAmount=${userDetail?.payAmount}) — PERMANENT`);
             return 'PERMANENT';
         }
+        if (action === 'SKIP') {
+            logger.log(`owed-show reminder skipped chat=${event.chatId} (not owed, replied, declined, marked fake, or neither capped nor stopped by a call pause)`);
+            return 'PERMANENT';
+        }
         // A scheduled event is now driving engagement — cancel any pending early-reping timeout
         // for this chat so the standalone reping timer doesn't double-ping.
-        _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_8__.stateManager.clearRepingTimeout(event.chatId);
+        _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_11__.stateManager.clearRepingTimeout(event.chatId);
         // The user said "don't call / wait": no ring and no "calling you / pick up" text now. The ladder is held as one
         // ring at the end of the pause (holdCallsUntil); this step is replaced by it.
         const pausedMs = (0,_call_pause__WEBPACK_IMPORTED_MODULE_2__.callPauseLeftMs)(event.chatId);
@@ -69156,8 +69302,8 @@ async function executeEvent(event) {
         // The chat reached the call attempt cap (calls/call-attempt-cap.ts): no ring until a payment or a delivered show, so
         // no ring step and no "pick up, I'm calling" text (it would chase a ring that never comes); the Zoom link goes out
         // once instead (noticeCapped). A link-only ladder message is still sent: it is the way to reach us now.
-        const callManager = _telegram_client_access__WEBPACK_IMPORTED_MODULE_4__.TelegramManager.getInstance().callManager;
-        if (callManager?.isCallCapped?.(event.chatId, userDetail) && !(action === 'SEND' && (0,_tg_events__WEBPACK_IMPORTED_MODULE_0__.isUrlMessage)(event.payload.message ?? ''))) {
+        const callManager = _telegram_client_access__WEBPACK_IMPORTED_MODULE_5__.TelegramManager.getInstance().callManager;
+        if (callManager?.isCallCapped?.(event.chatId, userDetail) && !(action === 'SEND' && ((0,_tg_events__WEBPACK_IMPORTED_MODULE_0__.isUrlMessage)(event.payload.message ?? '') || (0,_tg_events__WEBPACK_IMPORTED_MODULE_0__.isOwedReminder)(event)))) {
             logger.log(`${event.type} skipped chat=${event.chatId}: call attempt cap reached`);
             callManager.noticeCapped?.(event.chatId);
             return 'PERMANENT';
@@ -69170,7 +69316,7 @@ async function executeEvent(event) {
         }
         // action === 'SEND'. Every ladder text chases a ring; a chat blocked for calls (CallManager.isBlocked -> callBlock)
         // is never rung, so it gets none of them (journey F3b). A failed block read sends, as the ring does.
-        if (await _telegram_client_access__WEBPACK_IMPORTED_MODULE_4__.TelegramManager.getInstance().callManager?.isBlocked?.(event.chatId)) {
+        if (await _telegram_client_access__WEBPACK_IMPORTED_MODULE_5__.TelegramManager.getInstance().callManager?.isBlocked?.(event.chatId)) {
             logger.log(`message skipped chat=${event.chatId}: chat blocked for calls (no ring to chase)`);
             return 'PERMANENT';
         }
@@ -69180,7 +69326,9 @@ async function executeEvent(event) {
             logger.log(`message skipped chat=${event.chatId}: next ring is backed off (call attempt cap)`);
             return 'PERMANENT';
         }
-        await sendMessage(event.chatId, event.payload.message ?? '');
+        await sendMessage(event.chatId, (0,_tg_events__WEBPACK_IMPORTED_MODULE_0__.isOwedReminder)(event) ? owedReminderText(event, userDetail) : (event.payload.message ?? ''));
+        if ((0,_tg_events__WEBPACK_IMPORTED_MODULE_0__.isOwedReminder)(event))
+            (0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_9__.noteMoment)(event.chatId, 'owedReminder');
         return 'SUCCESS';
     }
     catch (error) {
@@ -69201,10 +69349,13 @@ async function scheduleLadder(chatId, type = '1') {
     const inHouse = await inHouseCallsActive();
     const events = (inHouse ? _tg_events__WEBPACK_IMPORTED_MODULE_0__.buildInHouseEventLadder : _tg_events__WEBPACK_IMPORTED_MODULE_0__.buildPaidEventLadder)(chatId, clientId, type, Date.now());
     await s.createMultiple(events);
+    // One owed-show reminder per chat: set (or replaced) beside the in-house ladder.
+    if (inHouse)
+        await s.putReminder((0,_tg_events__WEBPACK_IMPORTED_MODULE_0__.buildOwedReminder)(chatId, clientId, Date.now()));
     logger.log(`Scheduled ${events.length} ${inHouse ? 'in-house ' : ''}events for ${clientId} | ${chatId}`);
     // A fresh ladder is a new user action (payment / request): the in-house retry episodes may run once more.
     try {
-        (await _telegram_client_access__WEBPACK_IMPORTED_MODULE_4__.TelegramManager.getInstance()?.callManager?.getInHouse?.())?.resetRetryEpisodes?.(chatId);
+        (await _telegram_client_access__WEBPACK_IMPORTED_MODULE_5__.TelegramManager.getInstance()?.callManager?.getInHouse?.())?.resetRetryEpisodes?.(chatId);
     }
     catch { /* in-house unavailable: nothing to reset */ }
 }
@@ -69212,7 +69363,8 @@ async function scheduleLadder(chatId, type = '1') {
 async function scheduleInHouseFollowUp(chatId, delayMs) {
     const clientId = process.env.clientId;
     const s = store();
-    await s.deleteByChat(chatId, clientId);
+    // The owed-show reminder stays: a cut show still owes the show (a delivered one clears every event).
+    await s.deleteByChat(chatId, clientId, { keepReminder: true });
     await s.createMultiple((0,_tg_events__WEBPACK_IMPORTED_MODULE_0__.buildInHouseFollowUp)(chatId, clientId, Date.now(), delayMs));
     logger.log(`Scheduled in-house follow-up for ${clientId} | ${chatId} (first re-call in ${Math.round(delayMs / 1000)}s)`);
 }
@@ -69220,7 +69372,7 @@ async function scheduleInHouseFollowUp(chatId, delayMs) {
 async function scheduleLegacyLadder(chatId, type, opts) {
     const clientId = process.env.clientId;
     const s = store();
-    await s.deleteByChat(chatId, clientId);
+    await s.deleteByChat(chatId, clientId, { keepReminder: true });
     // Trimmed: no mute/"network" lines (already said), no link straight after the one just sent.
     const events = (0,_tg_events__WEBPACK_IMPORTED_MODULE_0__.buildPostInHouseFailureLadder)(chatId, clientId, type, Date.now(), opts.linkSent);
     await s.createMultiple(events);
@@ -69257,8 +69409,67 @@ async function hasPendingEventsForChat(chatId) {
  * ring / follow-up / probe): a show is owed, so proof calls (calls/proof-moment.ts) stay off the line.
  */
 async function hasPendingEventsForClient() {
-    const collection = _data_user_data_crud__WEBPACK_IMPORTED_MODULE_5__.UserDataDtoCrud.getInstance().getEventsCollection();
+    const collection = _data_user_data_crud__WEBPACK_IMPORTED_MODULE_6__.UserDataDtoCrud.getInstance().getEventsCollection();
     return (await collection.countDocuments({ clientId: process.env.clientId }, { limit: 1 })) > 0;
+}
+/**
+ * Our account's call pause (FLOOD_WAIT) cleared this owed payer's ladder: keep their owed-show reminder (marked
+ * `paused`: due without the call attempt cap), or set one for OWED_REMINDER_AFTER_MS from now. The executor holds it
+ * past the pause and owedReminderDue decides at send time, as for every reminder.
+ */
+async function keepOwedReminderForPause(chatId) {
+    await store().keepReminderForPause((0,_tg_events__WEBPACK_IMPORTED_MODULE_0__.buildOwedReminder)(chatId, process.env.clientId, Date.now()));
+}
+/**
+ * Is the owed-show reminder (event-ladders buildOwedReminder) for this payer? Still owed a show that can be served, not
+ * marked fake, silent since the ladder began (chat moment 'user'), never declined since (chat moment 'callDeclined'),
+ * and either at the call attempt cap (calls/call-attempt-cap.ts: no ring until they act) or stopped by our account's
+ * call pause (any ring count; owedReminderText picks the text that is true).
+ * canReply 0 is decideEventAction's BLOCK; a chat blocked for calls is skipped by the executor's isBlocked check.
+ */
+/**
+ * Reminders held by an account pause are released spread over ~15 min after it ends (one fixed offset per chat), not
+ * all in the same second with the same text.
+ */
+const OWED_REMINDER_SPREAD_MS = 15 * 60000;
+function owedReminderStagger(chatId) {
+    let h = 2166136261;
+    for (const c of String(chatId))
+        h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+    return ((h >>> 0) % (OWED_REMINDER_SPREAD_MS / 1000)) * 1000;
+}
+function owedReminderDue(event, user) {
+    if (user.fakePaymentAt != null)
+        return false;
+    if (!(0,_payments_ladder__WEBPACK_IMPORTED_MODULE_7__.hasPendingPaidService)(user) || !(0,_payments_service_eligibility__WEBPACK_IMPORTED_MODULE_8__.showStillServable)(user))
+        return false;
+    const since = Number(event.payload?.since) || 0;
+    if (((0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_9__.momentAt)(event.chatId, 'user') ?? 0) > since)
+        return false;
+    if (((0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_9__.momentAt)(event.chatId, 'callDeclined') ?? 0) > since)
+        return false;
+    // One per payment: a reply to the reminder starts a new ladder with its own reminder record; it stays silent
+    // until a newer payment is credited.
+    const paidAt = Math.max(Number(user.lastPaidAt) || 0, (0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_9__.momentAt)(event.chatId, 'paymentCredited') ?? 0);
+    if (((0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_9__.momentAt)(event.chatId, 'owedReminder') ?? -1) >= paidAt)
+        return false;
+    if (_telegram_client_access__WEBPACK_IMPORTED_MODULE_5__.TelegramManager.getInstance().callManager?.isCallCapped?.(event.chatId, user) === true)
+        return true;
+    return event.payload?.paused === true;
+}
+/**
+ * "I tried calling you so many times" when that is true (the cap, or OWED_REMINDER_MIN_RINGS rings before our account's
+ * call pause); otherwise the pause stopped the calls first (fewer rings, or paid during the pause): "Telegram stopped my
+ * calls for a while". One record, so one of the two per payment. After an account swap the new account has none of
+ * the old one's rings, so a paused reminder gets the pause text.
+ */
+function owedReminderText(event, user) {
+    const tried = event.payload?.message ?? '';
+    if (event.payload?.paused !== true)
+        return tried;
+    if (_telegram_client_access__WEBPACK_IMPORTED_MODULE_5__.TelegramManager.getInstance().callManager?.isCallCapped?.(event.chatId, user) === true)
+        return tried;
+    return _call_attempt_cap__WEBPACK_IMPORTED_MODULE_3__.callAttemptCap.episodeAttempts(event.chatId, user) >= _tg_events__WEBPACK_IMPORTED_MODULE_0__.OWED_REMINDER_MIN_RINGS ? tried : _tg_events__WEBPACK_IMPORTED_MODULE_0__.OWED_PAUSED_REMINDER_TEXT;
 }
 
 
@@ -70250,6 +70461,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   AUTO_RETRY_WINDOW_MS: () => (/* binding */ AUTO_RETRY_WINDOW_MS),
 /* harmony export */   DROPPED_RECALL_MS: () => (/* binding */ DROPPED_RECALL_MS),
+/* harmony export */   FLOOD_LINK_REPLY_GAP_MS: () => (/* binding */ FLOOD_LINK_REPLY_GAP_MS),
 /* harmony export */   InHouseCallService: () => (/* binding */ InHouseCallService),
 /* harmony export */   MAX_FAILED_PROBES_PER_PLAN: () => (/* binding */ MAX_FAILED_PROBES_PER_PLAN),
 /* harmony export */   MEDIA_FAILED_WINDOW_MS: () => (/* binding */ MEDIA_FAILED_WINDOW_MS),
@@ -70265,6 +70477,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   PROBE_FAILURE_CACHE_MS: () => (/* binding */ PROBE_FAILURE_CACHE_MS),
 /* harmony export */   PROGRESS_CHECKPOINT_MS: () => (/* binding */ PROGRESS_CHECKPOINT_MS),
 /* harmony export */   SAFETY_FOLLOW_UP_SLACK_MS: () => (/* binding */ SAFETY_FOLLOW_UP_SLACK_MS),
+/* harmony export */   STALE_PEER_RETRY_MS: () => (/* binding */ STALE_PEER_RETRY_MS),
 /* harmony export */   STOP_SETTLE_WAIT_MS: () => (/* binding */ STOP_SETTLE_WAIT_MS),
 /* harmony export */   UNANSWERED_RETRY_MS: () => (/* binding */ UNANSWERED_RETRY_MS),
 /* harmony export */   UNREACHABLE_COOLDOWN_MS: () => (/* binding */ UNREACHABLE_COOLDOWN_MS),
@@ -70358,6 +70571,8 @@ const RING_ALLOWANCE_MS = 60 * 1000;
 /** Retries of the flood-limited Zoom link when its send fails, and the base delay (grows per attempt). */
 const FLOOD_LINK_RETRIES = 2;
 const FLOOD_LINK_RETRY_MS = 20 * 1000;
+/** A message during an account pause re-sends the Zoom-link text at most this often per chat (the floodLinks entry). */
+const FLOOD_LINK_REPLY_GAP_MS = 5 * 60 * 1000;
 /**
  * The pre-ring steps (user read, ffprobe, peer resolve) normally take seconds. If one never settles
  * (keerthi1/arpitha2 2026-10-11: an ffprobe exited but Node never saw the exit, so its callback never
@@ -70370,6 +70585,8 @@ const PRIVACY_RESET_WINDOW_MS = 30 * 60 * 1000;
 const PRIVACY_RESET_MAX_PER_WINDOW = 3;
 /** Per-chat cooldown after USER_IS_BLOCKED / entity-not-found so re-queued ladders stop re-ringing. */
 const UNREACHABLE_COOLDOWN_MS = 30 * 60 * 1000;
+/** A ring that failed on a stale cached peer ("Can only call users") is retried once after this. */
+const STALE_PEER_RETRY_MS = 60 * 1000;
 class StepTimeout extends Error {
 }
 function withStepTimeout(work, ms, step) {
@@ -70460,6 +70677,8 @@ class InHouseCallService {
         this.unreachableNotices = new Map();
         /** Per-chat cooldown after unreachable failure (USER_IS_BLOCKED / entity not found), cleared on user action. */
         this.unreachableChats = new Map();
+        /** Chats whose ring failed on a stale cached peer ("Can only call users") and got their one retry this episode. */
+        this.stalePeerRetries = new Map();
         /** Last time each chat was sent the Zoom link because calls are paused (once per cooldown episode). */
         this.floodLinks = new _call_notes__WEBPACK_IMPORTED_MODULE_7__.NoteMap('floodLinks', () => this.deps?.notes);
         /** Running progress checkpoints per chat: stop() resolves with the position reached (after any write in flight). */
@@ -71245,18 +71464,30 @@ class InHouseCallService {
             void this.safeNotify({ title: 'Calls paused', fields: [{ label: 'Duration', value: `${Math.ceil(pauseMs / 60000)} min`, code: false }, { label: 'Reason', value: `account call-limited (${label})`, code: false }, { label: 'Action', value: 'users get the Zoom link instead', code: false }] });
     }
     /**
-     * This chat's call cannot be placed while the account is call-limited: drop its ladder (nothing
-     * re-arms) and send the VCUI link once per cooldown, so a payer is not left waiting for a ring.
+     * This chat's call cannot be placed while the account is call-limited: drop its ladder (nothing re-arms a ring; an
+     * account pause keeps the chat's owed-show reminder, so a silent owed payer is asked to reply after it) and send the
+     * VCUI link once per cooldown, so a payer is not left waiting for a ring. `reply`: the user wrote while the account is
+     * paused (call-initiation): the link text answers them even if it already went out this pause, at most once per
+     * FLOOD_LINK_REPLY_GAP_MS per chat.
      */
-    async leaveFloodLimited(chatId) {
-        await this.safeClearEvents(chatId);
+    async leaveFloodLimited(chatId, opts = {}) {
+        if (this.cooldown.isActive()) {
+            // Our account's pause stopped the calls: the payer's owed-show reminder stays (after the pause, once).
+            await this.safeClearEvents(chatId, { keepReminder: true });
+            await this.safeKeepReminder(chatId);
+        }
+        else {
+            await this.safeClearEvents(chatId);
+        }
         const link = this.deps.vcuiLink?.(chatId);
         if (!link)
             return;
         const last = this.floodLinks.get(chatId);
-        // Once per account pause, or once per refusal of this chat.
+        // Once per account pause, or once per refusal of this chat; again only to answer a message of theirs (reply).
         const since = this.cooldown.isActive() ? this.cooldown.episodeStart() : this.cooldown.refusedAt(chatId);
-        if (last !== undefined && last >= since)
+        if (!opts.reply && last !== undefined && last >= since)
+            return;
+        if (opts.reply && last !== undefined && last >= since && this.now() - last < FLOOD_LINK_REPLY_GAP_MS)
             return;
         this.floodLinks.set(chatId, this.now());
         if (this.floodLinks.size > 5000)
@@ -71317,6 +71548,7 @@ class InHouseCallService {
         this.legacyLadders.delete(chatId);
         this.autoRetries.delete(chatId);
         this.unreachableChats.delete(chatId);
+        this.stalePeerRetries.delete(chatId);
         if (!opts.keepPrivacy)
             this.privacyEpisodes.delete(chatId);
     }
@@ -71422,6 +71654,9 @@ class InHouseCallService {
         const unreachable = this.unreachableResult(plan, error);
         if (unreachable)
             return unreachable;
+        const stalePeer = this.stalePeerRetry(chatId, error);
+        if (stalePeer)
+            return stalePeer;
         const flood = requesting ? (0,_call_flood_cooldown__WEBPACK_IMPORTED_MODULE_4__.classifyCallFlood)(error) : null;
         if (flood) {
             this.noteCallFlood(flood, chatId);
@@ -71430,6 +71665,25 @@ class InHouseCallService {
         this.logger.error(`[in-house-calls] call setup failed for ${chatId}`, error);
         this.safeWarn({ title: 'Fallback', fields: [{ label: 'Chat', value: chatId, code: false }, { label: 'Reason', value: 'setup error', code: false }, { label: 'Error', value: error?.message ?? '', code: false }] }, `fallback:${chatId}`);
         return { status: 'fallback', reason: 'setup_error', videoId: plan.videoId, videoType: plan.videoType };
+    }
+    /**
+     * The engine resolved the cached peer to something that is not a user ("Can only call users", CallEngine): a stale
+     * cached entity, which cleared by itself in 2 of 3 chats (Dec 2026). Once per retry episode: refresh the entity, give
+     * the attempt back (settleAttempt) and ring again after STALE_PEER_RETRY_MS. A second time is today's fallback.
+     */
+    stalePeerRetry(chatId, error) {
+        if (!/Can only call users/i.test(error?.message ?? ''))
+            return null;
+        if (this.stalePeerRetries.has(chatId))
+            return null;
+        this.stalePeerRetries.set(chatId, this.now());
+        if (this.stalePeerRetries.size > 5000)
+            this.stalePeerRetries.delete(this.stalePeerRetries.keys().next().value);
+        if (this.deps.refreshPeer)
+            void this.deps.refreshPeer(chatId).catch((e) => { this.logger.warn(`[in-house-calls] ${chatId}: refreshing the peer failed`, e?.message ?? e); });
+        this.deps.requeue(chatId, STALE_PEER_RETRY_MS);
+        this.logger.warn(`[in-house-calls] ${chatId}: cached peer is not a user; refreshed, ringing again in ${STALE_PEER_RETRY_MS / 1000}s`);
+        return { status: 'cancelled', reason: 'stale_peer_retry' };
     }
     /** The call-summary fields of a show call (outgoing or answered incoming). */
     showSummary(plan, record, result) {
@@ -72026,12 +72280,20 @@ class InHouseCallService {
             map.delete(map.keys().next().value);
         return true;
     }
-    async safeClearEvents(chatId) {
+    async safeClearEvents(chatId, opts = {}) {
         try {
-            await this.deps.clearEvents?.(chatId);
+            await this.deps.clearEvents?.(chatId, opts);
         }
         catch (error) {
             this.logger.warn(`[in-house-calls] clearing events for ${chatId} failed`, error?.message ?? error);
+        }
+    }
+    async safeKeepReminder(chatId) {
+        try {
+            await this.deps.keepReminderForPause?.(chatId);
+        }
+        catch (error) {
+            this.logger.warn(`[in-house-calls] keeping the owed-show reminder for ${chatId} failed`, error?.message ?? error);
         }
     }
     notifyCallEnded(chatId) {
@@ -72389,9 +72651,13 @@ function createInHouseCallService(client, hooks) {
             await scheduleInHouseFollowUp(chatId, safetyDelayMs);
             logger.log(`[in-house-calls] ${chatId} connected: ladder replaced by a safety follow-up in ${Math.round(safetyDelayMs / 1000)}s`);
         },
-        clearEvents: async (chatId) => {
+        clearEvents: async (chatId, opts) => {
             const { deleteEventsForChat } = await Promise.resolve(/*! import() */).then(__webpack_require__.bind(__webpack_require__, /*! ../event-ladder/event-cleanup */ "./src/calls/event-ladder/event-cleanup.ts"));
-            await deleteEventsForChat(chatId);
+            await deleteEventsForChat(chatId, opts);
+        },
+        keepReminderForPause: async (chatId) => {
+            const { keepOwedReminderForPause } = await Promise.resolve(/*! import() */).then(__webpack_require__.bind(__webpack_require__, /*! ../event-ladder/event-executor */ "./src/calls/event-ladder/event-executor.ts"));
+            await keepOwedReminderForPause(chatId);
         },
         callEnded: (chatId) => hooks.callEnded?.(chatId),
         hasQueuedCalls: () => hooks.hasQueuedCalls?.() ?? false,
@@ -72456,6 +72722,19 @@ function createInHouseCallService(client, hooks) {
             if (byName)
                 logger.warn(`[in-house-calls] ${chatId}: not resolvable by id on this account (swap?); resolved via its username`);
             return byName ?? chatId;
+        },
+        // "Can only call users": the cached entity is stale. Fetch the user again (by id, else the stored @username, as
+        // resolvePeer) and overwrite the cache entry so the retry uses it.
+        refreshPeer: async (chatId) => {
+            let fresh = await client.getEntity(chatId).catch(() => null);
+            if (!(fresh instanceof telegram__WEBPACK_IMPORTED_MODULE_4__.Api.User)) {
+                const row = await db.read(chatId).catch(() => undefined);
+                fresh = row?.username ? await (0,_tg_core_telegram_utils_resolveEntity__WEBPACK_IMPORTED_MODULE_24__.resolveByUsername)(client, chatId, row.username) : null;
+            }
+            if (fresh instanceof telegram__WEBPACK_IMPORTED_MODULE_4__.Api.User)
+                _tg_core_cache_EntityCacheManager__WEBPACK_IMPORTED_MODULE_11__.EntityCacheManager.getInstance().put(chatId, fresh);
+            else
+                logger.warn(`[in-house-calls] ${chatId}: peer refresh found no user`);
         },
         // Ops test call: a plain username lookup (ResolveUsername) on this account; only users can be called.
         resolveUsername: async (username) => {
@@ -78362,6 +78641,8 @@ async function requestSpamSwap(reason, days) {
             logger.error(`[SPAM SWAP] Cannot trigger client setup: runtime config base is missing`);
             return;
         }
+        // The account still works: a live in-house show finishes first (max 10 min; setup-client SWAP_SHOW_WAIT_MS).
+        await (0,_telegram_setup_client__WEBPACK_IMPORTED_MODULE_16__.waitForLiveShowBeforeSwap)(reason);
         const url = `${runtimeBase}/setupClient/${process.env.clientId}?archiveOld=true&days=${(0,_telegram_spam_state__WEBPACK_IMPORTED_MODULE_18__.clampSwapRestDays)(days)}&formalities=true&reason=${encodeURIComponent(reason)}`;
         const setupResult = await (0,_telegram_setup_client__WEBPACK_IMPORTED_MODULE_16__.requestClientSetup)(url, _tg_core_utils_fetchWithTimeout__WEBPACK_IMPORTED_MODULE_19__.fetchWithTimeout, process.env.clientId);
         if (!setupResult.swapped) {
@@ -84603,7 +84884,7 @@ __webpack_require__.r(__webpack_exports__);
 // runtime objects of this process, not chat history.
 const MOMENTS = new Set([
     'user', 'returned', 'replied', 'pitch', 'pitchSent', 'demo', 'fullShow', 'priceAsked', 'greeting', 'autoCall', 'paymentPhoto', 'paymentJudged', 'paymentVerdict', 'paymentCredited', 'payClaim', 'fraudWarned',
-    'fraudReminder', 'demoPricePrompt', 'callRequestBlockedUntil', 'callPausedUntil', 'usedUpAnswered', 'queued',
+    'fraudReminder', 'demoPricePrompt', 'callRequestBlockedUntil', 'callPausedUntil', 'callDeclined', 'usedUpAnswered', 'owedReminder', 'queued',
 ]);
 const MAX_CHATS = 5000;
 /** Matches the UserState TTL: nothing here is consulted after a day. */
@@ -97833,6 +98114,9 @@ class JobManager {
             await repause();
             return;
         }
+        // The account still works: a live in-house show finishes first (max 10 min), before the budget is read or
+        // charged, so a restart during the wait spends nothing; the cycle re-read below catches changes meanwhile.
+        await (0,_telegram_setup_client__WEBPACK_IMPORTED_MODULE_31__.waitForLiveShowBeforeSwap)('promotion health');
         const clientId = process.env.clientId || 'unknown';
         const budget = await (0,_tg_channel_state_channel_message_promotions_orchestrator_promo_health_ladder__WEBPACK_IMPORTED_MODULE_29__.readPromoSwapBudget)(_tg_core_utils_Redis_Redis_Client__WEBPACK_IMPORTED_MODULE_23__.RedisClient, 'tgaut', clientId, now);
         if ('reason' in budget) {
@@ -136986,13 +137270,21 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   SETUP_CLIENT_MAX_NO_CANDIDATE: () => (/* binding */ SETUP_CLIENT_MAX_NO_CANDIDATE),
 /* harmony export */   SETUP_CLIENT_PENDING_BACKOFF_MS: () => (/* binding */ SETUP_CLIENT_PENDING_BACKOFF_MS),
 /* harmony export */   SETUP_CLIENT_POST_SWAP_MS: () => (/* binding */ SETUP_CLIENT_POST_SWAP_MS),
+/* harmony export */   SWAP_SHOW_POLL_MS: () => (/* binding */ SWAP_SHOW_POLL_MS),
+/* harmony export */   SWAP_SHOW_WAIT_MS: () => (/* binding */ SWAP_SHOW_WAIT_MS),
 /* harmony export */   requestClientSetup: () => (/* binding */ requestClientSetup),
 /* harmony export */   resetSetupClientBackoff: () => (/* binding */ resetSetupClientBackoff),
+/* harmony export */   setLiveShowProbe: () => (/* binding */ setLiveShowProbe),
 /* harmony export */   setupClientSuppressed: () => (/* binding */ setupClientSuppressed),
+/* harmony export */   swapWaitingForShow: () => (/* binding */ swapWaitingForShow),
+/* harmony export */   waitForLiveShowBeforeSwap: () => (/* binding */ waitForLiveShowBeforeSwap),
 /* harmony export */   withReportedMobile: () => (/* binding */ withReportedMobile)
 /* harmony export */ });
 /* harmony import */ var _tg_core_account_health_handoff__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/core/account-health/handoff */ "../../packages/tg-core/src/account-health/handoff.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
 
+
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_1__.Logger('tg-aut:setup-client');
 const VALID_STATUSES = new Set([
     'swapped',
     'disabled',
@@ -137065,7 +137357,62 @@ let flatNoCandidateStreak = 0;
 let stopReason = null;
 /** The deadline set by the last degraded no_candidate (names the hold in the message). */
 let degradedHoldUntil = 0;
+/**
+ * Swap wait (owner 2026-12-24): a swap restarts this process and would cut an in-house show that is playing. A swap for
+ * an account that still works (SpamBot limit, promotion health) first waits for the live show to end, at most
+ * SWAP_SHOW_WAIT_MS; dead-session handoffs never wait. While it waits no new show starts (swapWaitingForShow: the call
+ * queue holds, incoming calls are not picked up), so the wait cannot be extended. Concurrent triggers share one wait. A
+ * restart during the wait re-asks through the trigger's own persisted state (SpamBot verdict restored at boot, the
+ * promotion-health cycle in promoteStats), and the restart has ended the show, so that request goes at once.
+ */
+const SWAP_SHOW_WAIT_MS = 10 * 60 * 1000;
+const SWAP_SHOW_POLL_MS = 5 * 1000;
+let liveShowProbe = () => false;
+let swapShowWait = null;
+/** The live in-house call state (CallManager.hasActiveInHouseCalls), registered by the call manager. */
+function setLiveShowProbe(probe) {
+    liveShowProbe = probe;
+}
+/** True while a swap waits for a live show: no new show may start. */
+function swapWaitingForShow() {
+    return swapShowWait !== null;
+}
+function showLive() {
+    try {
+        return liveShowProbe() === true;
+    }
+    catch {
+        return false;
+    }
+}
+/** Resolves when no show is live, or SWAP_SHOW_WAIT_MS after the wait began. Never throws. */
+function waitForLiveShowBeforeSwap(reason, sleepMs = defaultSleep) {
+    if (swapShowWait)
+        return swapShowWait;
+    if (!showLive())
+        return Promise.resolve();
+    const startedAt = Date.now();
+    logger.warn(`[SWAP WAIT] a show is live: the swap waits for it to end (max ${SWAP_SHOW_WAIT_MS / 60000} min); no new show starts meanwhile (${reason})`);
+    const wait = (async () => {
+        while (showLive() && Date.now() - startedAt < SWAP_SHOW_WAIT_MS) {
+            await sleepMs(Math.min(SWAP_SHOW_POLL_MS, SWAP_SHOW_WAIT_MS - (Date.now() - startedAt)));
+        }
+        const waitedS = Math.round((Date.now() - startedAt) / 1000);
+        logger.warn(showLive()
+            ? `[SWAP WAIT] cap reached after ${waitedS}s with the show still live: swapping now (${reason})`
+            : `[SWAP WAIT] the show ended after ${waitedS}s: swapping now (${reason})`);
+    })().finally(() => {
+        if (swapShowWait === wait)
+            swapShowWait = null;
+    });
+    swapShowWait = wait;
+    return wait;
+}
+function defaultSleep(ms) {
+    return new Promise((resolve) => { const t = setTimeout(resolve, ms); t.unref?.(); });
+}
 function resetSetupClientBackoff() {
+    swapShowWait = null;
     swapSuppressedUntil = 0;
     flatSuppressedUntil = 0;
     inFlight = null;
