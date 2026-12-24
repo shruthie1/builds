@@ -66662,8 +66662,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "2ba09ab20bab9dc6926601597d87f0597be0ce11" : 0;
-    const builtAt =  true ? "2026-12-24T09:12:35.909Z" : 0;
+    const sha =  true ? "e85797776a21c68a3517d1b6d28dff8d8667648f" : 0;
+    const builtAt =  true ? "2026-12-24T14:55:40.065Z" : 0;
     return { sha, builtAt };
 }
 
@@ -98389,11 +98389,15 @@ async function stopJobs() {
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   DIGEST_ROWS_SHOWN: () => (/* binding */ DIGEST_ROWS_SHOWN),
 /* harmony export */   TGAUT_CONNECTS_PER_DAY: () => (/* binding */ TGAUT_CONNECTS_PER_DAY),
 /* harmony export */   TGAUT_IDLE_BASE_MS: () => (/* binding */ TGAUT_IDLE_BASE_MS),
 /* harmony export */   TGAUT_RELOCK_MS: () => (/* binding */ TGAUT_RELOCK_MS),
 /* harmony export */   connectsPerDay: () => (/* binding */ connectsPerDay),
 /* harmony export */   dialogPort: () => (/* binding */ dialogPort),
+/* harmony export */   digestHtml: () => (/* binding */ digestHtml),
+/* harmony export */   isNotablePass: () => (/* binding */ isNotablePass),
+/* harmony export */   notifyDigest: () => (/* binding */ notifyDigest),
 /* harmony export */   parkedAccountsStatus: () => (/* binding */ parkedAccountsStatus),
 /* harmony export */   startParkedAccounts: () => (/* binding */ startParkedAccounts),
 /* harmony export */   stopParkedAccounts: () => (/* binding */ stopParkedAccounts),
@@ -98413,13 +98417,15 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
 /* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
 /* harmony import */ var _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! @tg/core/utils/TelegramBots.config */ "../../packages/tg-core/src/utils/TelegramBots.config.ts");
-/* harmony import */ var _tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! @tg/core/state/state-redis */ "../../packages/tg-core/src/state/state-redis.ts");
-/* harmony import */ var _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! @tg/core/account-lease */ "../../packages/tg-core/src/account-lease/index.ts");
-/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
-/* harmony import */ var _tg_parked__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! @tg/parked */ "../../packages/tg-parked/src/index.ts");
-/* harmony import */ var _data_db__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../data/db */ "./src/data/db.ts");
-/* harmony import */ var _telegram_client_access__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../telegram/client-access */ "./src/telegram/client-access.ts");
-/* harmony import */ var _adapters_parked__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../adapters/parked */ "./src/adapters/parked.ts");
+/* harmony import */ var _tg_core_utils_notification_format__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! @tg/core/utils/notification-format */ "../../packages/tg-core/src/utils/notification-format.ts");
+/* harmony import */ var _tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! @tg/core/state/state-redis */ "../../packages/tg-core/src/state/state-redis.ts");
+/* harmony import */ var _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! @tg/core/account-lease */ "../../packages/tg-core/src/account-lease/index.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _tg_parked__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! @tg/parked */ "../../packages/tg-parked/src/index.ts");
+/* harmony import */ var _data_db__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../data/db */ "./src/data/db.ts");
+/* harmony import */ var _telegram_client_access__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../telegram/client-access */ "./src/telegram/client-access.ts");
+/* harmony import */ var _adapters_parked__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../adapters/parked */ "./src/adapters/parked.ts");
+
 
 
 
@@ -98458,12 +98464,12 @@ const TGAUT_RELOCK_MS = { minMs: 10 * 60000, maxMs: 15 * 60000 };
  * < 30 min after their message moved to the new main 45% vs 31% after > 2 h. Doubling and the 6 h cap stay.
  */
 const TGAUT_IDLE_BASE_MS = 50 * 60000;
-const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_10__.Logger("tg-aut-parked");
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_11__.Logger("tg-aut-parked");
 /** Process start (ms), for the P4 review S2 check "this process booted after the swap". */
 const PROCESS_BOOT_MS = Date.now() - Math.round(process.uptime() * 1000);
 /** Positive integer from the remote config, else TGAUT_CONNECTS_PER_DAY (12). Read per pass. */
 function connectsPerDay(env = process.env) {
-    const raw = Number((env[_tg_parked__WEBPACK_IMPORTED_MODULE_11__.CONNECTS_PER_DAY_ENV] ?? "").toString().trim());
+    const raw = Number((env[_tg_parked__WEBPACK_IMPORTED_MODULE_12__.CONNECTS_PER_DAY_ENV] ?? "").toString().trim());
     return Number.isInteger(raw) && raw > 0 ? raw : TGAUT_CONNECTS_PER_DAY;
 }
 /**
@@ -98472,12 +98478,12 @@ function connectsPerDay(env = process.env) {
  */
 function tgAutParkedLimits() {
     return {
-        passDeadlineMs: _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_9__.PARKED_PASS_DEADLINE_MS,
-        rpcDeadlineMs: _tg_parked__WEBPACK_IMPORTED_MODULE_11__.RPC_DEADLINE_MS,
-        leaseTtlMs: _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_9__.PARKED_LEASE_TTL_MS,
-        windowMs: _tg_parked__WEBPACK_IMPORTED_MODULE_11__.TGAUT_PRE_SWAP_WINDOW_MS,
+        passDeadlineMs: _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_10__.PARKED_PASS_DEADLINE_MS,
+        rpcDeadlineMs: _tg_parked__WEBPACK_IMPORTED_MODULE_12__.RPC_DEADLINE_MS,
+        leaseTtlMs: _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_10__.PARKED_LEASE_TTL_MS,
+        windowMs: _tg_parked__WEBPACK_IMPORTED_MODULE_12__.TGAUT_PRE_SWAP_WINDOW_MS,
         windowMsFor: (ep, nowMs, windowMs) => tgAutWindowMs(ep, nowMs, windowMs),
-        maxAgeMs: _tg_parked__WEBPACK_IMPORTED_MODULE_11__.PARK_MAX_AGE_MS['tg-aut'],
+        maxAgeMs: _tg_parked__WEBPACK_IMPORTED_MODULE_12__.PARK_MAX_AGE_MS['tg-aut'],
         expiresAtFor: (ep, maxAgeMs) => tgAutExpiresAtMs(ep, maxAgeMs),
         relockMs: TGAUT_RELOCK_MS,
         idleBaseMs: TGAUT_IDLE_BASE_MS,
@@ -98496,8 +98502,8 @@ function tgAutExpiresAtMs(ep, maxAgeMs) {
  * The per-episode scan window: from parkedAt (= clients.swappedAt) − preSwapMs until now. preSwapMs = 48 h by default;
  * P5: the scheduler passes the effective parkedControl `windowHours` (clamped to [1 h, min(episode max age, 48 h)]).
  */
-function tgAutWindowMs(ep, nowMs, preSwapMs = _tg_parked__WEBPACK_IMPORTED_MODULE_11__.TGAUT_PRE_SWAP_WINDOW_MS) {
-    return (0,_tg_parked__WEBPACK_IMPORTED_MODULE_11__.windowSinceParkedMs)(ep.parkedAt.getTime(), nowMs, preSwapMs);
+function tgAutWindowMs(ep, nowMs, preSwapMs = _tg_parked__WEBPACK_IMPORTED_MODULE_12__.TGAUT_PRE_SWAP_WINDOW_MS) {
+    return (0,_tg_parked__WEBPACK_IMPORTED_MODULE_12__.windowSinceParkedMs)(ep.parkedAt.getTime(), nowMs, preSwapMs);
 }
 const sessionDeps = {
     TelegramClient: telegram__WEBPACK_IMPORTED_MODULE_0__.TelegramClient,
@@ -98535,18 +98541,91 @@ async function notify(notification, category, context) {
         (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_6__.parseError)(error, context, false);
     }
 }
-function digestNotification(rows) {
-    const replied = rows.reduce((n, r) => n + r.replied, 0);
-    return {
-        title: "Parked responder, swapped-out main (hourly)",
-        severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__.NotificationSeverity.INFO,
-        summary: `${rows.length} pass(es), ${replied} repl${replied === 1 ? "y" : "ies"}`,
-        details: rows.slice(0, 30).map((r) => `${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_5__.maskMobile)(r.mobile)} ${r.outcome} unread=${r.unread} replied=${r.replied}`),
-        tags: ["parked", "tg-aut"],
-    };
+/** Notable rows listed in the hourly digest; the rest are counted on one "More" line. */
+const DIGEST_ROWS_SHOWN = 30;
+/** Pass outcomes that are never a problem on their own (replies and the connect cap included). */
+const ROUTINE_OUTCOMES = new Set(["ok", "skipped_ineligible", "lease_busy", "disabled", "connect_cap"]);
+/** Notable = a stop reason, or a failure / unknown outcome; replies and connect_cap alone are not (owner 2026-12-24). */
+function isNotablePass(row) {
+    const [result, stop] = String(row.outcome ?? "").split(":");
+    return Boolean(stop) || !ROUTINE_OUTCOMES.has(result);
+}
+/** Outcome in words, empty for a plain "ok": "ok:became_main" → "stopped: became main", "flood_wait" → "flood wait". */
+function outcomeWords(outcome) {
+    const [result, stop] = String(outcome ?? "").split(":");
+    const words = (t) => (t ?? "").replace(/_/g, " ").trim();
+    return [result === "ok" ? "" : words(result), stop ? `stopped: ${words(stop)}` : ""].filter(Boolean).join(", ");
+}
+/**
+ * Hourly CLIENT_UPDATES digest as plain HTML text (owner 2026-12-24): bold title, then groups of `<b>Key:</b> value`
+ * lines split by one blank line: client; totals; one line per notable pass. Other passes are only counted.
+ * Returns null when no pass is notable: nothing is sent (the per-pass log lines stay). Exported for tests.
+ */
+function digestHtml(rows, clientId) {
+    const notable = rows.filter(isNotablePass);
+    if (notable.length === 0)
+        return null;
+    const line = (key, value) => `<b>${(0,_tg_core_utils_notification_format__WEBPACK_IMPORTED_MODULE_8__.escapeTelegramHtml)(key)}:</b> ${(0,_tg_core_utils_notification_format__WEBPACK_IMPORTED_MODULE_8__.escapeTelegramHtml)(value)}`;
+    const replied = rows.reduce((n, r) => n + (r.replied || 0), 0);
+    const quiet = rows.length - notable.length;
+    const shown = notable.slice(0, DIGEST_ROWS_SHOWN);
+    const more = notable.length - shown.length;
+    const groups = [
+        ["<b>Parked old main, hourly</b>"],
+        clientId ? [line("Client", clientId)] : [],
+        [line("Passes", rows.length), line("Replies", replied), ...(quiet > 0 ? [line("Quiet passes", quiet)] : [])],
+        [
+            ...shown.map((r) => line((0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_5__.maskMobile)(r.mobile), [`${r.replied || 0} replied`, `${r.unread || 0} unread`, outcomeWords(r.outcome)].filter(Boolean).join(", "))),
+            ...(more > 0 ? [line("More", `${more} not shown`)] : []),
+        ],
+    ];
+    return groups.filter((g) => g.length > 0).map((g) => g.join("\n")).join("\n\n");
+}
+/** Outcome counts for the decision log, sorted by name: "connect_cap:1,ok:2,transient:1". */
+function outcomeCounts(rows) {
+    const counts = new Map();
+    for (const r of rows)
+        counts.set(r.outcome || "none", (counts.get(r.outcome || "none") ?? 0) + 1);
+    return [...counts].sort(([x], [y]) => x.localeCompare(y)).map(([k, n]) => `${k}:${n}`).join(",");
+}
+/**
+ * Sends the hourly digest when it has something to show, and writes exactly one decision line per call (the scheduler
+ * calls it at most once an hour): `[parked] kind=digest sent=… reason=notable|routine|send_failed …`.
+ * `send` and `log` are injectable for tests.
+ */
+async function notifyDigest(rows, clientId, send = (html) => _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__.BotConfig.getInstance().sendHtml(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__.ChannelCategory.CLIENT_UPDATES, html, { prefix: false }), log = logger) {
+    const html = digestHtml(rows, clientId);
+    const notable = rows.filter(isNotablePass).length;
+    const facts = [
+        `client=${clientId || "-"}`,
+        `passes=${rows.length}`,
+        `replies=${rows.reduce((n, r) => n + (r.replied || 0), 0)}`,
+        `connectCap=${rows.filter((r) => String(r.outcome ?? "").split(":")[0] === "connect_cap").length}`,
+        `notable=${notable}`,
+        `outcomes=${outcomeCounts(rows) || "-"}`,
+    ].join(" ");
+    if (html === null) {
+        log.info(`[parked] kind=digest sent=false reason=routine ${facts}`);
+        return false;
+    }
+    let error = "";
+    let sent = false;
+    try {
+        sent = await send(html);
+        if (!sent)
+            error = "send returned false";
+    }
+    catch (e) {
+        error = e instanceof Error ? e.message : String(e);
+    }
+    if (sent)
+        log.info(`[parked] kind=digest sent=true reason=notable ${facts}`);
+    else
+        log.warn(`[parked] kind=digest sent=false reason=send_failed ${facts} err="${error.replace(/"/g, "'").slice(0, 120)}"`);
+    return sent;
 }
 function resolveStores() {
-    const repos = (0,_data_db__WEBPACK_IMPORTED_MODULE_12__.getRepositories)();
+    const repos = (0,_data_db__WEBPACK_IMPORTED_MODULE_13__.getRepositories)();
     if (!repos)
         return null;
     return { episodes: repos.parkedAccounts, chats: repos.parkedChats, leases: repos.accountLeases, control: repos.parkedControl };
@@ -98556,13 +98635,13 @@ function tgAutAdapterDeps(clientId) {
     return {
         clientId: () => clientId,
         envPersona: () => (process.env.dbcoll || "").trim(),
-        repos: () => (0,_data_db__WEBPACK_IMPORTED_MODULE_12__.getRepositories)(),
-        processReady: () => (0,_telegram_client_access__WEBPACK_IMPORTED_MODULE_13__.isTelegramManagerRegistered)(),
+        repos: () => (0,_data_db__WEBPACK_IMPORTED_MODULE_13__.getRepositories)(),
+        processReady: () => (0,_telegram_client_access__WEBPACK_IMPORTED_MODULE_14__.isTelegramManagerRegistered)(),
         currentMain: () => (process.env.mobile || "").trim(),
         bootTimeMs: () => PROCESS_BOOT_MS,
-        loadAccountState: (mobile, now) => (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_8__.loadAccountRestartState)(mobile, now),
+        loadAccountState: (mobile, now) => (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_9__.loadAccountRestartState)(mobile, now),
         onPermanentError: (mobile, code, message) => notify({ title: "Parked old main: permanent error", severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__.NotificationSeverity.WARNING, summary: `${clientId} ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_5__.maskMobile)(mobile)} ${code}: ${message}`, tags: ["parked", "tg-aut"] }, _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__.ChannelCategory.ACCOUNT_NOTIFICATIONS, "Parked permanent error"),
-        notifyDigest: (rows) => notify(digestNotification(rows), _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__.ChannelCategory.CLIENT_UPDATES, "Parked responder digest"),
+        notifyDigest: async (rows) => { await notifyDigest(rows, clientId); },
         alert: (title, text) => notify({ title, severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__.NotificationSeverity.WARNING, summary: text, tags: ["parked", "rpc-denied"] }, _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__.ChannelCategory.ACCOUNT_NOTIFICATIONS, "Parked responder alert"),
         logger,
         now: () => Date.now(),
@@ -98572,9 +98651,9 @@ function tgAutAdapterDeps(clientId) {
 function buildResponder() {
     const clientId = (process.env.clientId || "").trim();
     const deps = tgAutAdapterDeps(clientId);
-    const gate = (0,_adapters_parked__WEBPACK_IMPORTED_MODULE_14__.createLiveBuildGate)({
+    const gate = (0,_adapters_parked__WEBPACK_IMPORTED_MODULE_15__.createLiveBuildGate)({
         read: async (persona) => {
-            const repos = (0,_data_db__WEBPACK_IMPORTED_MODULE_12__.getRepositories)();
+            const repos = (0,_data_db__WEBPACK_IMPORTED_MODULE_13__.getRepositories)();
             if (!repos)
                 throw new Error("no Mongo connection");
             return repos.parkedAccounts.liveLeaseCoverage("tg-aut", persona);
@@ -98582,16 +98661,16 @@ function buildResponder() {
         now: () => Date.now(),
         logger,
     });
-    const adapter = (0,_adapters_parked__WEBPACK_IMPORTED_MODULE_14__.createTgAutParkedAdapter)(deps, gate);
-    const responder = new _tg_parked__WEBPACK_IMPORTED_MODULE_11__.ParkedResponder({
+    const adapter = (0,_adapters_parked__WEBPACK_IMPORTED_MODULE_15__.createTgAutParkedAdapter)(deps, gate);
+    const responder = new _tg_parked__WEBPACK_IMPORTED_MODULE_12__.ParkedResponder({
         pass: {
             adapter,
-            stores: (0,_tg_parked__WEBPACK_IMPORTED_MODULE_11__.resolvingParkedStores)(resolveStores),
+            stores: (0,_tg_parked__WEBPACK_IMPORTED_MODULE_12__.resolvingParkedStores)(resolveStores),
             session: sessionDeps,
             dialogs: dialogPort,
             api: telegram__WEBPACK_IMPORTED_MODULE_0__.Api,
             logger,
-            owner: (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_9__.processLeaseOwner)(),
+            owner: (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_10__.processLeaseOwner)(),
             now: () => Date.now(),
             random: () => Math.random(),
             sleep: (ms) => (0,telegram_Helpers__WEBPACK_IMPORTED_MODULE_2__.sleep)(ms),
