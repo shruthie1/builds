@@ -66662,8 +66662,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "2af9727e5a3dd670b5fdda354489ea3a82515337" : 0;
-    const builtAt =  true ? "2026-12-23T05:06:18.866Z" : 0;
+    const sha =  true ? "2ba09ab20bab9dc6926601597d87f0597be0ce11" : 0;
+    const builtAt =  true ? "2026-12-24T09:12:35.909Z" : 0;
     return { sha, builtAt };
 }
 
@@ -92598,7 +92598,6 @@ function getRequiredCheck(snapshot, component) {
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   MAX_WEB_CHAT_AMOUNT: () => (/* binding */ MAX_WEB_CHAT_AMOUNT),
 /* harmony export */   MAX_WEB_CHAT_IMAGE_BYTES: () => (/* binding */ MAX_WEB_CHAT_IMAGE_BYTES),
 /* harmony export */   MIN_WEB_CHAT_AMOUNT: () => (/* binding */ MIN_WEB_CHAT_AMOUNT),
 /* harmony export */   WEB_CHAT_PAYMENT_MOBILE: () => (/* binding */ WEB_CHAT_PAYMENT_MOBILE),
@@ -92663,7 +92662,6 @@ const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_4__.Logger("tg
 const visionLogger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_4__.Logger("tg-vision:web-chat");
 const MAX_WEB_CHAT_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB binary
 const MIN_WEB_CHAT_AMOUNT = 30;
-const MAX_WEB_CHAT_AMOUNT = 5000;
 /** Leaves ~6 s headroom inside Express requestTimeoutMiddleware(30000). */
 const WEB_CHAT_VISION_DEADLINE_MS = 24000;
 /**
@@ -93029,22 +93027,24 @@ function createWebChatVerifyHandler(overrides = {}) {
                 });
                 return;
             }
-            if (ext.amount < MIN_WEB_CHAT_AMOUNT || ext.amount > MAX_WEB_CHAT_AMOUNT) {
+            const amount = Math.round(ext.amount);
+            const belowMin = ext.amount < MIN_WEB_CHAT_AMOUNT;
+            // Judged on the rounded amount, because that is what gets credited.
+            if (belowMin || !(0,_tg_vision__WEBPACK_IMPORTED_MODULE_1__.isCreditableAmount)(amount)) {
                 await archiveAttempt({
-                    outcome: ext.amount > MAX_WEB_CHAT_AMOUNT ? "over_limit" : "other",
-                    reasons: [ext.amount > MAX_WEB_CHAT_AMOUNT ? "AMOUNT_OVER_LIMIT" : "AMOUNT_BELOW_MIN"],
+                    outcome: belowMin ? "other" : "over_limit",
+                    reasons: [belowMin ? "AMOUNT_BELOW_MIN" : "AMOUNT_OVER_LIMIT"],
                     vision,
-                    amount: Math.round(ext.amount),
+                    amount,
                 });
                 respond(res, 200, {
                     decision: "invalid_amount",
                     unlockCall: false,
                     proofId,
-                    replyText: `Payment amount must be between ₹${MIN_WEB_CHAT_AMOUNT} and ₹${MAX_WEB_CHAT_AMOUNT}.`,
+                    replyText: `Payment amount must be between ₹${MIN_WEB_CHAT_AMOUNT} and ₹${_tg_vision__WEBPACK_IMPORTED_MODULE_1__.CREDIT_LIMIT_AMOUNT - 1}.`,
                 });
                 return;
             }
-            const amount = Math.round(ext.amount);
             // ONE text for every check below and the screen verdict above (image-details.ts screenTextOf; ocrText first, as Telegram).
             const rawText = (0,_payments_screenshot_image_details__WEBPACK_IMPORTED_MODULE_21__.screenTextOf)(details);
             const personaNames = deps.getPersonaNames();
