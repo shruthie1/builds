@@ -42039,6 +42039,7 @@ function toCredit(r) {
         gross: amount,
         revenue: under ? (0, monitor_util_1.num)(r.owner_amount) : 0,
         clean: under && r.cheat_flagged !== true,
+        web: r.web === true,
     };
 }
 function revenueBy(credits, start, end) {
@@ -42833,6 +42834,264 @@ function chatRows(loaded) {
         };
     })
         .sort((a, b) => (b.repliedAt ?? '').localeCompare(a.repliedAt ?? ''));
+}
+
+
+/***/ },
+
+/***/ "./src/components/monitor/monitor-payers.ts"
+/*!**************************************************!*\
+  !*** ./src/components/monitor/monitor-payers.ts ***!
+  \**************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.PAYERS_NOTES = exports.SAME_TIME_DAYS = exports.RETURN_DAYS_ALL = exports.RETURN_DAYS_NEW = exports.PAYERS_WEB_FROM = exports.PAYERS_LEDGER_FROM = void 0;
+exports.firstDays = firstDays;
+exports.sliceOf = sliceOf;
+exports.payerDays = payerDays;
+exports.payerCohorts = payerCohorts;
+exports.payerClients = payerClients;
+exports.sameTimeCut = sameTimeCut;
+exports.payersBlock = payersBlock;
+exports.payersReportLine = payersReportLine;
+exports.fleetPayers = fleetPayers;
+const monitor_time_1 = __webpack_require__(/*! ./monitor-time */ "./src/components/monitor/monitor-time.ts");
+const monitor_util_1 = __webpack_require__(/*! ./monitor-util */ "./src/components/monitor/monitor-util.ts");
+exports.PAYERS_LEDGER_FROM = '2026-10-03';
+exports.PAYERS_WEB_FROM = '2026-12-16';
+exports.RETURN_DAYS_NEW = [1, 3, 7, 14];
+exports.RETURN_DAYS_ALL = [1, 3, 7];
+exports.SAME_TIME_DAYS = 7;
+exports.PAYERS_NOTES = [
+    'New payers = first ever payment (since 2026-10-03, the ledger start). Repeat payers = also paid before the day (or before the range).',
+    'Web visitors are anonymous browser ids: one person on two browsers, or on web and Telegram, counts twice, so repeats are undercounted. Web history starts 2026-12-16.',
+    'Fake-marked chats count in gross, not in payers. Payments of ₹1,000 or more are never revenue.',
+];
+const BEFORE = '0000-00-00';
+function firstDays(credits, before) {
+    const out = new Map();
+    for (const chat of before)
+        out.set(String(chat), BEFORE);
+    for (const c of credits) {
+        if (!c.clean)
+            continue;
+        const d = (0, monitor_time_1.istDate)(c.ms);
+        const cur = out.get(c.chat);
+        if (cur === undefined || d < cur)
+            out.set(c.chat, d);
+    }
+    return out;
+}
+const isWeb = (c) => c.web === true;
+function sliceOf(credits, first, periodFrom) {
+    let owner = 0;
+    let gross = 0;
+    let payments = 0;
+    const perChat = new Map();
+    for (const c of credits) {
+        owner += c.revenue;
+        gross += c.gross;
+        if (!c.clean)
+            continue;
+        payments += 1;
+        const e = perChat.get(c.chat) ?? { n: 0, rev: 0 };
+        e.n += 1;
+        e.rev += c.revenue;
+        perChat.set(c.chat, e);
+    }
+    let neu = 0;
+    let rep = 0;
+    let multi = 0;
+    let newRevenue = 0;
+    let repeatRevenue = 0;
+    for (const [chat, e] of perChat) {
+        if (e.n >= 2)
+            multi += 1;
+        const fd = first.get(chat) ?? periodFrom;
+        if (fd < periodFrom) {
+            rep += 1;
+            repeatRevenue += e.rev;
+        }
+        else {
+            neu += 1;
+            newRevenue += e.rev;
+        }
+    }
+    const payers = perChat.size;
+    return {
+        owner,
+        gross,
+        flagged: gross - owner,
+        payments,
+        payers,
+        new: neu,
+        repeat: rep,
+        multi,
+        extraPayments: payments - payers,
+        newRevenue,
+        repeatRevenue,
+        avgPayment: payments ? (0, monitor_util_1.round)(owner / payments, 2) : null,
+        avgPerPayer: payers ? (0, monitor_util_1.round)(owner / payers, 2) : null,
+    };
+}
+const inScope = (client) => (c) => client === null || c.client === client;
+function byDay(credits, client) {
+    const out = new Map();
+    const ok = inScope(client);
+    for (const c of credits) {
+        if (!ok(c))
+            continue;
+        const d = (0, monitor_time_1.istDate)(c.ms);
+        const arr = out.get(d);
+        if (arr)
+            arr.push(c);
+        else
+            out.set(d, [c]);
+    }
+    return out;
+}
+function payerDays(credits, first, range, today, client) {
+    const days = byDay(credits, client);
+    return (0, monitor_time_1.datesBetween)(range.from, range.to).map((date) => {
+        const rows = days.get(date) ?? [];
+        return {
+            date,
+            partial: date === today,
+            all: sliceOf(rows, first, date),
+            tg: sliceOf(rows.filter((c) => !isWeb(c)), first, date),
+            web: sliceOf(rows.filter(isWeb), first, date),
+        };
+    });
+}
+function payerCohorts(credits, first, range, today, client) {
+    const yesterday = (0, monitor_time_1.addDays)(today, -1);
+    const days = byDay(credits, client);
+    const chatDays = new Map();
+    for (const [d, rows] of days) {
+        for (const c of rows) {
+            if (!c.clean)
+                continue;
+            const s = chatDays.get(c.chat) ?? new Set();
+            s.add(d);
+            chatDays.set(c.chat, s);
+        }
+    }
+    const returned = (chat, d, k) => {
+        const s = chatDays.get(chat);
+        if (!s)
+            return false;
+        for (let i = 1; i <= k; i++)
+            if (s.has((0, monitor_time_1.addDays)(d, i)))
+                return true;
+        return false;
+    };
+    const rate = (chats, d, k) => (0, monitor_time_1.addDays)(d, k) > yesterday || !chats.length ? null : (0, monitor_util_1.ratio)(chats.filter((c) => returned(c, d, k)).length, chats.length);
+    const out = [];
+    for (const date of (0, monitor_time_1.datesBetween)(range.from, range.to > yesterday ? yesterday : range.to)) {
+        const payers = [...new Set((days.get(date) ?? []).filter((c) => c.clean).map((c) => c.chat))];
+        const fresh = payers.filter((c) => (first.get(c) ?? date) >= date);
+        out.push({
+            date,
+            newN: fresh.length,
+            new: { r1: rate(fresh, date, 1), r3: rate(fresh, date, 3), r7: rate(fresh, date, 7), r14: rate(fresh, date, 14) },
+            allN: payers.length,
+            all: { r1: rate(payers, date, 1), r3: rate(payers, date, 3), r7: rate(payers, date, 7) },
+        });
+    }
+    return out;
+}
+function payerClients(credits, first, range, client) {
+    const start = (0, monitor_time_1.istDayStart)(range.from);
+    const end = (0, monitor_time_1.istDayStart)((0, monitor_time_1.addDays)(range.to, 1));
+    const by = new Map();
+    for (const c of credits) {
+        if (!c.client || c.ms < start || c.ms >= end || (client !== null && c.client !== client))
+            continue;
+        const arr = by.get(c.client);
+        if (arr)
+            arr.push(c);
+        else
+            by.set(c.client, [c]);
+    }
+    return [...by.entries()]
+        .map(([clientId, rows]) => {
+        const s = sliceOf(rows, first, range.from);
+        return { clientId, owner: s.owner, gross: s.gross, payments: s.payments, payers: s.payers, new: s.new, repeat: s.repeat };
+    })
+        .sort((a, b) => b.owner - a.owner || a.clientId.localeCompare(b.clientId));
+}
+const cutOf = (rows, first, date) => {
+    const s = sliceOf(rows, first, date);
+    return { owner: s.owner, payers: s.payers, new: s.new, repeat: s.repeat };
+};
+function sameTimeCut(credits, first, today, asOf, client) {
+    const ok = inScope(client);
+    const cutMs = Math.max(0, Math.min(monitor_time_1.DAY_MS, asOf - (0, monitor_time_1.istDayStart)(today)));
+    const window = (date) => {
+        const s = (0, monitor_time_1.istDayStart)(date);
+        return credits.filter((c) => ok(c) && c.ms >= s && c.ms < s + cutMs);
+    };
+    const past = Array.from({ length: exports.SAME_TIME_DAYS }, (_, i) => (0, monitor_time_1.addDays)(today, -(i + 1))).map((d) => cutOf(window(d), first, d));
+    const avg = (k) => (0, monitor_util_1.round)(past.reduce((t, p) => t + p[k], 0) / exports.SAME_TIME_DAYS, 1);
+    const hh = Math.floor(cutMs / 3_600_000);
+    const mm = Math.floor((cutMs % 3_600_000) / 60_000);
+    return {
+        upTo: `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`,
+        today: cutOf(window(today), first, today),
+        avg7: { owner: avg('owner'), payers: avg('payers'), new: avg('new'), repeat: avg('repeat') },
+    };
+}
+function payersBlock(input) {
+    const { credits, range, today, asOf, client } = input;
+    const first = firstDays(credits, input.before);
+    const start = (0, monitor_time_1.istDayStart)(range.from);
+    const end = (0, monitor_time_1.istDayStart)((0, monitor_time_1.addDays)(range.to, 1));
+    const inRange = credits.filter((c) => c.ms >= start && c.ms < end && inScope(client)(c));
+    const notes = [...exports.PAYERS_NOTES];
+    if (range.to === today)
+        notes.push(`Today is partial: compare it only with the same time on the last ${exports.SAME_TIME_DAYS} days.`);
+    return {
+        range,
+        ledgerFrom: exports.PAYERS_LEDGER_FROM,
+        webFrom: exports.PAYERS_WEB_FROM,
+        totals: sliceOf(inRange, first, range.from),
+        days: payerDays(credits, first, range, today, client),
+        cohorts: payerCohorts(credits, first, range, today, client),
+        clients: payerClients(credits, first, range, client),
+        sameTimeCut: range.to === today ? sameTimeCut(credits, first, today, asOf, client) : null,
+        notes,
+    };
+}
+function payersReportLine(credits, before, day) {
+    const first = firstDays(credits, before);
+    const daySlice = (d) => {
+        const s = (0, monitor_time_1.istDayStart)(d);
+        return sliceOf(credits.filter((c) => c.ms >= s && c.ms < s + monitor_time_1.DAY_MS), first, d);
+    };
+    const y = daySlice(day);
+    const prev = Array.from({ length: exports.SAME_TIME_DAYS }, (_, i) => daySlice((0, monitor_time_1.addDays)(day, -(i + 1))).repeat);
+    const avgRepeat = Math.round(prev.reduce((t, n) => t + n, 0) / exports.SAME_TIME_DAYS);
+    const inr = (n) => '₹' + Math.round(n).toLocaleString('en-IN');
+    return `Revenue ${inr(y.owner)} (gross ${inr(y.gross)}) · ${y.payments} payments · ${y.payers} payers: ${y.new} new, ${y.repeat} repeat · 7-day avg repeat ${avgRepeat}`;
+}
+function fleetPayers(input) {
+    const { credits, range, today, asOf } = input;
+    const first = firstDays(credits, input.before);
+    const start = (0, monitor_time_1.istDayStart)(range.from);
+    const end = (0, monitor_time_1.istDayStart)((0, monitor_time_1.addDays)(range.to, 1));
+    const t = sliceOf(credits.filter((c) => c.ms >= start && c.ms < end), first, range.from);
+    const withCut = range.to === today;
+    return {
+        range,
+        totals: { payers: t.payers, new: t.new, repeat: t.repeat },
+        sameTimeCut: withCut ? sameTimeCut(credits, first, today, asOf, null) : null,
+        clients: payerClients(credits, first, range, null).map((c) => {
+            const cut = withCut ? sameTimeCut(credits, first, today, asOf, c.clientId) : null;
+            return { clientId: c.clientId, payers: c.payers, new: c.new, repeat: c.repeat, cut: cut ? { today: cut.today, avg7: cut.avg7 } : null };
+        }),
+    };
 }
 
 
@@ -43680,6 +43939,7 @@ function readRestrictedChannels(rows) {
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.ATTRIBUTION_RULE = exports.DEAD_CHANNEL_RULE = exports.REST_RULE = exports.ROUTED_COLUMNS = exports.REACTION_COLUMNS = void 0;
 exports.paymentRowsSql = paymentRowsSql;
+exports.paidBeforeSql = paidBeforeSql;
 exports.upiPaymentRowsSql = upiPaymentRowsSql;
 exports.dailyClientSql = dailyClientSql;
 exports.routedDailySql = routedDailySql;
@@ -43712,14 +43972,19 @@ function q(name, sql, params) {
 }
 function paymentRowsSql(name, start, end) {
     const params = [iso(start)];
-    let range = 'ts >= $1::timestamptz';
+    let range = 'o.ts >= $1::timestamptz';
     if (end !== undefined) {
         params.push(iso(end));
-        range += ' AND ts < $2::timestamptz';
+        range += ' AND o.ts < $2::timestamptz';
     }
-    return q(name, `SELECT client_id, ts, chat_id, amount, owner_amount, cheat_flagged
-FROM payment_event_owner
-WHERE ${range} AND amount > 0`, params);
+    return q(name, `SELECT o.client_id, o.ts, o.chat_id, o.amount, o.owner_amount, o.cheat_flagged, (p.mobile = 'web') AS web
+FROM payment_event_owner o
+JOIN payment_event p ON p.id = o.id
+WHERE ${range} AND o.amount > 0`, params);
+}
+function paidBeforeSql(before) {
+    return q('paid_before', `SELECT DISTINCT chat_id FROM payment_event_owner
+WHERE ts < $1::timestamptz AND amount > 0 AND amount < 1000 AND NOT cheat_flagged`, [iso(before)]);
 }
 function upiPaymentRowsSql(start, end) {
     return q('upi_pay', `SELECT p.client_id, p.ts, p.chat_id, p.amount, p.proof_id, o.owner_amount, o.cheat_flagged, (o.id IS NULL) AS voided
@@ -44672,6 +44937,94 @@ function maskPayload(value, depth = 0, parentKey = '') {
 
 /***/ },
 
+/***/ "./src/components/monitor/monitor-web-funnel.ts"
+/*!******************************************************!*\
+  !*** ./src/components/monitor/monitor-web-funnel.ts ***!
+  \******************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.WEB_FUNNEL_NOTES = exports.WEB_FUNNEL_STEPS = void 0;
+exports.webFunnelBlock = webFunnelBlock;
+exports.webFunnelUnavailable = webFunnelUnavailable;
+const web_chat_service_1 = __webpack_require__(/*! ../web-chat/web-chat.service */ "./src/components/web-chat/web-chat.service.ts");
+const monitor_payers_1 = __webpack_require__(/*! ./monitor-payers */ "./src/components/monitor/monitor-payers.ts");
+const monitor_time_1 = __webpack_require__(/*! ./monitor-time */ "./src/components/monitor/monitor-time.ts");
+exports.WEB_FUNNEL_STEPS = ['opened', 'first_message', 'payment_prompt', 'uploaded', 'credited', 'watched_show', 'paid_again'];
+exports.WEB_FUNNEL_NOTES = [
+    'Visitors who first opened the chat in the range (IST); every step counts only them, up to the range end. Uploads slightly undercount. Paid again = paid on a later day than the first payment.',
+];
+const USER_STEP = {
+    opened: 'opened',
+    first_message: 'firstMessage',
+    payment_prompt: 'paymentPrompt',
+    watched_show: 'firstShow',
+};
+function webFunnelBlock(a) {
+    const start = (0, monitor_time_1.istDayStart)(a.range.from);
+    const end = Math.min((0, monitor_time_1.istDayStart)((0, monitor_time_1.addDays)(a.range.to, 1)), a.asOf);
+    const inRange = (ms) => typeof ms === 'number' && ms >= start && ms < end;
+    const mine = (c) => a.client === null || c === a.client;
+    const firstStamp = (f) => {
+        let min = null;
+        for (const r of a.users) {
+            const v = r[f];
+            if (typeof v === 'number' && (min === null || v < min))
+                min = v;
+        }
+        return min === null ? null : (0, monitor_time_1.istDate)(min);
+    };
+    const cohort = a.users.filter((r) => mine(r.c) && inRange(r.opened));
+    const opened = new Map();
+    for (const r of cohort) {
+        const chat = (0, web_chat_service_1.webChatIdOf)(r.u);
+        let cs = opened.get(chat);
+        if (!cs)
+            opened.set(chat, (cs = new Set()));
+        cs.add(r.c);
+    }
+    const member = (chat, c) => opened.get(chat)?.has(c) === true;
+    const userStep = (f) => {
+        const s = new Set();
+        for (const r of cohort)
+            if (inRange(r[f]))
+                s.add(r.u);
+        return s.size;
+    };
+    const uploaded = new Set();
+    for (const p of a.proofs)
+        if (inRange(p.ms) && member(p.chat, p.c))
+            uploaded.add(p.chat);
+    const credited = new Set();
+    const again = new Set();
+    for (const c of a.credits) {
+        if (c.web !== true || !c.clean || !inRange(c.ms) || !member(c.chat, c.client))
+            continue;
+        credited.add(c.chat);
+        const f = a.first.get(c.chat);
+        if (f !== undefined && f < (0, monitor_time_1.istDate)(c.ms))
+            again.add(c.chat);
+    }
+    const openedFrom = firstStamp('opened');
+    const later = (d) => (d === null || openedFrom === null ? null : d > openedFrom ? d : openedFrom);
+    const steps = exports.WEB_FUNNEL_STEPS.map((key) => {
+        const f = USER_STEP[key];
+        const trackedFrom = later(f ? firstStamp(f) : monitor_payers_1.PAYERS_WEB_FROM);
+        if (trackedFrom === null)
+            return { key, visitors: null, trackedFrom };
+        const n = f ? userStep(f) : key === 'uploaded' ? uploaded.size : key === 'credited' ? credited.size : again.size;
+        return { key, visitors: n, trackedFrom };
+    });
+    return { available: true, range: a.range, cohort: 'opened_in_range', stepsUntil: 'range_end', steps, notes: [...exports.WEB_FUNNEL_NOTES] };
+}
+function webFunnelUnavailable(range) {
+    return { available: false, range, steps: null, notes: ['Web chat funnel unavailable: the web data could not be read.'] };
+}
+
+
+/***/ },
+
 /***/ "./src/components/monitor/monitor.controller.ts"
 /*!******************************************************!*\
   !*** ./src/components/monitor/monitor.controller.ts ***!
@@ -45152,6 +45505,8 @@ const analytics_pg_reader_1 = __webpack_require__(/*! ../daily-analytics/analyti
 const account_facet_read_1 = __webpack_require__(/*! ../shared/account-facet-read */ "./src/components/shared/account-facet-read.ts");
 const monitor_cache_1 = __webpack_require__(/*! ./monitor-cache */ "./src/components/monitor/monitor-cache.ts");
 const monitor_merge_1 = __webpack_require__(/*! ./monitor-merge */ "./src/components/monitor/monitor-merge.ts");
+const monitor_payers_1 = __webpack_require__(/*! ./monitor-payers */ "./src/components/monitor/monitor-payers.ts");
+const monitor_web_funnel_1 = __webpack_require__(/*! ./monitor-web-funnel */ "./src/components/monitor/monitor-web-funnel.ts");
 const monitor_family_1 = __webpack_require__(/*! ./monitor-family */ "./src/components/monitor/monitor-family.ts");
 const monitor_promotions_1 = __webpack_require__(/*! ./monitor-promotions */ "./src/components/monitor/monitor-promotions.ts");
 const monitor_reactions_1 = __webpack_require__(/*! ./monitor-reactions */ "./src/components/monitor/monitor-reactions.ts");
@@ -45622,6 +45977,36 @@ let MonitorService = MonitorService_1 = class MonitorService {
             return rows.map(monitor_merge_1.toCredit);
         }).then((l) => ({ asOf: l.asOf, rows: l.value }));
     }
+    paidBefore(ctx) {
+        return this.part(ctx, 'history', 'paid_before', async (now, t, bg) => {
+            const rows = await this.pgRows((0, monitor_sql_1.paidBeforeSql)(this.historyStart((0, monitor_time_1.istDate)(now))), t, bg);
+            return rows.map((r) => String(r.chat_id));
+        }).then((l) => l.value);
+    }
+    webUsers(ctx) {
+        return this.part(ctx, 'today', 'web_users', async (now, t) => {
+            const since = new Date(this.historyStart((0, monitor_time_1.istDate)(now)));
+            const rows = await this.mongoFind('webChatUsers', { funnelOpenedAt: { $gte: since } }, { _id: 0, webUserId: 1, clientId: 1, funnelOpenedAt: 1, funnelFirstMessageAt: 1, funnelPaymentPromptAt: 1, firstShowAt: 1 }, 'mongo.web_users', t);
+            const ms = (d) => (d instanceof Date ? d.getTime() : d ? new Date(d).getTime() || null : null);
+            return rows.map((r) => ({
+                u: String(r.webUserId ?? ''),
+                c: r.clientId ? String(r.clientId).toLowerCase() : null,
+                opened: ms(r.funnelOpenedAt),
+                firstMessage: ms(r.funnelFirstMessageAt),
+                paymentPrompt: ms(r.funnelPaymentPromptAt),
+                firstShow: ms(r.firstShowAt),
+            }));
+        }).then((l) => l.value);
+    }
+    webProofs(ctx) {
+        return this.part(ctx, 'today', 'web_proofs', async (now, t) => {
+            const since = new Date(this.historyStart((0, monitor_time_1.istDate)(now)));
+            const rows = await this.mongoFind('paymentProofs', { chatId: { $regex: '^web_' }, createdAt: { $gte: since } }, { _id: 0, chatId: 1, clientId: 1, createdAt: 1 }, 'mongo.web_proofs', t);
+            return rows
+                .map((r) => ({ chat: String(r.chatId), c: r.clientId ? String(r.clientId).toLowerCase() : null, ms: new Date(r.createdAt).getTime() }))
+                .filter((r) => Number.isFinite(r.ms));
+        }).then((l) => l.value);
+    }
     dcHist(ctx) {
         return this.part(ctx, 'history', 'dc_hist', (now, t, bg) => {
             const today = (0, monitor_time_1.istDate)(now);
@@ -45788,6 +46173,7 @@ let MonitorService = MonitorService_1 = class MonitorService {
         const singleYday = w.kind === 'days' && w.days === 1 && w.range.from === yday;
         const closedTo = mixed ? yday : w.range.to;
         const prevCovered = w.prevRange.from >= (0, monitor_time_1.addDays)(w.today, -exports.HISTORY_DAYS);
+        const paidBeforeP = this.section('paid_before', ctx, () => this.paidBefore(ctx));
         const [meta, payH, payT, dcH, dcT, dmsH, dmY, dmT, live, cohH, cohT, cohY, pool, sendsYH, cohYH] = await Promise.all([
             this.section('clients', ctx, () => this.clientMeta(ctx)),
             this.section('revenue', ctx, () => this.payHist(ctx)),
@@ -46009,6 +46395,10 @@ let MonitorService = MonitorService_1 = class MonitorService {
         if (!prevCovered)
             notes.push(`previous is null: ${w.prevRange.from} is before the ${exports.HISTORY_DAYS}-day history the monitor keeps.`);
         const extras = this.fleetExtras(w, [...ids], curEnd, { payH, payT, dcH, dcT, dmsH, dmY, dmT, live, cohH, cohT, sendsYH, cohYH }, notes);
+        const paidBefore = await paidBeforeP;
+        const payersFleet = payH && paidBefore && (w.range.to !== w.today || payT)
+            ? (0, monitor_payers_1.fleetPayers)({ credits: payT ? [...payH, ...payT.rows.filter((c) => c.ms < payT.asOf)] : payH, before: paidBefore, range: w.range, today: w.today, asOf: payT?.asOf ?? now })
+            : null;
         return {
             generatedAt: new Date(now).toISOString(),
             period,
@@ -46021,6 +46411,7 @@ let MonitorService = MonitorService_1 = class MonitorService {
             timingsMs: ctx.timings,
             cache: ctx.cache(Date.now()),
             rangeKind: w.kind,
+            payers: payersFleet,
             ...extras,
         };
     }
@@ -46285,30 +46676,6 @@ let MonitorService = MonitorService_1 = class MonitorService {
                 return { hour, revenue: hc.reduce((s, c) => s + c.revenue, 0), payers: new Set(hc.map((c) => c.chat)).size };
             })
             : null;
-        let repeat = null;
-        if (inRange) {
-            const byChat = new Map();
-            for (const c of clean) {
-                const e = byChat.get(c.chat) ?? { days: new Set(), revenue: 0 };
-                e.days.add((0, monitor_time_1.istDate)(c.ms));
-                e.revenue += c.revenue;
-                byChat.set(c.chat, e);
-            }
-            let one = 0;
-            let rep = 0;
-            let repRev = 0;
-            let totRev = 0;
-            for (const e of byChat.values()) {
-                totRev += e.revenue;
-                if (e.days.size > 1) {
-                    rep += 1;
-                    repRev += e.revenue;
-                }
-                else
-                    one += 1;
-            }
-            repeat = { oneTime: one, repeat: rep, repeatRevenueShare: (0, monitor_util_1.ratio)(repRev, totRev) };
-        }
         let timeToFirstPay = null;
         if (ttfp) {
             const m = (0, monitor_mongo_1.mapTtfp)(ttfp);
@@ -46387,7 +46754,7 @@ let MonitorService = MonitorService_1 = class MonitorService {
             summary,
             daily,
             hourly: !rw || withToday ? { today: hourly(today), yesterday: hourly(yday) } : null,
-            distributions: { amount, hourOfDay, timeToFirstPay, repeat },
+            distributions: { amount, hourOfDay, timeToFirstPay },
             mobiles,
             channels,
             ...(fleetScope ? { deadChannels: dead } : {}),
@@ -47028,6 +47395,9 @@ let MonitorService = MonitorService_1 = class MonitorService {
             : `${client ? `client:${client}` : 'detail:all'}:r:${w.range.from}:${w.range.to}`;
         const routed = await this.section('routed_columns', ctx, () => this.routedColumns(ctx));
         const routedCols = routed?.client ?? [];
+        const paidBeforeP = this.section('paid_before', ctx, () => this.paidBefore(ctx));
+        const webUsersP = this.section('web_funnel', ctx, () => this.webUsers(ctx));
+        const webProofsP = this.section('web_funnel', ctx, () => this.webProofs(ctx));
         const [fleet, payH, payT, origin, dmsH, dmY, dmT, dcH, dcT, routedRows, routedToday, detail, attribRows] = await Promise.all([
             this.section('summary', ctx, () => this.snap(fleetPage, false)),
             this.section('revenue', ctx, () => this.payHist(ctx)),
@@ -47043,6 +47413,30 @@ let MonitorService = MonitorService_1 = class MonitorService {
             byDay ? this.section('detail', ctx, () => this.snap(detailPage, false)) : null,
             byDay ? this.section('attribution_daily', ctx, () => this.attributionDaily(ctx)) : null,
         ]);
+        const paidBefore = await paidBeforeP;
+        const payersOut = payH && paidBefore && (!withToday || payT)
+            ? (0, monitor_payers_1.payersBlock)({
+                credits: payT ? [...payH, ...payT.rows.filter((c) => c.ms < payT.asOf)] : payH,
+                before: paidBefore,
+                range: w.range,
+                today: w.today,
+                asOf: payT?.asOf ?? now,
+                client,
+            })
+            : null;
+        const [webUsers, webProofs] = await Promise.all([webUsersP, webProofsP]);
+        const webCredits = payT ? [...(payH ?? []), ...payT.rows.filter((c) => c.ms < payT.asOf)] : payH;
+        const webFunnelOut = webUsers && webProofs && webCredits && paidBefore && (!withToday || payT)
+            ? (0, monitor_web_funnel_1.webFunnelBlock)({
+                users: webUsers,
+                proofs: webProofs,
+                credits: webCredits,
+                first: (0, monitor_payers_1.firstDays)(webCredits, paidBefore),
+                range: w.range,
+                client,
+                asOf: payT?.asOf ?? now,
+            })
+            : (0, monitor_web_funnel_1.webFunnelUnavailable)(w.range);
         if (fleet)
             ctx.merge(fleet.cache, Date.now());
         if (detail)
@@ -47160,7 +47554,7 @@ let MonitorService = MonitorService_1 = class MonitorService {
         if (routedCols.includes('routed_users'))
             notes.push(`routed.reachRate = routedReached / routedUsers (users first routed per IST day per promote mobile); reachPerRouteMessage = routedReached / routesSent; reachAlert = routedUsers >= ${monitor_promotions_1.REACH_ALERT.MIN_USERS} and reachRate < ${monitor_promotions_1.REACH_ALERT.MAX_RATE}.`);
         if (intraday)
-            notes.push('timeToFirstPay / repeat are 7d/30d only (null for today); payer origins refresh every 10 min.');
+            notes.push('timeToFirstPay is 7d/30d only (null for today); payer origins refresh every 10 min.');
         if (client !== null && fleet && !fleet.clients.some((c) => c.clientId === client))
             notes.push(`clientId ${client} has no row in /monitor/fleet for ${period ?? `${w.range.from}..${w.range.to}`}.`);
         if (mixed)
@@ -47183,7 +47577,8 @@ let MonitorService = MonitorService_1 = class MonitorService {
             clients,
             daily,
             ttfp: detail?.distributions?.timeToFirstPay ?? null,
-            repeat: detail?.distributions?.repeat ?? null,
+            payers: payersOut,
+            webFunnel: webFunnelOut,
             ...(fleetBlock ? { fleet: fleetBlock } : {}),
             attribution,
             paymentOverlaps: overlaps,
@@ -47841,6 +48236,8 @@ function needsLook(r) {
 function formatReport(r) {
     const c = r.reconcile;
     const fields = [];
+    if (r.payers)
+        fields.push({ label: 'Revenue and payers', value: r.payers, code: false });
     if (c) {
         fields.push({ label: 'Credited', value: `${c.credited.count} · ${(0, exports.inr)(c.credited.amount)}`, code: false });
         fields.push({ label: 'Revenue rows', value: `${c.rows.count} · ${(0, exports.inr)(c.rows.amount)}`, code: false });
@@ -47941,6 +48338,9 @@ const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose
 const channel_category_enum_1 = 0;
 const bot_service_instance_1 = __webpack_require__(/*! ../../utils/bot.service.instance */ "./src/utils/bot.service.instance.ts");
 const analytics_pg_reader_1 = __webpack_require__(/*! ../daily-analytics/analytics-pg.reader */ "./src/components/daily-analytics/analytics-pg.reader.ts");
+const monitor_merge_1 = __webpack_require__(/*! ../monitor/monitor-merge */ "./src/components/monitor/monitor-merge.ts");
+const monitor_payers_1 = __webpack_require__(/*! ../monitor/monitor-payers */ "./src/components/monitor/monitor-payers.ts");
+const monitor_sql_1 = __webpack_require__(/*! ../monitor/monitor-sql */ "./src/components/monitor/monitor-sql.ts");
 const monitor_util_1 = __webpack_require__(/*! ../monitor/monitor-util */ "./src/components/monitor/monitor-util.ts");
 const payment_proofs_double_credit_1 = __webpack_require__(/*! ../payment-proofs/payment-proofs.double-credit */ "./src/components/payment-proofs/payment-proofs.double-credit.ts");
 const payment_proof_schema_1 = __webpack_require__(/*! ../payment-proofs/schemas/payment-proof.schema */ "./src/components/payment-proofs/schemas/payment-proof.schema.ts");
@@ -47999,6 +48399,21 @@ let PaymentHealthService = PaymentHealthService_1 = class PaymentHealthService {
             })),
         };
     }
+    async loadPayers(day) {
+        const { from, to } = (0, payment_health_report_1.istDayRange)(day);
+        const start = from - monitor_payers_1.SAME_TIME_DAYS * payment_health_report_1.DAY_MS;
+        let failure;
+        const onError = (e) => { failure = e; };
+        const rowsQ = (0, monitor_sql_1.paymentRowsSql)('pay_hist', start, to);
+        const beforeQ = (0, monitor_sql_1.paidBeforeSql)(start);
+        const [rows, before] = await Promise.all([
+            this.pg.query(rowsQ.sql, rowsQ.params, onError),
+            this.pg.query(beforeQ.sql, beforeQ.params, onError),
+        ]);
+        if (!rows || !before)
+            return { line: null, error: failure ? `${failure.kind}: ${failure.message}` : 'unknown error' };
+        return { line: (0, monitor_payers_1.payersReportLine)(rows.map(monitor_merge_1.toCredit), before.map((r) => String(r.chat_id)), day) };
+    }
     async loadBuilds(now) {
         try {
             const read = async () => {
@@ -48030,8 +48445,11 @@ let PaymentHealthService = PaymentHealthService_1 = class PaymentHealthService {
     async compute(day, now = Date.now()) {
         const d = day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : (0, payment_health_report_1.istDay)(now, -1);
         const { from, to } = (0, payment_health_report_1.istDayRange)(d);
-        const [proofs, pg, builds] = await Promise.all([this.loadProofs(from, to), this.loadPgRows(from, to), this.loadBuilds(now)]);
-        return (0, payment_health_report_1.buildReport)({ day: d, proofs, pgRows: pg.rows, pgError: pg.error, processes: builds.processes, processesSkipped: builds.skipped });
+        const [proofs, pg, builds, payers] = await Promise.all([this.loadProofs(from, to), this.loadPgRows(from, to), this.loadBuilds(now), this.loadPayers(d)]);
+        return {
+            ...(0, payment_health_report_1.buildReport)({ day: d, proofs, pgRows: pg.rows, pgError: pg.error, processes: builds.processes, processesSkipped: builds.skipped }),
+            payers: payers.line ?? `skipped: ${payers.error}`,
+        };
     }
     async runDaily(now = Date.now()) {
         const report = await this.compute(undefined, now);
@@ -69130,6 +69548,22 @@ __decorate([
     (0, mongoose_1.Prop)({ type: Date, default: () => new Date() }),
     __metadata("design:type", Date)
 ], WebChatUser.prototype, "lastSeenAt", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ type: Date }),
+    __metadata("design:type", Date)
+], WebChatUser.prototype, "funnelOpenedAt", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ type: Date }),
+    __metadata("design:type", Date)
+], WebChatUser.prototype, "funnelFirstMessageAt", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ type: Date }),
+    __metadata("design:type", Date)
+], WebChatUser.prototype, "funnelPaymentPromptAt", void 0);
+__decorate([
+    (0, mongoose_1.Prop)({ type: Date }),
+    __metadata("design:type", Date)
+], WebChatUser.prototype, "firstShowAt", void 0);
 exports.WebChatUser = WebChatUser = __decorate([
     (0, mongoose_1.Schema)({
         collection: 'webChatUsers',
@@ -69313,8 +69747,9 @@ var __param = (this && this.__param) || function (paramIndex, decorator) {
     return function (target, key) { decorator(target, key, paramIndex); }
 };
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.WebChatService = void 0;
+exports.WebChatService = exports.WEB_CHAT_FUNNEL_FIELDS = void 0;
 exports.webChatIdOf = webChatIdOf;
+exports.funnelFieldOf = funnelFieldOf;
 const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
 const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
 const mongoose_2 = __webpack_require__(/*! mongoose */ "mongoose");
@@ -69322,6 +69757,16 @@ const payment_proofs_service_1 = __webpack_require__(/*! ../payment-proofs/payme
 const web_chat_user_schema_1 = __webpack_require__(/*! ./schemas/web-chat-user.schema */ "./src/components/web-chat/schemas/web-chat-user.schema.ts");
 function webChatIdOf(webUserId) {
     return `web_${webUserId.replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 48)}`;
+}
+exports.WEB_CHAT_FUNNEL_FIELDS = Object.freeze({
+    opened: 'funnelOpenedAt',
+    first_message: 'funnelFirstMessageAt',
+    payment_prompt: 'funnelPaymentPromptAt',
+});
+function funnelFieldOf(step) {
+    if (typeof step !== 'string')
+        return undefined;
+    return Object.prototype.hasOwnProperty.call(exports.WEB_CHAT_FUNNEL_FIELDS, step) ? exports.WEB_CHAT_FUNNEL_FIELDS[step] : undefined;
 }
 let WebChatService = class WebChatService {
     constructor(webChatUserModel, paymentProofs) {
@@ -69350,9 +69795,10 @@ let WebChatService = class WebChatService {
     async upsertState(dto) {
         const normalizedWebUserId = this.requireNonEmpty(dto?.webUserId, 'webUserId');
         const normalizedClientId = this.requireNonEmpty(dto?.clientId, 'clientId').toLowerCase();
+        const now = new Date();
         const setFields = {
             webChatId: webChatIdOf(normalizedWebUserId),
-            lastSeenAt: new Date(),
+            lastSeenAt: now,
         };
         const setOnInsertFields = {
             webUserId: normalizedWebUserId,
@@ -69385,6 +69831,10 @@ let WebChatService = class WebChatService {
         else {
             setOnInsertFields.watchedVideos = [];
         }
+        const funnelField = funnelFieldOf(dto.funnelStep);
+        if (funnelField) {
+            updateDoc.$min = { [funnelField]: now };
+        }
         const updated = await this.webChatUserModel
             .findOneAndUpdate({ webUserId: normalizedWebUserId, clientId: normalizedClientId }, updateDoc, { upsert: true, returnDocument: 'after', lean: true })
             .exec();
@@ -69403,6 +69853,7 @@ let WebChatService = class WebChatService {
     async consumeCredit(dto) {
         const normalizedWebUserId = this.requireNonEmpty(dto?.webUserId, 'webUserId');
         const normalizedClientId = this.requireNonEmpty(dto?.clientId, 'clientId').toLowerCase();
+        const now = new Date();
         const updated = await this.webChatUserModel
             .findOneAndUpdate({
             webUserId: normalizedWebUserId,
@@ -69411,7 +69862,8 @@ let WebChatService = class WebChatService {
             callCredits: { $gt: 0 },
         }, {
             $inc: { callCredits: -1 },
-            $set: { lastSeenAt: new Date() },
+            $set: { lastSeenAt: now },
+            $min: { firstShowAt: now },
         }, { new: true, lean: true })
             .exec();
         return {
