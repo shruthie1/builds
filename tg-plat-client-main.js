@@ -44479,7 +44479,7 @@ const PARKED_CHATS_GC_INDEX = 'gcAt_ttl';
 const PARKED_CHATS_GC_MS = 14 * 24 * 60 * 60 * 1000;
 /** Most chats read in one decision lookup (the scanner reads ≤ 300 dialogs). */
 const PARKED_CHATS_MAX_LOOKUP = 500;
-const BUSY = ['claimed', 'replied'];
+const BUSY = ['claimed', 'replied', 'noticed'];
 function parkedChatId(episodeId, chatId) {
     return `${episodeId}:${chatId}`;
 }
@@ -44505,7 +44505,7 @@ class ParkedChatsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_0_
         const _id = parkedChatId(key.episodeId, key.chatId);
         try {
             await this.collection.findOneAndUpdate({ _id, status: { $nin: BUSY } }, {
-                $set: { status: 'claimed', claimedAt: now, lastMessageId: key.lastMessageId, lastInboundAt: key.lastInboundAt },
+                $set: { status: 'claimed', claimedAt: now, lastMessageId: key.lastMessageId, lastInboundAt: key.lastInboundAt, ...(key.kind ? { kind: key.kind } : {}) },
                 $unset: { skipReason: '', error: '' },
                 $setOnInsert: insertOnly(key, now),
             }, { upsert: true });
@@ -44519,7 +44519,7 @@ class ParkedChatsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_0_
     }
     async markReplied(episodeId, chatId, outcome, now) {
         const _id = parkedChatId(episodeId, chatId);
-        const set = { status: 'replied', repliedAt: now, msgCountAtReply: outcome.msgCountAtReply, preExisting: outcome.preExisting, reachedAt: null };
+        const set = { status: outcome.notice ? 'noticed' : 'replied', repliedAt: now, msgCountAtReply: outcome.msgCountAtReply, preExisting: outcome.preExisting, reachedAt: null };
         if (outcome.sentMessageId !== undefined)
             set.sentMessageId = outcome.sentMessageId;
         if (outcome.variant !== undefined)
@@ -44700,7 +44700,7 @@ function tuningFields(doc) {
     if (!doc || typeof doc !== 'object' || Array.isArray(doc))
         return null;
     const d = doc;
-    return { windowHours: d.windowHours, maxAgeHours: d.maxAgeHours, connectsPerDay: d.connectsPerDay };
+    return { windowHours: d.windowHours, maxAgeHours: d.maxAgeHours, connectsPerDay: d.connectsPerDay, ...(d.swapNotice !== undefined ? { swapNotice: d.swapNotice } : {}) };
 }
 class ParkedControlRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_0__.BaseRepository {
     constructor() {
@@ -46831,6 +46831,8 @@ const USER_DATA_DEFAULTS = {
  * creditPayment) and no operator fake-payment mark. highestPayAmount is the current service tier, never this.
  */
 const PAYER_FILTER = Object.freeze({ lifetimePaid: { $gt: 0 }, fakePaymentAt: null });
+/** Big userData fields the swap-notice payer read (listPayerRows) never uses. */
+const PAYER_ROW_OMIT = Object.freeze({ creditKeys: 0, fakePaymentHistory: 0, fakePaymentProofIds: 0, fakePaymentPrev: 0, attributionChannelIds: 0, accessHash: 0 });
 /** The same rule on a row in memory. */
 function isPayerRow(row) {
     const paid = Number(row?.lifetimePaid);
@@ -47274,6 +47276,18 @@ class UserDataRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_2__.B
             .limit(limit)
             .toArray();
         return rows.map((row) => String(row.chatId)).filter(Boolean);
+    }
+    /**
+     * Swap contact notice (owner 2026-12-25): this persona's payers (PAYER_FILTER), latest payment first (the caller orders
+     * by "still owed a show", which reads the ladder fields through canCallUser, so only the big unused fields are left
+     * out). The profile prefix uses profile_lastMsgTimeStamp; the sort runs on the persona's payers only. Throws.
+     */
+    async listPayerRows(identity, limit) {
+        return this.collection
+            .find({ ...(0,_tg_core_utils_user_scope__WEBPACK_IMPORTED_MODULE_0__.mineFilter)(identity), ...PAYER_FILTER }, { maxTimeMS: 5000, projection: PAYER_ROW_OMIT })
+            .sort({ lastPaidAt: -1 })
+            .limit(limit)
+            .toArray();
     }
     /**
      * chatIds (of `chatIds`) whose persona row holds a balance (payAmount) >= `min`. One read, chatId only. Same persona
@@ -51034,12 +51048,15 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   OWED_REMINDER_AFTER_MS: () => (/* binding */ OWED_REMINDER_AFTER_MS),
 /* harmony export */   OWED_REMINDER_MIN_RINGS: () => (/* binding */ OWED_REMINDER_MIN_RINGS),
 /* harmony export */   OWED_REMINDER_TEXT: () => (/* binding */ OWED_REMINDER_TEXT),
+/* harmony export */   SERVICE_PERIOD_REMINDER_LEAD_MS: () => (/* binding */ SERVICE_PERIOD_REMINDER_LEAD_MS),
+/* harmony export */   SERVICE_PERIOD_REMINDER_TEXT: () => (/* binding */ SERVICE_PERIOD_REMINDER_TEXT),
 /* harmony export */   buildInHouseEventLadder: () => (/* binding */ buildInHouseEventLadder),
 /* harmony export */   buildInHouseFollowUp: () => (/* binding */ buildInHouseFollowUp),
 /* harmony export */   buildInHousePrivacyProbes: () => (/* binding */ buildInHousePrivacyProbes),
 /* harmony export */   buildOwedReminder: () => (/* binding */ buildOwedReminder),
 /* harmony export */   buildPaidEventLadder: () => (/* binding */ buildPaidEventLadder),
 /* harmony export */   buildPostInHouseFailureLadder: () => (/* binding */ buildPostInHouseFailureLadder),
+/* harmony export */   buildServicePeriodReminder: () => (/* binding */ buildServicePeriodReminder),
 /* harmony export */   isOwedReminder: () => (/* binding */ isOwedReminder)
 /* harmony export */ });
 /* harmony import */ var _event_schema__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ./event.schema */ "../../packages/tg-events/src/event.schema.ts");
@@ -51181,6 +51198,17 @@ const OWED_REMINDER_MIN_RINGS = 3;
 const OWED_PAUSED_REMINDER_TEXT = "Baby Telegram stopped my calls for a while 🥺\n\nReply me when you are free\nI'll call you 📞";
 function buildOwedReminder(chatId, clientId, now) {
     return { type: 'message', chatId, clientId: (0,_event_schema__WEBPACK_IMPORTED_MODULE_0__.owedReminderKey)(clientId), time: now + OWED_REMINDER_AFTER_MS, payload: { message: OWED_REMINDER_TEXT, owedReminder: true, since: now }, attempts: 0 };
+}
+/**
+ * The service-period reminder (owner 2026-12-25): the same owed-show record (one per chat), set when a show is delivered
+ * and shows are still left, due SERVICE_PERIOD_REMINDER_LEAD_MS before the service period (20 h / 30 h after the last
+ * show, respond-to-msgs servicePeriodOver) resets the unused shows. `callTime` = the show it follows: a newer show
+ * replaces the record, so the executor skips one whose show is no longer the last.
+ */
+const SERVICE_PERIOD_REMINDER_LEAD_MS = 3 * 60 * MIN;
+const SERVICE_PERIOD_REMINDER_TEXT = "You still have shows left today. Message me when you're free.";
+function buildServicePeriodReminder(chatId, clientId, now, at, callTime) {
+    return { type: 'message', chatId, clientId: (0,_event_schema__WEBPACK_IMPORTED_MODULE_0__.owedReminderKey)(clientId), time: at, payload: { message: SERVICE_PERIOD_REMINDER_TEXT, owedReminder: true, periodEnd: true, since: now, callTime }, attempts: 0 };
 }
 /** True for the owed-show reminder (not a ladder step). */
 function isOwedReminder(event) {
@@ -51471,8 +51499,21 @@ class EventStore {
      * buildOwedReminder) when the chat has none.
      */
     async keepReminderForPause(reminder) {
+        await this.keepReminderAs(reminder, 'paused');
+    }
+    /**
+     * The user's call privacy blocked our ring: mark the chat's owed-show reminder `privacy` (due without the cap, with
+     * the allow-calls text), or set `reminder` (from buildOwedReminder) when the chat has none. Due no sooner than
+     * `notBefore`: the block notice just sent the same text (one per chat within the reminder gap).
+     */
+    async keepReminderForPrivacy(reminder, notBefore) {
+        await this.keepReminderAs(reminder, 'privacy', notBefore);
+    }
+    async keepReminderAs(reminder, flag, notBefore) {
         const { chatId, clientId, time, type, attempts, payload } = reminder;
-        await this.collection.updateOne({ chatId, clientId }, { $set: { 'payload.paused': true }, $setOnInsert: { type, time, attempts: attempts ?? 0, 'payload.message': payload.message, 'payload.owedReminder': true, 'payload.since': payload.since } }, { upsert: true });
+        const onInsert = { type, attempts: attempts ?? 0, 'payload.message': payload.message, 'payload.owedReminder': true, 'payload.since': payload.since };
+        const timeOps = notBefore === undefined ? { $setOnInsert: { ...onInsert, time } } : { $setOnInsert: onInsert, $max: { time: Math.max(time, notBefore) } };
+        await this.collection.updateOne({ chatId, clientId }, { $set: { [`payload.${flag}`]: true }, ...timeOps }, { upsert: true });
     }
     async reschedule(id, time, attempts) {
         await this.collection.updateOne({ _id: id }, { $set: { time, attempts } });
@@ -51631,12 +51672,15 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   OWED_REMINDER_AFTER_MS: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.OWED_REMINDER_AFTER_MS),
 /* harmony export */   OWED_REMINDER_MIN_RINGS: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.OWED_REMINDER_MIN_RINGS),
 /* harmony export */   OWED_REMINDER_TEXT: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.OWED_REMINDER_TEXT),
+/* harmony export */   SERVICE_PERIOD_REMINDER_LEAD_MS: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.SERVICE_PERIOD_REMINDER_LEAD_MS),
+/* harmony export */   SERVICE_PERIOD_REMINDER_TEXT: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.SERVICE_PERIOD_REMINDER_TEXT),
 /* harmony export */   buildInHouseEventLadder: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.buildInHouseEventLadder),
 /* harmony export */   buildInHouseFollowUp: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.buildInHouseFollowUp),
 /* harmony export */   buildInHousePrivacyProbes: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.buildInHousePrivacyProbes),
 /* harmony export */   buildOwedReminder: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.buildOwedReminder),
 /* harmony export */   buildPaidEventLadder: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.buildPaidEventLadder),
 /* harmony export */   buildPostInHouseFailureLadder: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.buildPostInHouseFailureLadder),
+/* harmony export */   buildServicePeriodReminder: () => (/* reexport safe */ _event_ladders__WEBPACK_IMPORTED_MODULE_3__.buildServicePeriodReminder),
 /* harmony export */   classifyError: () => (/* reexport safe */ _executor_types__WEBPACK_IMPORTED_MODULE_1__.classifyError),
 /* harmony export */   decideEventAction: () => (/* reexport safe */ _executor_types__WEBPACK_IMPORTED_MODULE_1__.decideEventAction),
 /* harmony export */   isBadTargetError: () => (/* reexport safe */ _executor_types__WEBPACK_IMPORTED_MODULE_1__.isBadTargetError),
@@ -52609,6 +52653,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   isReached: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_20__.isReached),
 /* harmony export */   isSenderReconnecting: () => (/* reexport safe */ _session_parked_session__WEBPACK_IMPORTED_MODULE_6__.isSenderReconnecting),
 /* harmony export */   isServiceChat: () => (/* reexport safe */ _scan_chat_filters__WEBPACK_IMPORTED_MODULE_8__.isServiceChat),
+/* harmony export */   isStoreError: () => (/* reexport safe */ _run_pass_context__WEBPACK_IMPORTED_MODULE_15__.isStoreError),
 /* harmony export */   isValidHandle: () => (/* reexport safe */ _reply_copy_guard__WEBPACK_IMPORTED_MODULE_10__.isValidHandle),
 /* harmony export */   isWithinWindow: () => (/* reexport safe */ _scan_chat_filters__WEBPACK_IMPORTED_MODULE_8__.isWithinWindow),
 /* harmony export */   istDay: () => (/* reexport safe */ _run_pass_context__WEBPACK_IMPORTED_MODULE_15__.istDay),
@@ -52634,6 +52679,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   sendGapMs: () => (/* reexport safe */ _reply_pacing__WEBPACK_IMPORTED_MODULE_11__.sendGapMs),
 /* harmony export */   skipBuckets: () => (/* reexport safe */ _metrics_pass_log__WEBPACK_IMPORTED_MODULE_21__.skipBuckets),
 /* harmony export */   storeCall: () => (/* reexport safe */ _run_pass_context__WEBPACK_IMPORTED_MODULE_15__.storeCall),
+/* harmony export */   swapNoticeSinceMs: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_23__.swapNoticeSinceMs),
 /* harmony export */   transientExtraMs: () => (/* reexport safe */ _errors_error_policy__WEBPACK_IMPORTED_MODULE_5__.transientExtraMs),
 /* harmony export */   userDataMs: () => (/* reexport safe */ _reply_reply_policy__WEBPACK_IMPORTED_MODULE_14__.userDataMs),
 /* harmony export */   userDataSkip: () => (/* reexport safe */ _reply_reply_policy__WEBPACK_IMPORTED_MODULE_14__.userDataSkip),
@@ -53265,6 +53311,7 @@ async function applyPassResult(deps, ep, r) {
             // Review 5: an unwritten flood rides on the episode until a pass writes it (null clears it).
             ...(r.floodPending !== undefined ? { floodPending: r.floodPending } : {}),
             ...(ep.lastDefer ? { lastDefer: null } : {}),
+            ...(r.noticesDone ? { noticesDone: true } : {}),
             runner: null,
         }, new Date(now));
     }
@@ -53299,9 +53346,11 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _scan_chat_filters__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ../scan/chat-filters */ "../../packages/tg-parked/src/scan/chat-filters.ts");
 /* harmony import */ var _scan_scanner__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ../scan/scanner */ "../../packages/tg-parked/src/scan/scanner.ts");
 /* harmony import */ var _inbound_seen__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ./inbound-seen */ "../../packages/tg-parked/src/run/inbound-seen.ts");
-/* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
-/* harmony import */ var _metrics_pass_log__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../metrics/pass-log */ "../../packages/tg-parked/src/metrics/pass-log.ts");
-/* harmony import */ var _pass_context__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ./pass-context */ "../../packages/tg-parked/src/run/pass-context.ts");
+/* harmony import */ var _swap_notice__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ./swap-notice */ "../../packages/tg-parked/src/run/swap-notice.ts");
+/* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
+/* harmony import */ var _metrics_pass_log__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../metrics/pass-log */ "../../packages/tg-parked/src/metrics/pass-log.ts");
+/* harmony import */ var _pass_context__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ./pass-context */ "../../packages/tg-parked/src/run/pass-context.ts");
+
 
 
 
@@ -53323,18 +53372,18 @@ function guarded(ctx, promise) {
     return ctx.guard ? ctx.guard.race(promise) : promise;
 }
 function rpc(ctx, promise, label) {
-    return guarded(ctx, (0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.withTimeout)(promise, Math.min(ctx.deps.limits.rpcDeadlineMs, Math.max(0, remaining(ctx))), label));
+    return guarded(ctx, (0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.withTimeout)(promise, Math.min(ctx.deps.limits.rpcDeadlineMs, Math.max(0, remaining(ctx))), label));
 }
 /** A Mongo / Redis call of the loop: capped (storeTimeoutMs) and raced against the lease watcher. */
 function io(ctx, promise, label) {
-    return guarded(ctx, (0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.storeCall)(ctx.deps, promise, label));
+    return guarded(ctx, (0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.storeCall)(ctx.deps, promise, label));
 }
 function chatKey(ctx, chat, lastInboundAt) {
     const { ep } = ctx;
     return { episodeId: ep._id, app: ep.app, mobile: ep.mobile, clientId: ep.clientId, persona: ep.persona, chatId: chat.id, lastMessageId: chat.lastMessageId, lastInboundAt };
 }
 async function skip(ctx, chat, reason, lastInboundAt = 0) {
-    (0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.countSkip)(ctx.result, reason);
+    (0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.countSkip)(ctx.result, reason);
     if (_scan_scanner__WEBPACK_IMPORTED_MODULE_9__.MEMO_REASONS.has(reason))
         await io(ctx, ctx.deps.stores.chats.memoSkip(chatKey(ctx, chat, lastInboundAt), reason, new Date(ctx.deps.now())), 'memoSkip');
 }
@@ -53346,10 +53395,10 @@ async function checkpoint(ctx) {
     if (remaining(ctx) <= 0)
         return { outcome: 'deadline' };
     // Re-review 2 nit: capped like every store call; a stalled check counts as lost (fail closed, like a store error).
-    const lease = await guarded(ctx, (0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.storeCall)(ctx.deps, (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_0__.checkParkedLease)(ctx.deps.stores.leases, ctx.ep.mobile, ctx.deps.owner, ctx.fence), 'checkParkedLease')
+    const lease = await guarded(ctx, (0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.storeCall)(ctx.deps, (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_0__.checkParkedLease)(ctx.deps.stores.leases, ctx.ep.mobile, ctx.deps.owner, ctx.fence), 'checkParkedLease')
         .catch(() => 'lost'));
     if (lease !== 'held') {
-        ctx.deps.logger.warn(`[parked] lease ${lease} for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_11__.maskMobile)(ctx.ep.mobile)}; ending the pass`);
+        ctx.deps.logger.warn(`[parked] lease ${lease} for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_12__.maskMobile)(ctx.ep.mobile)}; ending the pass`);
         return { outcome: 'lease_busy' };
     }
     return null;
@@ -53360,7 +53409,7 @@ async function sendGates(ctx) {
     if (!(await io(ctx, deps.stores.control.isEnabled(ep.app, ep.clientId), 'control')))
         return { outcome: 'disabled' };
     const facts = await io(ctx, deps.adapter.accountFacts(ep.mobile, ep), 'accountFacts');
-    const elig = (0,_registry_eligibility__WEBPACK_IMPORTED_MODULE_3__.evaluateEligibility)({ app: ep.app, clientId: ep.clientId, liveSinceMs: ep.liveSince ? ep.liveSince.getTime() : null, expiresAtMs: (0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.effectiveExpiresAtMs)(deps.limits, ep) }, facts, deps.now());
+    const elig = (0,_registry_eligibility__WEBPACK_IMPORTED_MODULE_3__.evaluateEligibility)({ app: ep.app, clientId: ep.clientId, liveSinceMs: ep.liveSince ? ep.liveSince.getTime() : null, expiresAtMs: (0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.effectiveExpiresAtMs)(deps.limits, ep) }, facts, deps.now());
     if (elig.kind === 'stop')
         return { outcome: 'skipped_ineligible', stopReason: elig.reason };
     if (elig.kind === 'wait')
@@ -53390,13 +53439,13 @@ async function replyTo(ctx, chat, route) {
         : { handle: await io(ctx, deps.adapter.mainHandle(), 'mainHandle'), mobile: null };
     const handle = main.handle;
     if (!(0,_reply_copy_guard__WEBPACK_IMPORTED_MODULE_4__.isValidHandle)(handle) || deps.rejectHandle?.(handle) === true) {
-        (0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.countSkip)(result, 'no_handle');
-        deps.logger.warn(`[parked] no valid main handle for ${ep.clientId}; nothing sent from ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_11__.maskMobile)(ep.mobile)}`);
+        (0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.countSkip)(result, 'no_handle');
+        deps.logger.warn(`[parked] no valid main handle for ${ep.clientId}; nothing sent from ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_12__.maskMobile)(ep.mobile)}`);
         return 'stop_loop';
     }
     const { text, templateId } = (0,_reply_templates__WEBPACK_IMPORTED_MODULE_7__.renderParkedReplyDetailed)(handle, deps.random);
     if (!(0,_reply_copy_guard__WEBPACK_IMPORTED_MODULE_4__.isPlainCopy)(text)) {
-        deps.logger.error(`[parked] reply text failed the copy guard; not sent (${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_11__.maskMobile)(ep.mobile)})`);
+        deps.logger.error(`[parked] reply text failed the copy guard; not sent (${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_12__.maskMobile)(ep.mobile)})`);
         return 'stop_loop';
     }
     const snapshot = await io(ctx, deps.stores.chats.readUserDataCounts(ep.persona, [chat.id]), 'readUserDataCounts');
@@ -53416,13 +53465,21 @@ async function replyTo(ctx, chat, route) {
             throw error;
         return undefined;
     })) ?? chat.id;
-    // Kill switch, eligibility and the lease fence right before the claim and the send (I4, I15, review 2).
+    return claimAndSend(ctx, chatKey(ctx, chat, inboundAt), entity, { text, templateId }, row, main, inboundAt);
+}
+/**
+ * Gates, claim, send and after-send writes of a reply (inboundAt = its inbound) or a swap notice (kind 'notice', inboundAt
+ * null). Kill switch, eligibility and lease fence right before the claim and the send (I4, I15, review 2). Throws pass enders.
+ */
+async function claimAndSend(ctx, key, entity, copy, row, main, inboundAt) {
+    const { deps, ep, client, result } = ctx;
+    const { text, templateId } = copy;
     const gate = await sendGates(ctx);
     if (gate)
         return gate;
     const now = new Date(deps.now());
-    if ((await io(ctx, deps.stores.chats.claim(chatKey(ctx, chat, inboundAt), now), 'claim')) === 'taken') {
-        (0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.countSkip)(result, 'already_replied');
+    if ((await io(ctx, deps.stores.chats.claim(key, now), 'claim')) === 'taken') {
+        (0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.countSkip)(result, 'already_replied');
         return 'next';
     }
     let sent;
@@ -53433,43 +53490,61 @@ async function replyTo(ctx, chat, route) {
     }
     catch (error) {
         const cls = (0,_errors_error_policy__WEBPACK_IMPORTED_MODULE_2__.classifyParkedError)(error);
+        if (key.kind === 'notice' && cls.kind === 'peer_flood') {
+            // Review H3: ends the notices of this switch and the pass only (no stop, no 7-day hold); the record stays failed.
+            await io(ctx, deps.stores.chats.markFailed(key.episodeId, key.chatId, 'PEER_FLOOD'), 'markFailed');
+            deps.logger.warn(`[parked] PEER_FLOOD on a swap notice from ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_12__.maskMobile)(ep.mobile)}; no more notices this switch`);
+            result.failedChats += 1;
+            result.noticesDone = true;
+            return 'next';
+        }
         if (cls.kind === 'flood' || cls.kind === 'peer_flood' || cls.kind === 'rpc_denied') {
             // The server (or our own allowlist) refused the send before acting: the chat may be claimed again.
-            await (0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.storeCall)(deps, deps.stores.chats.releaseClaim(ep._id, chat.id, cls.kind), 'releaseClaim').catch(() => false);
+            await (0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.storeCall)(deps, deps.stores.chats.releaseClaim(key.episodeId, key.chatId, cls.kind), 'releaseClaim').catch(() => false);
         }
         else if (cls.kind === 'per_chat') {
-            await io(ctx, deps.stores.chats.markFailed(ep._id, chat.id, cls.code), 'markFailed');
+            await io(ctx, deps.stores.chats.markFailed(key.episodeId, key.chatId, cls.code), 'markFailed');
             result.failedChats += 1;
             return 'next';
         }
         // Timeout / disconnect / unknown / permanent: the claim stays (at-most-once by design).
         throw error;
     }
-    result.replied += 1;
+    if (key.kind === 'notice')
+        result.swapNotices = (result.swapNotices ?? 0) + 1;
+    else {
+        result.replied += 1;
+        ctx.sentToday += 1;
+    }
     ctx.sentThisPass += 1;
-    ctx.sentToday += 1;
-    await rpc(ctx, ctx.dialogs.markAsRead(chat.id), 'markAsRead').catch((error) => deps.logger.warn(`[parked] markAsRead failed for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_11__.maskMobile)(ep.mobile)}: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.describeError)(error)}`));
-    await io(ctx, deps.stores.chats.markReplied(ep._id, chat.id, {
+    if (inboundAt !== null) {
+        await rpc(ctx, ctx.dialogs.markAsRead(key.chatId), 'markAsRead').catch((error) => deps.logger.warn(`[parked] markAsRead failed for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_12__.maskMobile)(ep.mobile)}: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.describeError)(error)}`));
+    }
+    await io(ctx, deps.stores.chats.markReplied(key.episodeId, key.chatId, {
         sentMessageId: sent?.id,
         msgCountAtReply: row?.msgCount ?? 0,
         preExisting: row !== undefined,
         variant: `t${templateId}`,
-        sentHandle: handle,
+        sentHandle: main.handle ?? undefined,
         sentMainMobile: main.mobile ?? null,
-        replyText: text,
+        replyText: text, ...(key.kind === 'notice' ? { notice: true } : {}),
     }, now), 'markReplied');
     if (deps.adapter.recordSent) {
-        await io(ctx, deps.adapter.recordSent(ep.mobile, chat.id, now.getTime()), 'recordSent').catch((error) => {
+        await io(ctx, deps.adapter.recordSent(ep.mobile, key.chatId, now.getTime()), 'recordSent').catch((error) => {
             if (ctx.guard?.tripped)
                 throw error;
-            deps.logger.warn(`[parked] recordSent failed: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.describeError)(error)}`);
+            deps.logger.warn(`[parked] recordSent failed: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.describeError)(error)}`);
         });
     }
+    if (inboundAt === null) {
+        deps.logger.info(`[parked] swap notice app=${ep.app} ep=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_13__.episodeHash)(ep._id)} chat=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_13__.episodeHash)(String(key.chatId))} paid=${(row?.payAmount ?? 0) > 0}`);
+        return 'sent';
+    }
     // Review 4: replies per ACCOUNT per IST day live on accountLeases, so a new episode inherits the count.
-    const accountToday = await io(ctx, deps.stores.leases.recordReply(ep.mobile, (0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.istDay)(now.getTime())), 'recordReply').catch((error) => {
+    const accountToday = await io(ctx, deps.stores.leases.recordReply(ep.mobile, (0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.istDay)(now.getTime())), 'recordReply').catch((error) => {
         if (ctx.guard?.tripped)
             throw error;
-        deps.logger.warn(`[parked] recordReply failed for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_11__.maskMobile)(ep.mobile)}: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.describeError)(error)}`);
+        deps.logger.warn(`[parked] recordReply failed for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_12__.maskMobile)(ep.mobile)}: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.describeError)(error)}`);
         return 0;
     });
     if (accountToday > ctx.sentToday)
@@ -53480,14 +53555,23 @@ async function replyTo(ctx, chat, route) {
     // Observe only: it changes nothing.
     const touchedMs = (0,_reply_reply_policy__WEBPACK_IMPORTED_MODULE_6__.userDataMs)(row?.lastMsgTimeStamp);
     const touchedAfterSwap = touchedMs !== undefined && touchedMs > ep.parkedAt.getTime();
-    deps.logger.info(`[parked] replied app=${ep.app} ep=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_12__.episodeHash)(ep._id)} chat=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_12__.episodeHash)(String(chat.id))} inboundAgeS=${Math.max(0, Math.round((now.getTime() - inboundAt) / 1000))} preExisting=${row !== undefined} paid=${(row?.payAmount ?? 0) > 0} touchedAfterSwap=${touchedAfterSwap}`);
+    deps.logger.info(`[parked] replied app=${ep.app} ep=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_13__.episodeHash)(ep._id)} chat=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_13__.episodeHash)(String(key.chatId))} inboundAgeS=${Math.max(0, Math.round((now.getTime() - inboundAt) / 1000))} preExisting=${row !== undefined} paid=${(row?.payAmount ?? 0) > 0} touchedAfterSwap=${touchedAfterSwap}`);
     deps.adapter.recordDailyCounters?.(ep.mobile, { parkedReplies: 1 });
     return 'sent';
 }
 async function runChatLoop(deps, input) {
     const ctx = { ...input, deps, sentThisPass: 0 };
-    const { ep, result } = ctx;
-    await guarded(ctx, (0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.withTimeout)(ctx.dialogs.initialize(_constants__WEBPACK_IMPORTED_MODULE_1__.DIALOG_LIMIT), Math.max(0, remaining(ctx)), 'dialogs.initialize'));
+    await guarded(ctx, (0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.withTimeout)(ctx.dialogs.initialize(_constants__WEBPACK_IMPORTED_MODULE_1__.DIALOG_LIMIT), Math.max(0, remaining(ctx)), 'dialogs.initialize'));
+    const end = await replyToUnread(ctx);
+    if (end === 'stop_loop')
+        return null;
+    if (end)
+        return end;
+    return (0,_swap_notice__WEBPACK_IMPORTED_MODULE_11__.sendSwapNotices)(ctx, { checkpoint, claimAndSend, guarded, io, rpc });
+}
+/** The replies to unread inbounds of one pass. 'stop_loop' = an account cap or no handle ended them (no swap notice). */
+async function replyToUnread(ctx) {
+    const { deps, ep, result } = ctx;
     const chats = ctx.dialogs.unreadPersonal();
     result.unreadDialogs = chats.length;
     if (chats.length === 0)
@@ -53513,7 +53597,7 @@ async function runChatLoop(deps, input) {
             return end;
         const step = await replyTo(ctx, todo[i], routes.get(todo[i].id));
         if (step === 'stop_loop')
-            return null;
+            return 'stop_loop';
         if (step === 'next')
             continue;
         if (step !== 'sent')
@@ -53766,6 +53850,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   countSkip: () => (/* binding */ countSkip),
 /* harmony export */   describeError: () => (/* binding */ describeError),
 /* harmony export */   effectiveExpiresAtMs: () => (/* binding */ effectiveExpiresAtMs),
+/* harmony export */   isStoreError: () => (/* binding */ isStoreError),
 /* harmony export */   istDay: () => (/* binding */ istDay),
 /* harmony export */   newResult: () => (/* binding */ newResult),
 /* harmony export */   nextIstDayStartMs: () => (/* binding */ nextIstDayStartMs),
@@ -53805,8 +53890,17 @@ function effectiveExpiresAtMs(limits, ep) {
     return limits.expiresAtFor(ep, limits.maxAgeMs ?? _constants__WEBPACK_IMPORTED_MODULE_0__.PARK_MAX_AGE_MS[ep.app]);
 }
 /** Cap one store (Mongo / Redis) call of a pass; a timeout is a transient error (P3 review 2). */
+const storeErrors = new WeakSet();
 function storeCall(deps, promise, label) {
-    return withTimeout(promise, deps.limits.storeTimeoutMs ?? _constants__WEBPACK_IMPORTED_MODULE_0__.STORE_TIMEOUT_MS, `store ${label}`);
+    return withTimeout(promise, deps.limits.storeTimeoutMs ?? _constants__WEBPACK_IMPORTED_MODULE_0__.STORE_TIMEOUT_MS, `store ${label}`).catch((error) => {
+        if (error !== null && typeof error === 'object')
+            storeErrors.add(error);
+        throw error;
+    });
+}
+/** True for an error thrown by a storeCall (a Mongo / Redis call or its timeout), never a Telegram or lease error. */
+function isStoreError(error) {
+    return error !== null && typeof error === 'object' && storeErrors.has(error);
 }
 function newResult(ep, floodCount) {
     return {
@@ -54925,6 +55019,130 @@ class ParkedResponder {
 
 /***/ },
 
+/***/ "../../packages/tg-parked/src/run/swap-notice.ts"
+/*!*******************************************************!*\
+  !*** ../../packages/tg-parked/src/run/swap-notice.ts ***!
+  \*******************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   sendSwapNotices: () => (/* binding */ sendSwapNotices)
+/* harmony export */ });
+/* harmony import */ var _reply_copy_guard__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../reply/copy-guard */ "../../packages/tg-parked/src/reply/copy-guard.ts");
+/* harmony import */ var _reply_pacing__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../reply/pacing */ "../../packages/tg-parked/src/reply/pacing.ts");
+/* harmony import */ var _reply_reply_policy__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../reply/reply-policy */ "../../packages/tg-parked/src/reply/reply-policy.ts");
+/* harmony import */ var _reply_templates__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ../reply/templates */ "../../packages/tg-parked/src/reply/templates.ts");
+/* harmony import */ var _metrics_pass_log__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ../metrics/pass-log */ "../../packages/tg-parked/src/metrics/pass-log.ts");
+/* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
+/* harmony import */ var _pass_context__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ./pass-context */ "../../packages/tg-parked/src/run/pass-context.ts");
+
+
+
+
+
+
+
+/**
+ * Swap contact notice (owner 2026-12-25: "you just route all paid users to new account"). After the replies of a pass
+ * that runs anyway, the parked old main sends the persona's payers (adapter.paidChats: still owed a show first, then the
+ * latest payment) ONE message: the parked routing text with the new main's handle, through the same gates, claim and
+ * sender as a reply. A notice never costs a reply (review 2026-12-25): it never changes when the next pass runs, it uses
+ * none of the reply day / episode caps, and it stops while time is left in the pass (a normal end, never 'deadline').
+ * One attempt per person per switch: any record of this episode (a parked reply, an earlier notice, a failure) ends it.
+ * Only chats in this account's loaded dialogs (never first contact). PEER_FLOOD on a notice ends the notices of this
+ * switch and the pass; the episode and its replies go on (chat-loop claimAndSend). On per client: parkedControl
+ * `swapNotice` = the time it went on; only swaps from then on.
+ */
+async function sendSwapNotices(ctx, helpers) {
+    try {
+        return await noticeLoop(ctx, helpers);
+    }
+    catch (error) {
+        // Recheck N1: a database error ends only this pass's notices; the pass ends normally. Telegram, auth, session
+        // and lease errors still stop the pass. A claim made before the error stays, so that person is never sent twice.
+        if (ctx.guard?.tripped || !(0,_pass_context__WEBPACK_IMPORTED_MODULE_6__.isStoreError)(error))
+            throw error;
+        ctx.deps.logger.warn(`[parked] swap notices ended for this pass (${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_5__.maskMobile)(ctx.ep.mobile)}): ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_6__.describeError)(error)}`);
+        return null;
+    }
+}
+async function noticeLoop(ctx, { checkpoint, claimAndSend, guarded, io, rpc }) {
+    const { deps, ep, result } = ctx;
+    const since = deps.limits.swapNoticeSinceMs;
+    if (since === undefined || ep.parkedAt.getTime() < since || ep.noticesDone === true || !deps.adapter.paidChats)
+        return null;
+    const chats = deps.stores.chats;
+    const paid = await io(ctx, deps.adapter.paidChats(ep, deps.now()), 'paidChats');
+    const decided = paid.length > 0 ? await io(ctx, chats.findDecisions(ep._id, paid), 'findDecisions') : new Map();
+    const todo = paid.filter((id) => !decided.has(id));
+    const n = { sent: 0, failed: 0, notInDialogs: 0 };
+    let end = null;
+    let i = 0;
+    if (todo.length > 0) {
+        const main = deps.adapter.mainAccount
+            ? await io(ctx, deps.adapter.mainAccount(), 'mainAccount')
+            : { handle: await io(ctx, deps.adapter.mainHandle(), 'mainHandle'), mobile: null };
+        if (!(0,_reply_copy_guard__WEBPACK_IMPORTED_MODULE_0__.isValidHandle)(main.handle) || deps.rejectHandle?.(main.handle) === true) {
+            deps.logger.warn(`[parked] no valid main handle for ${ep.clientId}; no swap notice from ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_5__.maskMobile)(ep.mobile)}`);
+            return null;
+        }
+        const rows = await io(ctx, chats.readUserDataCounts(ep.persona, todo), 'readUserDataCounts');
+        for (; i < todo.length; i += 1) {
+            const gap = ctx.sentThisPass > 0 ? (0,_reply_pacing__WEBPACK_IMPORTED_MODULE_1__.sendGapMs)(deps.random(), ctx.limited) : 0;
+            // The pass cap (replies went first) and the time left: the gap plus room for the send's own RPCs.
+            if (ctx.sentThisPass >= ctx.caps.perPass || ctx.deadlineAt - deps.now() < gap + 2 * deps.limits.rpcDeadlineMs)
+                break;
+            end = await checkpoint(ctx);
+            if (end)
+                break;
+            const chatId = todo[i];
+            const entity = await rpc(ctx, ctx.dialogs.getEntity(chatId), 'getEntity').catch((error) => {
+                if (ctx.guard?.tripped)
+                    throw error;
+                return undefined;
+            });
+            if (!entity) {
+                n.notInDialogs += 1;
+                continue;
+            }
+            const row = rows.get(chatId);
+            if ((0,_reply_reply_policy__WEBPACK_IMPORTED_MODULE_2__.userDataSkip)(row, deps.now()))
+                continue;
+            const copy = (0,_reply_templates__WEBPACK_IMPORTED_MODULE_3__.renderParkedReplyDetailed)(main.handle, deps.random);
+            if (!(0,_reply_copy_guard__WEBPACK_IMPORTED_MODULE_0__.isPlainCopy)(copy.text)) {
+                deps.logger.error(`[parked] swap notice text failed the copy guard; not sent (${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_5__.maskMobile)(ep.mobile)})`);
+                break;
+            }
+            if (gap > 0)
+                await guarded(ctx, Promise.resolve(deps.sleep(gap)));
+            const key = { episodeId: ep._id, app: ep.app, mobile: ep.mobile, clientId: ep.clientId, persona: ep.persona, chatId, lastMessageId: 0, lastInboundAt: 0, kind: 'notice' };
+            const failedBefore = result.failedChats;
+            const step = await claimAndSend(ctx, key, entity, copy, row, main, null);
+            if (step === 'sent')
+                n.sent += 1;
+            else if (step !== 'next') {
+                end = step;
+                break;
+            }
+            else if (result.failedChats > failedBefore)
+                n.failed += 1;
+            if (result.noticesDone) {
+                i += 1;
+                break;
+            } // PEER_FLOOD on this notice
+        }
+    }
+    if (i >= todo.length && !end)
+        result.noticesDone = true;
+    deps.logger.info(`[parked] swap notices app=${ep.app} ep=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_4__.episodeHash)(ep._id)} audience=${paid.length} before=${paid.length - todo.length} sent=${n.sent} failed=${n.failed} notInDialogs=${n.notInDialogs} left=${todo.length - i}${result.noticesDone ? ' done' : ''}`);
+    return end;
+}
+
+
+/***/ },
+
 /***/ "../../packages/tg-parked/src/run/tuning.ts"
 /*!**************************************************!*\
   !*** ../../packages/tg-parked/src/run/tuning.ts ***!
@@ -54938,7 +55156,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   createTuningResolver: () => (/* binding */ createTuningResolver),
 /* harmony export */   formatHours: () => (/* binding */ formatHours),
 /* harmony export */   formatTuning: () => (/* binding */ formatTuning),
-/* harmony export */   resolveParkedTuning: () => (/* binding */ resolveParkedTuning)
+/* harmony export */   resolveParkedTuning: () => (/* binding */ resolveParkedTuning),
+/* harmony export */   swapNoticeSinceMs: () => (/* binding */ swapNoticeSinceMs)
 /* harmony export */ });
 /* harmony import */ var _constants__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../constants */ "../../packages/tg-parked/src/constants.ts");
 
@@ -55019,6 +55238,15 @@ function resolveParkedTuning(app, clientId, defaults, src, warn) {
         : clamp(defaults.connectsPerDay, B.connectsPerDay.min, B.connectsPerDay.max, 'default.connectsPerDay', warn, String);
     return { windowMs, maxAgeMs, connectsPerDay };
 }
+/**
+ * tg-aut swap contact notice switch: the first set value of overrides[clientId], then of the app doc. A date (the time
+ * the switch went on) = on for swaps at or after it; anything else (false, true, junk) = off. Returns ms or undefined.
+ */
+function swapNoticeSinceMs(src) {
+    const v = src?.client?.swapNotice ?? src?.app?.swapNotice;
+    const ms = v instanceof Date ? v.getTime() : typeof v === 'string' ? Date.parse(v) : NaN;
+    return Number.isFinite(ms) ? ms : undefined;
+}
 /** The pass-log suffix: `win=24h maxAge=72h cap=4`. */
 function formatTuning(t) {
     return `win=${formatHours(t.windowMs)} maxAge=${formatHours(t.maxAgeMs)} cap=${t.connectsPerDay}`;
@@ -55051,7 +55279,7 @@ function createTuningResolver() {
             const defaults = { windowMs: limits.windowMs, maxAgeMs: limits.maxAgeMs ?? _constants__WEBPACK_IMPORTED_MODULE_0__.PARK_MAX_AGE_MS[adapter.app], connectsPerDay: limits.connectsPerDay };
             const t = resolveParkedTuning(adapter.app, adapter.clientId, defaults, state.tuning, warn);
             last = t;
-            return { tuning: t, deps: { ...deps, limits: { ...limits, windowMs: t.windowMs, connectsPerDay: t.connectsPerDay, maxAgeMs: t.maxAgeMs } } };
+            return { tuning: t, deps: { ...deps, limits: { ...limits, windowMs: t.windowMs, connectsPerDay: t.connectsPerDay, maxAgeMs: t.maxAgeMs, swapNoticeSinceMs: swapNoticeSinceMs(state.tuning) } } };
         },
         current: () => last,
         enabled: () => enabled,
@@ -55144,7 +55372,7 @@ const MEMO_REASONS = new Set(['service', 'joined', 'stale', 'no_inbound', 'route
 function preFetchSkip(chat, decision, api, nowMs, windowMs) {
     if ((0,_chat_filters__WEBPACK_IMPORTED_MODULE_0__.isServiceChat)(chat.id))
         return 'service';
-    if (decision && (decision.status === 'claimed' || decision.status === 'replied'))
+    if (decision && (decision.status === 'claimed' || decision.status === 'replied' || decision.status === 'noticed'))
         return 'already_replied';
     if (decision && decision.status === 'skipped' && decision.lastMessageId === chat.lastMessageId)
         return 'memo_unchanged';
@@ -65153,6 +65381,10 @@ function createTgAutParkedAdapter(deps, gate) {
             deps.logger.warn(`[parked] tg-aut permanent error on the old main ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(mobile)}: ${code}: ${message}`);
             await deps.onPermanentError?.(mobile, code, message);
         },
+        /** Swap contact notice: the episode persona's payers, still owed a show first (which swaps: @tg/parked swap-notice). */
+        async paidChats(ep, nowMs) {
+            return deps.swapNoticeChats ? deps.swapNoticeChats(ep.persona, nowMs) : [];
+        },
         /**
          * Postgres daily_client + daily_mobile parked_* (fix 2026-11-15; design "Follow-through data"). Forwards what
          * @tg/parked emits: parkedInbound = (episode, chat) first seen per IST day in this process (a restart can count
@@ -66734,8 +66966,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "467f39eb45f262e72384dbc7fec75ed885e716ca" : 0;
-    const builtAt =  true ? "2026-12-25T06:28:46.567Z" : 0;
+    const sha =  true ? "057c040ac9f0f61e858069ecdf3c9a752ff49fe8" : 0;
+    const builtAt =  true ? "2026-12-25T12:46:11.558Z" : 0;
     return { sha, builtAt };
 }
 
@@ -69176,7 +69408,9 @@ async function deleteEventsForChat(chatId, opts = {}) {
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   OWED_REMINDER_MIN_GAP_MS: () => (/* binding */ OWED_REMINDER_MIN_GAP_MS),
 /* harmony export */   OWED_REMINDER_SPREAD_MS: () => (/* binding */ OWED_REMINDER_SPREAD_MS),
+/* harmony export */   PERIOD_REMINDER_QUIET_MS: () => (/* binding */ PERIOD_REMINDER_QUIET_MS),
 /* harmony export */   deferEventsForChat: () => (/* binding */ deferEventsForChat),
 /* harmony export */   executeEvent: () => (/* binding */ executeEvent),
 /* harmony export */   hasPendingEventsForChat: () => (/* binding */ hasPendingEventsForChat),
@@ -69187,7 +69421,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   scheduleInHouseFollowUp: () => (/* binding */ scheduleInHouseFollowUp),
 /* harmony export */   scheduleInHousePrivacyProbes: () => (/* binding */ scheduleInHousePrivacyProbes),
 /* harmony export */   scheduleLadder: () => (/* binding */ scheduleLadder),
-/* harmony export */   scheduleLegacyLadder: () => (/* binding */ scheduleLegacyLadder)
+/* harmony export */   scheduleLegacyLadder: () => (/* binding */ scheduleLegacyLadder),
+/* harmony export */   scheduleServicePeriodReminder: () => (/* binding */ scheduleServicePeriodReminder)
 /* harmony export */ });
 /* harmony import */ var _tg_events__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/events */ "../../packages/tg-events/src/index.ts");
 /* harmony import */ var ___WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! .. */ "./src/calls/index.ts");
@@ -69198,12 +69433,13 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../../data/user-data-crud */ "./src/data/user-data-crud.ts");
 /* harmony import */ var _payments_ladder__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ../../payments/ladder */ "./src/payments/ladder.ts");
 /* harmony import */ var _payments_service_eligibility__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ../../payments/service-eligibility */ "./src/payments/service-eligibility.ts");
-/* harmony import */ var _conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ../../conversation/state/chat-moments */ "./src/conversation/state/chat-moments.ts");
-/* harmony import */ var _telegram_typing__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ../../telegram/typing */ "./src/telegram/typing.ts");
-/* harmony import */ var _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ../../conversation/state/user-state */ "./src/conversation/state/user-state.ts");
-/* harmony import */ var _telegram_send_message__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../../telegram/send-message */ "./src/telegram/send-message.ts");
-/* harmony import */ var _telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../../telegram/flood-safe-send */ "./src/telegram/flood-safe-send.ts");
-/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _conversation_messages_call_messages__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ../../conversation/messages/call-messages */ "./src/conversation/messages/call-messages.ts");
+/* harmony import */ var _conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ../../conversation/state/chat-moments */ "./src/conversation/state/chat-moments.ts");
+/* harmony import */ var _telegram_typing__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ../../telegram/typing */ "./src/telegram/typing.ts");
+/* harmony import */ var _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../../conversation/state/user-state */ "./src/conversation/state/user-state.ts");
+/* harmony import */ var _telegram_send_message__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../../telegram/send-message */ "./src/telegram/send-message.ts");
+/* harmony import */ var _telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../../telegram/flood-safe-send */ "./src/telegram/flood-safe-send.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
 
 
 
@@ -69219,7 +69455,8 @@ __webpack_require__.r(__webpack_exports__);
 
 
 
-const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_14__.Logger('tg-aut:event-executor');
+
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_15__.Logger('tg-aut:event-executor');
 /**
  * Legacy ladder lines that promise a ring right now ("Wait wait, I'm calling you again", "Wait, let me try you again":
  * packages/tg-events event-ladders). The in-house "pick up, I'm calling you" nudges are not these: they go out while
@@ -69231,18 +69468,18 @@ async function sendMessage(chatId, text) {
     const client = _telegram_client_access__WEBPACK_IMPORTED_MODULE_5__.TelegramManager.getClient();
     // cache/dialogs -> stored accessHash -> cached username (a bare chatId is unaddressable after a
     // restart or account swap). A total miss throws so classifyError/retry handle it as before.
-    const entity = await (0,_telegram_send_message__WEBPACK_IMPORTED_MODULE_12__.resolveAutomatedPeer)(client, chatId);
+    const entity = await (0,_telegram_send_message__WEBPACK_IMPORTED_MODULE_13__.resolveAutomatedPeer)(client, chatId);
     if (!entity)
         throw new Error(`Could not resolve ${chatId}: no cached entity, accessHash or username match`);
     // Show a "typing…" indicator before sending so the message feels human (setTyping also
     // waits ~2s, giving a natural pause). Best-effort — it swallows its own errors.
-    await (0,_telegram_typing__WEBPACK_IMPORTED_MODULE_10__.setTyping)(entity);
+    await (0,_telegram_typing__WEBPACK_IMPORTED_MODULE_11__.setTyping)(entity);
     // Messages with <b> bold or a link render via HTML; show the link preview card for URLs.
     const html = /<b>|<\/b>|<a /i.test(text);
     const hasLink = (0,_tg_events__WEBPACK_IMPORTED_MODULE_0__.isUrlMessage)(text);
     // Through the OutboundQueue (reminder tier). A flood the queue could not outwait still reaches
     // classifyError below, which DEFERs the event as before.
-    await (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_13__.floodSafeSend)(client, entity, {
+    await (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_14__.floodSafeSend)(client, entity, {
         message: text,
         parseMode: html ? 'html' : undefined,
         linkPreview: hasLink,
@@ -69290,7 +69527,7 @@ async function executeEvent(event) {
         }
         // A scheduled event is now driving engagement — cancel any pending early-reping timeout
         // for this chat so the standalone reping timer doesn't double-ping.
-        _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_11__.stateManager.clearRepingTimeout(event.chatId);
+        _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_12__.stateManager.clearRepingTimeout(event.chatId);
         // The user said "don't call / wait": no ring and no "calling you / pick up" text now. The ladder is held as one
         // ring at the end of the pause (holdCallsUntil); this step is replaced by it.
         const pausedMs = (0,_call_pause__WEBPACK_IMPORTED_MODULE_2__.callPauseLeftMs)(event.chatId);
@@ -69328,7 +69565,7 @@ async function executeEvent(event) {
         }
         await sendMessage(event.chatId, (0,_tg_events__WEBPACK_IMPORTED_MODULE_0__.isOwedReminder)(event) ? owedReminderText(event, userDetail) : (event.payload.message ?? ''));
         if ((0,_tg_events__WEBPACK_IMPORTED_MODULE_0__.isOwedReminder)(event))
-            (0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_9__.noteMoment)(event.chatId, 'owedReminder');
+            (0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_10__.noteMoment)(event.chatId, 'owedReminder');
         return 'SUCCESS';
     }
     catch (error) {
@@ -69378,12 +69615,36 @@ async function scheduleLegacyLadder(chatId, type, opts) {
     await s.createMultiple(events);
     logger.log(`Switched ${clientId} | ${chatId} to the legacy ladder (${events.length} events)`);
 }
-/** Our call was blocked by the user's call privacy: replace the ladder with a few quiet re-tries. */
+/**
+ * Our call was blocked by the user's call privacy: replace the ladder with a few quiet re-tries. The owed-show reminder
+ * stays (the show is still owed), marked `privacy`: due without the call attempt cap, with the allow-calls text, and
+ * not within OWED_REMINDER_MIN_GAP_MS of the block notice this ring just sent (the same text).
+ */
 async function scheduleInHousePrivacyProbes(chatId) {
     const clientId = process.env.clientId;
     const s = store();
-    await s.deleteByChat(chatId, clientId);
+    await s.deleteByChat(chatId, clientId, { keepReminder: true });
+    await s.keepReminderForPrivacy((0,_tg_events__WEBPACK_IMPORTED_MODULE_0__.buildOwedReminder)(chatId, clientId, Date.now()), Date.now() + OWED_REMINDER_MIN_GAP_MS);
     await s.createMultiple((0,_tg_events__WEBPACK_IMPORTED_MODULE_0__.buildInHousePrivacyProbes)(chatId, clientId, Date.now()));
+}
+/**
+ * A show was delivered (the in-house delivered path after its event clear, and the VCUI completion route): when shows
+ * are still left, the chat's owed-show record becomes the service-period reminder, due SERVICE_PERIOD_REMINDER_LEAD_MS
+ * before the period resets them (servicePeriodReminderAt). Nothing owed = nothing set. Never throws.
+ */
+async function scheduleServicePeriodReminder(chatId) {
+    try {
+        const user = await _data_user_data_crud__WEBPACK_IMPORTED_MODULE_6__.UserDataDtoCrud.getInstance().read(chatId);
+        const now = Date.now();
+        const at = (0,_payments_service_eligibility__WEBPACK_IMPORTED_MODULE_8__.servicePeriodReminderAt)(user, _tg_events__WEBPACK_IMPORTED_MODULE_0__.SERVICE_PERIOD_REMINDER_LEAD_MS, now);
+        if (at === null)
+            return;
+        await store().putReminder((0,_tg_events__WEBPACK_IMPORTED_MODULE_0__.buildServicePeriodReminder)(chatId, process.env.clientId, now, at, Number(user.callTime) || 0));
+        logger.log(`service-period reminder set chat=${chatId} in ${Math.round((at - now) / 60000)} min`);
+    }
+    catch (error) {
+        logger.warn(`service-period reminder not set chat=${chatId}: ${error?.message ?? error}`);
+    }
 }
 /**
  * Calls paused by the user (calls/call-pause): the chat's pending ladder (rings and their "calling you / pick up"
@@ -69438,24 +69699,38 @@ function owedReminderStagger(chatId) {
         h = Math.imul(h ^ c.charCodeAt(0), 16777619);
     return ((h >>> 0) % (OWED_REMINDER_SPREAD_MS / 1000)) * 1000;
 }
+/** Never two owed-show reminders (either kind) to one person closer than this. */
+const OWED_REMINDER_MIN_GAP_MS = 6 * 60 * 60000;
+/** The service-period reminder waits while the user is chatting: none within this long after their last message. */
+const PERIOD_REMINDER_QUIET_MS = 60 * 60000;
 function owedReminderDue(event, user) {
-    if (user.fakePaymentAt != null)
+    if (!(0,_payments_service_eligibility__WEBPACK_IMPORTED_MODULE_8__.stillOwedShow)(user))
         return false;
-    if (!(0,_payments_ladder__WEBPACK_IMPORTED_MODULE_7__.hasPendingPaidService)(user) || !(0,_payments_service_eligibility__WEBPACK_IMPORTED_MODULE_8__.showStillServable)(user))
+    const now = Date.now();
+    const lastReminder = (0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_10__.momentAt)(event.chatId, 'owedReminder') ?? -1;
+    if (lastReminder >= 0 && now - lastReminder < OWED_REMINDER_MIN_GAP_MS)
         return false;
+    // Service-period reminder: one per show, only while that show is still the last (a newer one replaced the record),
+    // and not while the user is chatting. Shows still left is the point, so a message since the show does not cancel it.
+    if (event.payload?.periodEnd === true) {
+        if (now - ((0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_10__.momentAt)(event.chatId, 'user') ?? 0) < PERIOD_REMINDER_QUIET_MS)
+            return false;
+        const callTime = Number(user.callTime) || 0;
+        return callTime === (Number(event.payload.callTime) || 0) && lastReminder < callTime;
+    }
     const since = Number(event.payload?.since) || 0;
-    if (((0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_9__.momentAt)(event.chatId, 'user') ?? 0) > since)
+    if (((0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_10__.momentAt)(event.chatId, 'user') ?? 0) > since)
         return false;
-    if (((0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_9__.momentAt)(event.chatId, 'callDeclined') ?? 0) > since)
+    if (((0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_10__.momentAt)(event.chatId, 'callDeclined') ?? 0) > since)
         return false;
     // One per payment: a reply to the reminder starts a new ladder with its own reminder record; it stays silent
     // until a newer payment is credited.
-    const paidAt = Math.max(Number(user.lastPaidAt) || 0, (0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_9__.momentAt)(event.chatId, 'paymentCredited') ?? 0);
-    if (((0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_9__.momentAt)(event.chatId, 'owedReminder') ?? -1) >= paidAt)
+    const paidAt = Math.max(Number(user.lastPaidAt) || 0, (0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_10__.momentAt)(event.chatId, 'paymentCredited') ?? 0);
+    if (lastReminder >= paidAt)
         return false;
     if (_telegram_client_access__WEBPACK_IMPORTED_MODULE_5__.TelegramManager.getInstance().callManager?.isCallCapped?.(event.chatId, user) === true)
         return true;
-    return event.payload?.paused === true;
+    return event.payload?.paused === true || event.payload?.privacy === true;
 }
 /**
  * "I tried calling you so many times" when that is true (the cap, or OWED_REMINDER_MIN_RINGS rings before our account's
@@ -69465,6 +69740,11 @@ function owedReminderDue(event, user) {
  */
 function owedReminderText(event, user) {
     const tried = event.payload?.message ?? '';
+    if (event.payload?.periodEnd === true)
+        return tried;
+    // Call privacy blocked our rings: ask them to allow calls (the same texts as the blocked ring's notice).
+    if (event.payload?.privacy === true)
+        return (0,_conversation_messages_call_messages__WEBPACK_IMPORTED_MODULE_9__.callPrivacyMessage)(event.chatId);
     if (event.payload?.paused !== true)
         return tried;
     if (_telegram_client_access__WEBPACK_IMPORTED_MODULE_5__.TelegramManager.getInstance().callManager?.isCallCapped?.(event.chatId, user) === true)
@@ -72171,6 +72451,8 @@ class InHouseCallService {
             this.deliveredAt.set(chatId, this.now());
             if (this.deliveredAt.size > 5000)
                 this.deliveredAt.delete(this.deliveredAt.keys().next().value);
+            // After the clear (it would wipe the reminder), off the delivered path's critical section.
+            void Promise.resolve(this.deps.showDelivered?.(chatId)).catch((error) => this.logger.warn(`[in-house-calls] service-period reminder for ${chatId} failed`, error?.message ?? error));
             return { status: 'delivered', videoId: plan.videoId, outcome };
         }
         this.safeWarn({ title: 'In-house partial', fields: [{ label: 'Chat', value: chatId, code: false }, { label: 'Video', value: `video_${plan.videoId}`, code: false }, { label: 'Watched', value: `${outcome.percentage}%`, code: false }, { label: 'End', value: outcome.endCall, code: false }] }, `partial:${chatId}`);
@@ -72658,6 +72940,10 @@ function createInHouseCallService(client, hooks) {
         keepReminderForPause: async (chatId) => {
             const { keepOwedReminderForPause } = await Promise.resolve(/*! import() */).then(__webpack_require__.bind(__webpack_require__, /*! ../event-ladder/event-executor */ "./src/calls/event-ladder/event-executor.ts"));
             await keepOwedReminderForPause(chatId);
+        },
+        showDelivered: async (chatId) => {
+            const { scheduleServicePeriodReminder } = await Promise.resolve(/*! import() */).then(__webpack_require__.bind(__webpack_require__, /*! ../event-ladder/event-executor */ "./src/calls/event-ladder/event-executor.ts"));
+            await scheduleServicePeriodReminder(chatId);
         },
         callEnded: (chatId) => hooks.callEnded?.(chatId),
         hasQueuedCalls: () => hooks.hasQueuedCalls?.() ?? false,
@@ -84043,7 +84329,7 @@ async function sendReping(chatId, args, payAmount, arm) {
         // Second reping: Send promotional picture with retry logic (arm 'noPic': the caption as a text)
         const withPicture = (0,_policies_send_policy__WEBPACK_IMPORTED_MODULE_11__.repingSendsPicture)(arm, currentReping + 1);
         promo = withPicture ? 'pic' : 'text';
-        promoSent = await (0,_greetings_promo_pic__WEBPACK_IMPORTED_MODULE_3__.sendPromoPic)(args.messageId, chatId, repingPromoCaption(), withPicture ? `./pic.jpg` : null, undefined, 'reping');
+        promoSent = await (0,_greetings_promo_pic__WEBPACK_IMPORTED_MODULE_3__.sendPromoPic)(args.messageId, chatId, repingPromoCaption(), withPicture ? `./pic.jpg` : null, undefined, 'reping', 'nudge');
         (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_7__.scheduleDelayed)(chatId, 'repingFollowup', { messageId: args.messageId, msg, at: Date.now(), arm }, 15000, `repingfollow::${chatId}`);
     }
     else {
@@ -84227,10 +84513,8 @@ __webpack_require__.r(__webpack_exports__);
 
 
 const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_21__.Logger("tg-aut:respond-to-msgs");
-// Service-period reset window after the second / full shows: 20 h, 30 h at ₹250+ (owner 2026-10-28: back from the
-// 48 h / 72 h of 2026-10-27).
-const SERVICE_RESET_MS = 20 * 60 * 60 * 1000;
-const HIGH_PAY_SERVICE_RESET_MS = 30 * 60 * 60 * 1000;
+// Service-period reset window after the second / full shows: payments/ladder SERVICE_PERIOD_MS (20 h) and
+// HIGH_TIER_SERVICE_PERIOD_MS (30 h at ₹250+).
 // Initialize patterns once at module load
 (0,_patterns__WEBPACK_IMPORTED_MODULE_24__.initializePatterns)();
 // Migrated to UserState - using centralized state management with Redis persistence
@@ -84314,7 +84598,7 @@ async function respondToMsgs(event, allMsg) {
             // Reset user if they've had service and time has passed
             // Never over a payment credited since the last call: that payment is owed a show (Y4-R1: a ₹150 payer back
             // after 21 h paid ₹200, missed the ring, and the next text dropped them to ₹50 with the price menu).
-            if (!(0,_calls_inhouse_video_policy__WEBPACK_IMPORTED_MODULE_12__.paidSinceLastShow)(userDetails) && (0,_payments_ladder__WEBPACK_IMPORTED_MODULE_13__.servicePeriodOver)(userDetails, Date.now(), SERVICE_RESET_MS, HIGH_PAY_SERVICE_RESET_MS)) {
+            if (!(0,_calls_inhouse_video_policy__WEBPACK_IMPORTED_MODULE_12__.paidSinceLastShow)(userDetails) && (0,_payments_ladder__WEBPACK_IMPORTED_MODULE_13__.servicePeriodOver)(userDetails, Date.now(), _payments_ladder__WEBPACK_IMPORTED_MODULE_13__.SERVICE_PERIOD_MS, _payments_ladder__WEBPACK_IMPORTED_MODULE_13__.HIGH_TIER_SERVICE_PERIOD_MS)) {
                 logger.debug(`[CallInitiation] Resetting user ${chatId} after service period`);
                 // A new service cycle (startServiceCycle: fullShow 0, secondShow false, fresh cycleVideoBase). A plain
                 // update kept the old video base, so every lifetime video counted against the new cycle (live sowmya2
@@ -87223,6 +87507,10 @@ class UserDataDtoCrud {
     async listPaidChatIds(limit) {
         return this.userDataRepository().listPaidChatIds((0,_tg_core_utils_user_scope__WEBPACK_IMPORTED_MODULE_1__.currentScopeIdentity)(), limit);
     }
+    /** This persona's payers, latest payment first (swap contact notice; throws on DB failure). */
+    async listPayerRows(limit) {
+        return (await this.userDataRepository().listPayerRows((0,_tg_core_utils_user_scope__WEBPACK_IMPORTED_MODULE_1__.currentScopeIdentity)(), limit));
+    }
     async checkIfPaidToOthers(chatId) {
         const resp = { paid: '', demoGiven: '' };
         try {
@@ -88779,7 +89067,12 @@ const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_2__.Logger("tg
  */
 async function sendPromoPic(sourceMsgId, chatId, message, picPath = './pic.jpg', maxRetries = 2, 
 /** What the sender sends (outbound/outbound-log.ts, logged only): 'reping' from the reping, 'reply' from a turn. */
-intent) {
+intent, 
+/**
+ * Replier kind. 'nudge' for the reping only (proactive: dropped when the user wrote since or a call is on, behind
+ * real replies on a hot account); absent = an answer to the user, as before.
+ */
+kind) {
     // Check if already sent max times
     if (_conversation_state_user_state__WEBPACK_IMPORTED_MODULE_1__.stateManager.hasPromoShown(chatId)) {
         // logger.debug(`Promo already sent max times for ${chatId}`);
@@ -88790,7 +89083,11 @@ intent) {
         try {
             logger.debug(`Sending promo ${picPath ? 'pic' : 'text'} to ${chatId} (attempt ${attempt}/${maxRetries})`);
             // Try to send the promo pic
-            await (0,_replier__WEBPACK_IMPORTED_MODULE_0__.queueReply)(chatId, message, picPath ? { file: picPath, sourceMsgId, ...(intent ? { intent } : {}) } : { sourceMsgId, ...(intent ? { intent } : {}) });
+            const extra = { ...(intent ? { intent } : {}), ...(kind ? { kind } : {}) };
+            const queued = await (0,_replier__WEBPACK_IMPORTED_MODULE_0__.queueReply)(chatId, message, picPath ? { file: picPath, sourceMsgId, ...extra } : { sourceMsgId, ...extra });
+            // Not queued (a nudge the chat's pace rules declined): not shown, so a later promo may still go.
+            if (queued === false)
+                return false;
             // Success! Mark as sent
             _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_1__.stateManager.setPromoShown(chatId, true);
             logger.log(`✅ Promo ${picPath ? 'pic' : 'text (no picture)'} sent successfully to ${chatId}`);
@@ -98711,8 +99008,12 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
 /* harmony import */ var _tg_parked__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! @tg/parked */ "../../packages/tg-parked/src/index.ts");
 /* harmony import */ var _data_db__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../data/db */ "./src/data/db.ts");
-/* harmony import */ var _telegram_client_access__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../telegram/client-access */ "./src/telegram/client-access.ts");
-/* harmony import */ var _adapters_parked__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../adapters/parked */ "./src/adapters/parked.ts");
+/* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../data/user-data-crud */ "./src/data/user-data-crud.ts");
+/* harmony import */ var _payments_swap_notice_audience__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../payments/swap-notice-audience */ "./src/payments/swap-notice-audience.ts");
+/* harmony import */ var _telegram_client_access__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../telegram/client-access */ "./src/telegram/client-access.ts");
+/* harmony import */ var _adapters_parked__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ../adapters/parked */ "./src/adapters/parked.ts");
+
+
 
 
 
@@ -98924,9 +99225,16 @@ function tgAutAdapterDeps(clientId) {
         clientId: () => clientId,
         envPersona: () => (process.env.dbcoll || "").trim(),
         repos: () => (0,_data_db__WEBPACK_IMPORTED_MODULE_13__.getRepositories)(),
-        processReady: () => (0,_telegram_client_access__WEBPACK_IMPORTED_MODULE_14__.isTelegramManagerRegistered)(),
+        processReady: () => (0,_telegram_client_access__WEBPACK_IMPORTED_MODULE_16__.isTelegramManagerRegistered)(),
         currentMain: () => (process.env.mobile || "").trim(),
         bootTimeMs: () => PROCESS_BOOT_MS,
+        // Swap contact notice: this process's persona only (the read is scoped to it); another persona's episode gets none.
+        swapNoticeChats: async (persona, nowMs) => {
+            if (!persona || persona !== (process.env.dbcoll || "").trim())
+                return [];
+            const rows = await _data_user_data_crud__WEBPACK_IMPORTED_MODULE_14__.UserDataDtoCrud.getInstance().listPayerRows(_payments_swap_notice_audience__WEBPACK_IMPORTED_MODULE_15__.SWAP_NOTICE_PAYERS_MAX);
+            return (0,_payments_swap_notice_audience__WEBPACK_IMPORTED_MODULE_15__.swapNoticeAudience)(rows, nowMs);
+        },
         loadAccountState: (mobile, now) => (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_9__.loadAccountRestartState)(mobile, now),
         onPermanentError: (mobile, code, message) => notify({ title: "Parked old main: permanent error", severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__.NotificationSeverity.WARNING, summary: `${clientId} ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_5__.maskMobile)(mobile)} ${code}: ${message}`, tags: ["parked", "tg-aut"] }, _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__.ChannelCategory.ACCOUNT_NOTIFICATIONS, "Parked permanent error"),
         notifyDigest: async (rows) => { await notifyDigest(rows, clientId); },
@@ -98939,7 +99247,7 @@ function tgAutAdapterDeps(clientId) {
 function buildResponder() {
     const clientId = (process.env.clientId || "").trim();
     const deps = tgAutAdapterDeps(clientId);
-    const gate = (0,_adapters_parked__WEBPACK_IMPORTED_MODULE_15__.createLiveBuildGate)({
+    const gate = (0,_adapters_parked__WEBPACK_IMPORTED_MODULE_17__.createLiveBuildGate)({
         read: async (persona) => {
             const repos = (0,_data_db__WEBPACK_IMPORTED_MODULE_13__.getRepositories)();
             if (!repos)
@@ -98949,7 +99257,7 @@ function buildResponder() {
         now: () => Date.now(),
         logger,
     });
-    const adapter = (0,_adapters_parked__WEBPACK_IMPORTED_MODULE_15__.createTgAutParkedAdapter)(deps, gate);
+    const adapter = (0,_adapters_parked__WEBPACK_IMPORTED_MODULE_17__.createTgAutParkedAdapter)(deps, gate);
     const responder = new _tg_parked__WEBPACK_IMPORTED_MODULE_12__.ParkedResponder({
         pass: {
             adapter,
@@ -109868,6 +110176,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   FULL_SHOW_ROWS: () => (/* binding */ FULL_SHOW_ROWS),
 /* harmony export */   FULL_SHOW_SPACING_MS: () => (/* binding */ FULL_SHOW_SPACING_MS),
 /* harmony export */   HIGH_TIER_PAY: () => (/* binding */ HIGH_TIER_PAY),
+/* harmony export */   HIGH_TIER_SERVICE_PERIOD_MS: () => (/* binding */ HIGH_TIER_SERVICE_PERIOD_MS),
 /* harmony export */   OPERATOR_SHOW_HOLD_MS: () => (/* binding */ OPERATOR_SHOW_HOLD_MS),
 /* harmony export */   PAID_MIN: () => (/* binding */ PAID_MIN),
 /* harmony export */   PAID_SINCE_SHOW_SLACK_MS: () => (/* binding */ PAID_SINCE_SHOW_SLACK_MS),
@@ -109876,6 +110185,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   REPEAT_PAYMENT_RECALL_GAP_MS: () => (/* binding */ REPEAT_PAYMENT_RECALL_GAP_MS),
 /* harmony export */   REQUEST_CALL_GAP_MS: () => (/* binding */ REQUEST_CALL_GAP_MS),
 /* harmony export */   SECOND_SHOW_MIN: () => (/* binding */ SECOND_SHOW_MIN),
+/* harmony export */   SERVICE_PERIOD_MS: () => (/* binding */ SERVICE_PERIOD_MS),
 /* harmony export */   SHOW_BALANCE_CAP: () => (/* binding */ SHOW_BALANCE_CAP),
 /* harmony export */   SHOW_HOLD_REPLIES_MS: () => (/* binding */ SHOW_HOLD_REPLIES_MS),
 /* harmony export */   USED_UP_RESET_FIELDS: () => (/* binding */ USED_UP_RESET_FIELDS),
@@ -109913,6 +110223,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   repeatBumpAmount: () => (/* binding */ repeatBumpAmount),
 /* harmony export */   servableRung: () => (/* binding */ servableRung),
 /* harmony export */   serviceExhausted: () => (/* binding */ serviceExhausted),
+/* harmony export */   servicePeriodEndsAt: () => (/* binding */ servicePeriodEndsAt),
 /* harmony export */   servicePeriodOver: () => (/* binding */ servicePeriodOver),
 /* harmony export */   showDeliveredUpdate: () => (/* binding */ showDeliveredUpdate),
 /* harmony export */   showHoldsReplies: () => (/* binding */ showHoldsReplies),
@@ -110369,13 +110680,23 @@ function isBlocked(user) {
 const PERIOD_RESET_FIELDS = Object.freeze({ payAmount: DEMO_BALANCE, demoGiven: true, highestPayAmount: DEMO_BALANCE, callTime: 0 });
 /** The used-up reset (6-10 h after the last show of an exhausted cycle): a ₹50 demo is owed only after a new payment. */
 const USED_UP_RESET_FIELDS = Object.freeze({ demoGiven: false, payAmount: 0, highestPayAmount: DEMO_BALANCE });
-/** Service period over: had a show after the demo and the period since the last call passed (longer at the high tier). */
-function servicePeriodOver(user, now, periodMs, highTierPeriodMs) {
+/**
+ * Service-period reset window after the second / full shows (owner 2026-10-28: back from the 48 h / 72 h of
+ * 2026-10-27): 20 h, 30 h at ₹250+ (HIGH_TIER_PAY). respond-to-msgs resets the unused shows after it.
+ */
+const SERVICE_PERIOD_MS = 20 * 60 * 60 * 1000;
+const HIGH_TIER_SERVICE_PERIOD_MS = 30 * 60 * 60 * 1000;
+/** When the service period of servicePeriodOver ends (ms), or null when it does not apply (no show after the demo yet). */
+function servicePeriodEndsAt(user, periodMs = SERVICE_PERIOD_MS, highTierPeriodMs = HIGH_TIER_SERVICE_PERIOD_MS) {
     const s = ladderState(user);
     if (!(s.secondShow || s.fullShow > 1))
-        return false;
-    const callTime = amountOf(user.callTime);
-    return callTime < now - (atHighTier(s.pay) ? highTierPeriodMs : periodMs);
+        return null;
+    return amountOf(user.callTime) + (atHighTier(s.pay) ? highTierPeriodMs : periodMs);
+}
+/** Service period over: had a show after the demo and the period since the last call passed (longer at the high tier). */
+function servicePeriodOver(user, now, periodMs, highTierPeriodMs) {
+    const endsAt = servicePeriodEndsAt(user, periodMs, highTierPeriodMs);
+    return endsAt !== null && endsAt < now;
 }
 /** A repeat payment with nothing owed is re-called at this amount (the +100 bump, journey h-keerthi1). */
 function repeatBumpAmount(payAmount) {
@@ -118013,8 +118334,10 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   USED_UP_RESET_MIN_MS: () => (/* binding */ USED_UP_RESET_MIN_MS),
 /* harmony export */   USED_UP_RESET_SPAN_MS: () => (/* binding */ USED_UP_RESET_SPAN_MS),
 /* harmony export */   canProceedWithService: () => (/* binding */ canProceedWithService),
+/* harmony export */   servicePeriodReminderAt: () => (/* binding */ servicePeriodReminderAt),
 /* harmony export */   serviceUsedUp: () => (/* binding */ serviceUsedUp),
 /* harmony export */   showStillServable: () => (/* binding */ showStillServable),
+/* harmony export */   stillOwedShow: () => (/* binding */ stillOwedShow),
 /* harmony export */   usedUpResetDelayMs: () => (/* binding */ usedUpResetDelayMs),
 /* harmony export */   usedUpResetDue: () => (/* binding */ usedUpResetDue)
 /* harmony export */ });
@@ -118036,6 +118359,35 @@ const NO_OTHER_PROFILES = { blockedElsewhere: false, demoGiven: 0, latestCallTim
 function showStillServable(userDetail, now = Date.now()) {
     // No video check: whenever a show is due the dial has one (selectNextVideo restarts a full own row).
     return (0,_calls_inhouse_video_policy__WEBPACK_IMPORTED_MODULE_1__.canCallUser)({ ...userDetail, callTime: 0 }, NO_OTHER_PROFILES, now);
+}
+/**
+ * The ONE "still owed a show" (owner 2026-12-25), read by the owed-show reminder, the service-period reminder and the
+ * parked old main's owed notice: not blocked (canReply 0), not marked fake, a paid show owed (hasPendingPaidService)
+ * that can still be served (showStillServable), and the service period not over unless a payment came after the last
+ * show (respond-to-msgs resets the unused shows on the next message after the period).
+ */
+function stillOwedShow(userDetail, now = Date.now()) {
+    if (!userDetail || userDetail.canReply === 0)
+        return false;
+    if (userDetail.fakePaymentAt != null)
+        return false;
+    if (!(0,_ladder__WEBPACK_IMPORTED_MODULE_2__.hasPendingPaidService)(userDetail) || !showStillServable(userDetail, now))
+        return false;
+    const endsAt = (0,_ladder__WEBPACK_IMPORTED_MODULE_2__.servicePeriodEndsAt)(userDetail);
+    return endsAt === null || endsAt >= now || (0,_calls_inhouse_video_policy__WEBPACK_IMPORTED_MODULE_1__.paidSinceLastShow)(userDetail);
+}
+/**
+ * When the service-period reminder is due: SERVICE_PERIOD_REMINDER_LEAD_MS before the period ends, only for a payer
+ * still owed a show. Null when the period does not apply (no show after the demo), nothing is owed, or the time passed.
+ */
+function servicePeriodReminderAt(userDetail, leadMs, now = Date.now()) {
+    if (!userDetail || !stillOwedShow(userDetail, now))
+        return null;
+    const endsAt = (0,_ladder__WEBPACK_IMPORTED_MODULE_2__.servicePeriodEndsAt)(userDetail);
+    if (endsAt === null)
+        return null;
+    const at = endsAt - leadMs;
+    return at > now ? at : null;
 }
 /**
  * Used up: no show at the current pay, and either the tier still owes one (the call would promise and never ring)
@@ -118068,6 +118420,43 @@ function usedUpResetDue(userDetail, now = Date.now()) {
 /** A show is owed (ladder hasPendingPaidService) and the post-call wait (ladder postCallWaitMs) has passed since callTime. */
 function canProceedWithService(userDetail) {
     return (0,_ladder__WEBPACK_IMPORTED_MODULE_2__.hasPendingPaidService)(userDetail) && (Number(userDetail.callTime) || 0) < Date.now() - (0,_ladder__WEBPACK_IMPORTED_MODULE_2__.postCallWaitMs)(userDetail);
+}
+
+
+/***/ },
+
+/***/ "./src/payments/swap-notice-audience.ts"
+/*!**********************************************!*\
+  !*** ./src/payments/swap-notice-audience.ts ***!
+  \**********************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   SWAP_NOTICE_PAYERS_MAX: () => (/* binding */ SWAP_NOTICE_PAYERS_MAX),
+/* harmony export */   swapNoticeAudience: () => (/* binding */ swapNoticeAudience)
+/* harmony export */ });
+/* harmony import */ var _service_eligibility__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ./service-eligibility */ "./src/payments/service-eligibility.ts");
+
+/** Most payer rows read per swap-notice lookup (the in-house call allow-list reads the same number). */
+const SWAP_NOTICE_PAYERS_MAX = 500;
+/**
+ * Swap contact notice (owner 2026-12-25: "you just route all paid users to new account"): who the switched-out main
+ * tells about the new account, in order. `rows` are this persona's payers (userData PAYER_FILTER: a credited payment,
+ * not fake-marked). Out: blocked (canReply 0). Order: still owed a show first, then the latest payment first.
+ * Whether a chat exists on the old account is checked at send time (never first contact).
+ */
+function swapNoticeAudience(rows, nowMs) {
+    const picked = [];
+    for (const row of rows) {
+        const chatId = String(row?.chatId ?? '');
+        if (!chatId || row.canReply === 0)
+            continue;
+        picked.push({ chatId, owed: (0,_service_eligibility__WEBPACK_IMPORTED_MODULE_0__.stillOwedShow)(row, nowMs), paidAt: Number(row.lastPaidAt) || 0 });
+    }
+    picked.sort((a, b) => Number(b.owed) - Number(a.owed) || b.paidAt - a.paidAt);
+    return [...new Set(picked.map((p) => p.chatId))];
 }
 
 
@@ -120921,7 +121310,7 @@ async function pushToReplies(event, chatId, msg, file, msgId, waitTime, kind, so
 intent = 'reply') {
     await queueReply(chatId, msg, { file, msgId, waitTime, kind, sourceMsgId: event.message.id, ...(solicitedPayAsk ? { solicitedPayAsk } : {}), ...(filler ? { filler } : {}), intent });
 }
-/** pushToReplies by chat id, for delayed work (no event after a restart). */
+/** pushToReplies by chat id, for delayed work (no event after a restart). False = nothing was queued. */
 async function queueReply(chatId, msg, options = {}) {
     const { file, msgId, waitTime, kind, sourceMsgId, solicitedPayAsk, filler, intent } = options;
     const replier = getReplierInstance();
@@ -120930,7 +121319,7 @@ async function queueReply(chatId, msg, options = {}) {
         effectiveFile = undefined;
         if (!msg) {
             // Nothing left to send: the reply was media-only and that clip is throttled.
-            return;
+            return false;
         }
     }
     // Unsolicited pay asks and nudges start here: the per-chat pace rules (outbound/chat-voice) decide if they exist.
@@ -120938,12 +121327,13 @@ async function queueReply(chatId, msg, options = {}) {
         const voice = (0,_outbound_chat_voice__WEBPACK_IMPORTED_MODULE_0__.decide)(chatId, kind);
         if (!voice.send) {
             logger.log(`[voice] ${chatId}: ${kind} not queued: ${voice.reason}`);
-            return;
+            return false;
         }
     }
     (0,_outbound_chat_voice__WEBPACK_IMPORTED_MODULE_0__.noteQueued)(chatId, msg, effectiveFile);
     (0,_reply_pieces__WEBPACK_IMPORTED_MODULE_4__.noteQueuedSource)(chatId, sourceMsgId);
     await replier.queueReply(chatId, msg, effectiveFile, msgId, waitTime, sourceMsgId, kind, solicitedPayAsk, filler && !effectiveFile ? true : undefined, intent);
+    return true;
 }
 /**
  * Main replier function (backward compatible)
@@ -132722,6 +133112,11 @@ async function handleServiceCompletion(req, res, longShow, resetRecentUser) {
             : await (0,_calls_service_completion__WEBPACK_IMPORTED_MODULE_0__.executehs)(tg, chatId, data);
         if (resetRecentUser && playback.recorded) {
             await resetRecentUserAfterService(chatId);
+        }
+        // VCUI completion: no event clear follows here, so the service-period reminder is set straight away.
+        if (playback.recorded) {
+            const { scheduleServicePeriodReminder } = await Promise.resolve(/*! import() */).then(__webpack_require__.bind(__webpack_require__, /*! ../../calls/event-ladder/event-executor */ "./src/calls/event-ladder/event-executor.ts"));
+            await scheduleServicePeriodReminder(chatId);
         }
         (0,_route_responses__WEBPACK_IMPORTED_MODULE_4__.sendTelegramOperationSuccess)(req, res, operation, longShow ? "Long handshake execution completed" : "Handshake execution completed", {
             chatId,
