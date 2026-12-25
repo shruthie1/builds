@@ -45217,8 +45217,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   CONNECT_SETTLE_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.CONNECT_SETTLE_MS),
 /* harmony export */   CONNECT_TIMEOUT_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.CONNECT_TIMEOUT_MS),
 /* harmony export */   DIALOG_LIMIT: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.DIALOG_LIMIT),
-/* harmony export */   DIGEST_EVERY_MS: () => (/* reexport safe */ _run_scheduler__WEBPACK_IMPORTED_MODULE_19__.DIGEST_EVERY_MS),
-/* harmony export */   DISCOVERY_EVERY_MS: () => (/* reexport safe */ _run_scheduler__WEBPACK_IMPORTED_MODULE_19__.DISCOVERY_EVERY_MS),
+/* harmony export */   DIGEST_EVERY_MS: () => (/* reexport safe */ _run_scheduler__WEBPACK_IMPORTED_MODULE_20__.DIGEST_EVERY_MS),
+/* harmony export */   DISCOVERY_EVERY_MS: () => (/* reexport safe */ _run_scheduler__WEBPACK_IMPORTED_MODULE_20__.DISCOVERY_EVERY_MS),
 /* harmony export */   EMPTY_STREAK_DOUBLING_FROM: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.EMPTY_STREAK_DOUBLING_FROM),
 /* harmony export */   FIRST_PASS_DELAY_MAX_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.FIRST_PASS_DELAY_MAX_MS),
 /* harmony export */   FIRST_PASS_DELAY_MIN_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.FIRST_PASS_DELAY_MIN_MS),
@@ -45228,14 +45228,14 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   IDLE_JITTER_RATIO: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.IDLE_JITTER_RATIO),
 /* harmony export */   IDLE_NEXT_MAX_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.IDLE_NEXT_MAX_MS),
 /* harmony export */   IDLE_NEXT_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.IDLE_NEXT_MS),
-/* harmony export */   INDEX_FAIL_ALERT_MS: () => (/* reexport safe */ _run_scheduler__WEBPACK_IMPORTED_MODULE_19__.INDEX_FAIL_ALERT_MS),
-/* harmony export */   INDEX_RECHECK_MS: () => (/* reexport safe */ _run_scheduler__WEBPACK_IMPORTED_MODULE_19__.INDEX_RECHECK_MS),
+/* harmony export */   INDEX_FAIL_ALERT_MS: () => (/* reexport safe */ _run_scheduler__WEBPACK_IMPORTED_MODULE_20__.INDEX_FAIL_ALERT_MS),
+/* harmony export */   INDEX_RECHECK_MS: () => (/* reexport safe */ _run_scheduler__WEBPACK_IMPORTED_MODULE_20__.INDEX_RECHECK_MS),
 /* harmony export */   JOINED_TEXT_PATTERNS: () => (/* reexport safe */ _scan_chat_filters__WEBPACK_IMPORTED_MODULE_8__.JOINED_TEXT_PATTERNS),
 /* harmony export */   LEASE_BUSY_RETRY_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.LEASE_BUSY_RETRY_MS),
 /* harmony export */   LEASE_SAFETY_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.LEASE_SAFETY_MS),
 /* harmony export */   LEASE_WATCH_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.LEASE_WATCH_MS),
 /* harmony export */   LIMITED_GAP_MULTIPLIER: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.LIMITED_GAP_MULTIPLIER),
-/* harmony export */   LeaseRenewer: () => (/* reexport safe */ _run_pass_guard__WEBPACK_IMPORTED_MODULE_18__.LeaseRenewer),
+/* harmony export */   LeaseRenewer: () => (/* reexport safe */ _run_pass_guard__WEBPACK_IMPORTED_MODULE_19__.LeaseRenewer),
 /* harmony export */   MAIN_WINDOW_COUNT_MAX: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.MAIN_WINDOW_COUNT_MAX),
 /* harmony export */   MEMO_REASONS: () => (/* reexport safe */ _scan_scanner__WEBPACK_IMPORTED_MODULE_13__.MEMO_REASONS),
 /* harmony export */   NOTICE_LINK_BASE: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.NOTICE_LINK_BASE),
@@ -45249,16 +45249,16 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   PEER_FLOOD_HOLD_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.PEER_FLOOD_HOLD_MS),
 /* harmony export */   PER_CHAT_ERROR_CODES: () => (/* reexport safe */ _errors_error_policy__WEBPACK_IMPORTED_MODULE_5__.PER_CHAT_ERROR_CODES),
 /* harmony export */   PROMOTE_WINDOW_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.PROMOTE_WINDOW_MS),
-/* harmony export */   ParkedResponder: () => (/* reexport safe */ _run_scheduler__WEBPACK_IMPORTED_MODULE_19__.ParkedResponder),
+/* harmony export */   ParkedResponder: () => (/* reexport safe */ _run_scheduler__WEBPACK_IMPORTED_MODULE_20__.ParkedResponder),
 /* harmony export */   ParkedRpcDeniedError: () => (/* reexport safe */ _session_rpc_allowlist__WEBPACK_IMPORTED_MODULE_7__.ParkedRpcDeniedError),
-/* harmony export */   PassAborted: () => (/* reexport safe */ _run_pass_guard__WEBPACK_IMPORTED_MODULE_18__.PassAborted),
-/* harmony export */   PassGuard: () => (/* reexport safe */ _run_pass_guard__WEBPACK_IMPORTED_MODULE_18__.PassGuard),
-/* harmony export */   REACHED_COUNTER_WINDOW_MS: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_20__.REACHED_COUNTER_WINDOW_MS),
-/* harmony export */   REAL_TIMERS: () => (/* reexport safe */ _run_pass_guard__WEBPACK_IMPORTED_MODULE_18__.REAL_TIMERS),
+/* harmony export */   PassAborted: () => (/* reexport safe */ _run_pass_guard__WEBPACK_IMPORTED_MODULE_19__.PassAborted),
+/* harmony export */   PassGuard: () => (/* reexport safe */ _run_pass_guard__WEBPACK_IMPORTED_MODULE_19__.PassGuard),
+/* harmony export */   REACHED_COUNTER_WINDOW_MS: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_21__.REACHED_COUNTER_WINDOW_MS),
+/* harmony export */   REAL_TIMERS: () => (/* reexport safe */ _run_pass_guard__WEBPACK_IMPORTED_MODULE_19__.REAL_TIMERS),
 /* harmony export */   RECENT_UNREAD_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.RECENT_UNREAD_MS),
-/* harmony export */   RECONCILE_BATCH: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_20__.RECONCILE_BATCH),
-/* harmony export */   RECONCILE_EVERY_MS: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_20__.RECONCILE_EVERY_MS),
-/* harmony export */   RECONCILE_WINDOW_MS: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_20__.RECONCILE_WINDOW_MS),
+/* harmony export */   RECONCILE_BATCH: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_21__.RECONCILE_BATCH),
+/* harmony export */   RECONCILE_EVERY_MS: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_21__.RECONCILE_EVERY_MS),
+/* harmony export */   RECONCILE_WINDOW_MS: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_21__.RECONCILE_WINDOW_MS),
 /* harmony export */   RELOCK_MAX_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.RELOCK_MAX_MS),
 /* harmony export */   RELOCK_MIN_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.RELOCK_MIN_MS),
 /* harmony export */   ROUTE_USER_MAX_PER_24H: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.ROUTE_USER_MAX_PER_24H),
@@ -45275,37 +45275,37 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   TRANSIENT_BACKOFF_FROM: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.TRANSIENT_BACKOFF_FROM),
 /* harmony export */   TRANSIENT_BACKOFF_UNIT_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.TRANSIENT_BACKOFF_UNIT_MS),
 /* harmony export */   TRANSIENT_CAP: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.TRANSIENT_CAP),
-/* harmony export */   TUNING_BOUNDS: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_23__.TUNING_BOUNDS),
+/* harmony export */   TUNING_BOUNDS: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_24__.TUNING_BOUNDS),
 /* harmony export */   WINDOW_COUNT_ESTABLISHED: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.WINDOW_COUNT_ESTABLISHED),
 /* harmony export */   canTransition: () => (/* reexport safe */ _registry_state_machine__WEBPACK_IMPORTED_MODULE_4__.canTransition),
 /* harmony export */   capSkip: () => (/* reexport safe */ _reply_pacing__WEBPACK_IMPORTED_MODULE_11__.capSkip),
 /* harmony export */   classifyParkedError: () => (/* reexport safe */ _errors_error_policy__WEBPACK_IMPORTED_MODULE_5__.classifyParkedError),
 /* harmony export */   countSkip: () => (/* reexport safe */ _run_pass_context__WEBPACK_IMPORTED_MODULE_15__.countSkip),
-/* harmony export */   createTuningResolver: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_23__.createTuningResolver),
+/* harmony export */   createTuningResolver: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_24__.createTuningResolver),
 /* harmony export */   decideReply: () => (/* reexport safe */ _reply_reply_policy__WEBPACK_IMPORTED_MODULE_14__.decideReply),
 /* harmony export */   deniedClassName: () => (/* reexport safe */ _session_rpc_allowlist__WEBPACK_IMPORTED_MODULE_7__.deniedClassName),
 /* harmony export */   describeError: () => (/* reexport safe */ _run_pass_context__WEBPACK_IMPORTED_MODULE_15__.describeError),
-/* harmony export */   digestRow: () => (/* reexport safe */ _metrics_pass_log__WEBPACK_IMPORTED_MODULE_21__.digestRow),
+/* harmony export */   digestRow: () => (/* reexport safe */ _metrics_pass_log__WEBPACK_IMPORTED_MODULE_22__.digestRow),
 /* harmony export */   disposeParkedSession: () => (/* reexport safe */ _session_parked_session__WEBPACK_IMPORTED_MODULE_6__.disposeParkedSession),
 /* harmony export */   effectiveExpiresAtMs: () => (/* reexport safe */ _run_pass_context__WEBPACK_IMPORTED_MODULE_15__.effectiveExpiresAtMs),
 /* harmony export */   endsChatLoop: () => (/* reexport safe */ _reply_reply_policy__WEBPACK_IMPORTED_MODULE_14__.endsChatLoop),
-/* harmony export */   episodeHash: () => (/* reexport safe */ _metrics_pass_log__WEBPACK_IMPORTED_MODULE_21__.episodeHash),
+/* harmony export */   episodeHash: () => (/* reexport safe */ _metrics_pass_log__WEBPACK_IMPORTED_MODULE_22__.episodeHash),
 /* harmony export */   episodeKey: () => (/* reexport safe */ _registry_episode_key__WEBPACK_IMPORTED_MODULE_2__.episodeKey),
 /* harmony export */   evaluateEligibility: () => (/* reexport safe */ _registry_eligibility__WEBPACK_IMPORTED_MODULE_3__.evaluateEligibility),
 /* harmony export */   floodBackoffMs: () => (/* reexport safe */ _errors_error_policy__WEBPACK_IMPORTED_MODULE_5__.floodBackoffMs),
 /* harmony export */   forceCloseParkedSession: () => (/* reexport safe */ _session_parked_session__WEBPACK_IMPORTED_MODULE_6__.forceCloseParkedSession),
-/* harmony export */   formatHours: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_23__.formatHours),
-/* harmony export */   formatPassLine: () => (/* reexport safe */ _metrics_pass_log__WEBPACK_IMPORTED_MODULE_21__.formatPassLine),
-/* harmony export */   formatTuning: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_23__.formatTuning),
+/* harmony export */   formatHours: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_24__.formatHours),
+/* harmony export */   formatPassLine: () => (/* reexport safe */ _metrics_pass_log__WEBPACK_IMPORTED_MODULE_22__.formatPassLine),
+/* harmony export */   formatTuning: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_24__.formatTuning),
 /* harmony export */   idleNextMs: () => (/* reexport safe */ _registry_state_machine__WEBPACK_IMPORTED_MODULE_4__.idleNextMs),
 /* harmony export */   inboundCheck: () => (/* reexport safe */ _scan_chat_filters__WEBPACK_IMPORTED_MODULE_8__.inboundCheck),
 /* harmony export */   installRpcAllowlist: () => (/* reexport safe */ _session_rpc_allowlist__WEBPACK_IMPORTED_MODULE_7__.installRpcAllowlist),
 /* harmony export */   isAllowedRequest: () => (/* reexport safe */ _session_rpc_allowlist__WEBPACK_IMPORTED_MODULE_7__.isAllowedRequest),
 /* harmony export */   isFloodAbort: () => (/* reexport safe */ _errors_error_policy__WEBPACK_IMPORTED_MODULE_5__.isFloodAbort),
 /* harmony export */   isNoticeCopy: () => (/* reexport safe */ _reply_copy_guard__WEBPACK_IMPORTED_MODULE_10__.isNoticeCopy),
-/* harmony export */   isPassAborted: () => (/* reexport safe */ _run_pass_guard__WEBPACK_IMPORTED_MODULE_18__.isPassAborted),
+/* harmony export */   isPassAborted: () => (/* reexport safe */ _run_pass_guard__WEBPACK_IMPORTED_MODULE_19__.isPassAborted),
 /* harmony export */   isPlainCopy: () => (/* reexport safe */ _reply_copy_guard__WEBPACK_IMPORTED_MODULE_10__.isPlainCopy),
-/* harmony export */   isReached: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_20__.isReached),
+/* harmony export */   isReached: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_21__.isReached),
 /* harmony export */   isSenderReconnecting: () => (/* reexport safe */ _session_parked_session__WEBPACK_IMPORTED_MODULE_6__.isSenderReconnecting),
 /* harmony export */   isServiceChat: () => (/* reexport safe */ _scan_chat_filters__WEBPACK_IMPORTED_MODULE_8__.isServiceChat),
 /* harmony export */   isStoreError: () => (/* reexport safe */ _run_pass_context__WEBPACK_IMPORTED_MODULE_15__.isStoreError),
@@ -45314,6 +45314,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   istDay: () => (/* reexport safe */ _run_pass_context__WEBPACK_IMPORTED_MODULE_15__.istDay),
 /* harmony export */   joinedNoticeKind: () => (/* reexport safe */ _scan_chat_filters__WEBPACK_IMPORTED_MODULE_8__.joinedNoticeKind),
 /* harmony export */   lastInboundAtMs: () => (/* reexport safe */ _scan_scanner__WEBPACK_IMPORTED_MODULE_13__.lastInboundAtMs),
+/* harmony export */   loopHelpers: () => (/* reexport safe */ _run_chat_loop__WEBPACK_IMPORTED_MODULE_16__.loopHelpers),
 /* harmony export */   newResult: () => (/* reexport safe */ _run_pass_context__WEBPACK_IMPORTED_MODULE_15__.newResult),
 /* harmony export */   nextAfterPass: () => (/* reexport safe */ _registry_state_machine__WEBPACK_IMPORTED_MODULE_4__.nextAfterPass),
 /* harmony export */   nextIstDayStartMs: () => (/* reexport safe */ _run_pass_context__WEBPACK_IMPORTED_MODULE_15__.nextIstDayStartMs),
@@ -45322,18 +45323,19 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   pickTemplate: () => (/* reexport safe */ _reply_templates__WEBPACK_IMPORTED_MODULE_9__.pickTemplate),
 /* harmony export */   pickTemplateIndex: () => (/* reexport safe */ _reply_templates__WEBPACK_IMPORTED_MODULE_9__.pickTemplateIndex),
 /* harmony export */   preFetchSkip: () => (/* reexport safe */ _scan_scanner__WEBPACK_IMPORTED_MODULE_13__.preFetchSkip),
-/* harmony export */   reconcileReached: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_20__.reconcileReached),
+/* harmony export */   reconcileReached: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_21__.reconcileReached),
 /* harmony export */   renderParkedReply: () => (/* reexport safe */ _reply_templates__WEBPACK_IMPORTED_MODULE_9__.renderParkedReply),
 /* harmony export */   renderParkedReplyDetailed: () => (/* reexport safe */ _reply_templates__WEBPACK_IMPORTED_MODULE_9__.renderParkedReplyDetailed),
 /* harmony export */   renderSpintax: () => (/* reexport safe */ _reply_templates__WEBPACK_IMPORTED_MODULE_9__.renderSpintax),
 /* harmony export */   renderSwapNotice: () => (/* reexport safe */ _reply_templates__WEBPACK_IMPORTED_MODULE_9__.renderSwapNotice),
-/* harmony export */   resolveParkedTuning: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_23__.resolveParkedTuning),
-/* harmony export */   resolvingParkedStores: () => (/* reexport safe */ _run_resolving_stores__WEBPACK_IMPORTED_MODULE_22__.resolvingParkedStores),
+/* harmony export */   resolveParkedTuning: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_24__.resolveParkedTuning),
+/* harmony export */   resolvingParkedStores: () => (/* reexport safe */ _run_resolving_stores__WEBPACK_IMPORTED_MODULE_23__.resolvingParkedStores),
 /* harmony export */   routeCapSkip: () => (/* reexport safe */ _reply_pacing__WEBPACK_IMPORTED_MODULE_11__.routeCapSkip),
 /* harmony export */   runChatLoop: () => (/* reexport safe */ _run_chat_loop__WEBPACK_IMPORTED_MODULE_16__.runChatLoop),
-/* harmony export */   runPass: () => (/* reexport safe */ _run_pass_runner__WEBPACK_IMPORTED_MODULE_17__.runPass),
+/* harmony export */   runPass: () => (/* reexport safe */ _run_pass_runner__WEBPACK_IMPORTED_MODULE_18__.runPass),
 /* harmony export */   sendGapMs: () => (/* reexport safe */ _reply_pacing__WEBPACK_IMPORTED_MODULE_11__.sendGapMs),
-/* harmony export */   skipBuckets: () => (/* reexport safe */ _metrics_pass_log__WEBPACK_IMPORTED_MODULE_21__.skipBuckets),
+/* harmony export */   sendSwapNoticesBeforeRestart: () => (/* reexport safe */ _run_pre_restart_notice__WEBPACK_IMPORTED_MODULE_17__.sendSwapNoticesBeforeRestart),
+/* harmony export */   skipBuckets: () => (/* reexport safe */ _metrics_pass_log__WEBPACK_IMPORTED_MODULE_22__.skipBuckets),
 /* harmony export */   storeCall: () => (/* reexport safe */ _run_pass_context__WEBPACK_IMPORTED_MODULE_15__.storeCall),
 /* harmony export */   transientExtraMs: () => (/* reexport safe */ _errors_error_policy__WEBPACK_IMPORTED_MODULE_5__.transientExtraMs),
 /* harmony export */   userDataMs: () => (/* reexport safe */ _reply_reply_policy__WEBPACK_IMPORTED_MODULE_14__.userDataMs),
@@ -45358,18 +45360,20 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _reply_reply_policy__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ./reply/reply-policy */ "../../packages/tg-parked/src/reply/reply-policy.ts");
 /* harmony import */ var _run_pass_context__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ./run/pass-context */ "../../packages/tg-parked/src/run/pass-context.ts");
 /* harmony import */ var _run_chat_loop__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ./run/chat-loop */ "../../packages/tg-parked/src/run/chat-loop.ts");
-/* harmony import */ var _run_pass_runner__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ./run/pass-runner */ "../../packages/tg-parked/src/run/pass-runner.ts");
-/* harmony import */ var _run_pass_guard__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ./run/pass-guard */ "../../packages/tg-parked/src/run/pass-guard.ts");
-/* harmony import */ var _run_scheduler__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ./run/scheduler */ "../../packages/tg-parked/src/run/scheduler.ts");
-/* harmony import */ var _attribution_reconciler__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! ./attribution/reconciler */ "../../packages/tg-parked/src/attribution/reconciler.ts");
-/* harmony import */ var _metrics_pass_log__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(/*! ./metrics/pass-log */ "../../packages/tg-parked/src/metrics/pass-log.ts");
-/* harmony import */ var _run_resolving_stores__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(/*! ./run/resolving-stores */ "../../packages/tg-parked/src/run/resolving-stores.ts");
-/* harmony import */ var _run_tuning__WEBPACK_IMPORTED_MODULE_23__ = __webpack_require__(/*! ./run/tuning */ "../../packages/tg-parked/src/run/tuning.ts");
+/* harmony import */ var _run_pre_restart_notice__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ./run/pre-restart-notice */ "../../packages/tg-parked/src/run/pre-restart-notice.ts");
+/* harmony import */ var _run_pass_runner__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ./run/pass-runner */ "../../packages/tg-parked/src/run/pass-runner.ts");
+/* harmony import */ var _run_pass_guard__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ./run/pass-guard */ "../../packages/tg-parked/src/run/pass-guard.ts");
+/* harmony import */ var _run_scheduler__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! ./run/scheduler */ "../../packages/tg-parked/src/run/scheduler.ts");
+/* harmony import */ var _attribution_reconciler__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(/*! ./attribution/reconciler */ "../../packages/tg-parked/src/attribution/reconciler.ts");
+/* harmony import */ var _metrics_pass_log__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(/*! ./metrics/pass-log */ "../../packages/tg-parked/src/metrics/pass-log.ts");
+/* harmony import */ var _run_resolving_stores__WEBPACK_IMPORTED_MODULE_23__ = __webpack_require__(/*! ./run/resolving-stores */ "../../packages/tg-parked/src/run/resolving-stores.ts");
+/* harmony import */ var _run_tuning__WEBPACK_IMPORTED_MODULE_24__ = __webpack_require__(/*! ./run/tuning */ "../../packages/tg-parked/src/run/tuning.ts");
 /**
  * @tg/parked: parked-account responder (design docs/design/2026-11-05-parked-account-responder.md).
  * P1: pure rules, the session port and the copy. P3: ports, scanner, reply policy, pass runner, scheduler,
  * attribution reconciler and the pass log.
  */
+
 
 
 
@@ -45994,6 +45998,7 @@ async function applyPassResult(deps, ep, r) {
 
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   loopHelpers: () => (/* binding */ loopHelpers),
 /* harmony export */   runChatLoop: () => (/* binding */ runChatLoop)
 /* harmony export */ });
 /* harmony import */ var _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/core/account-lease */ "../../packages/tg-core/src/account-lease/index.ts");
@@ -46067,6 +46072,8 @@ async function sendGates(ctx) {
     const { deps, ep } = ctx;
     if (!(await io(ctx, deps.stores.control.isEnabled(ep.app, ep.clientId), 'control')))
         return { outcome: 'disabled' };
+    if (ctx.sendGate)
+        return io(ctx, ctx.sendGate(), 'sendGate');
     const facts = await io(ctx, deps.adapter.accountFacts(ep.mobile, ep), 'accountFacts');
     const elig = (0,_registry_eligibility__WEBPACK_IMPORTED_MODULE_3__.evaluateEligibility)({ app: ep.app, clientId: ep.clientId, liveSinceMs: ep.liveSince ? ep.liveSince.getTime() : null, expiresAtMs: (0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.effectiveExpiresAtMs)(deps.limits, ep) }, facts, deps.now());
     if (elig.kind === 'stop')
@@ -46219,8 +46226,9 @@ async function runChatLoop(deps, input) {
         return null;
     if (end)
         return end;
-    return (0,_swap_notice__WEBPACK_IMPORTED_MODULE_9__.sendSwapNotices)(ctx, { claimAndSend, guarded, io, rpc });
+    return (0,_swap_notice__WEBPACK_IMPORTED_MODULE_9__.sendSwapNotices)(ctx, loopHelpers);
 }
+const loopHelpers = { claimAndSend, guarded, io, rpc };
 /** The replies to unread inbounds of one pass. 'stop_loop' = no handle or a bad copy ended them (no swap notice). */
 async function replyToUnread(ctx) {
     const { deps, ep, result } = ctx;
@@ -46329,6 +46337,70 @@ function reportLostEpisode(logger, ep, stopReason, connected) {
     if (!ep.lastDefer || connected || !LOST_EPISODE_STOP_REASONS.has(stopReason))
         return;
     logger.error(`[parked] episode lost app=${ep.app} client=${ep.clientId} ep=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_2__.episodeHash)(ep._id)} mobile=${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(ep.mobile)} stop=${stopReason} lastDefer=${ep.lastDefer.reason} passes=${ep.passes ?? 0}`);
+}
+
+
+/***/ },
+
+/***/ "../../packages/tg-parked/src/run/hide-step.ts"
+/*!*****************************************************!*\
+  !*** ../../packages/tg-parked/src/run/hide-step.ts ***!
+  \*****************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   HIDE_MIN_LEFT_MS: () => (/* binding */ HIDE_MIN_LEFT_MS),
+/* harmony export */   hideOldMainOnce: () => (/* binding */ hideOldMainOnce),
+/* harmony export */   resetHiddenEpisodesForTest: () => (/* binding */ resetHiddenEpisodesForTest)
+/* harmony export */ });
+/* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
+/* harmony import */ var _pass_context__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ./pass-context */ "../../packages/tg-parked/src/run/pass-context.ts");
+
+
+/** Episodes whose old main was confirmed hidden in this process (bounded; after a restart one read-only check). */
+const hiddenEpisodes = new Set();
+/** Episode -> end of a flood wait Telegram returned to a hide (no new attempt before it). */
+const floodUntil = new Map();
+const HIDDEN_MAX = 1000;
+/** A full hide is near 12 s (hide-account.ts); with less left on the pass deadline the next pass tries. */
+const HIDE_MIN_LEFT_MS = 30000;
+function resetHiddenEpisodesForTest() {
+    hiddenEpisodes.clear();
+    floodUntil.clear();
+}
+/**
+ * Safety net for the old-main hide (owner 2026-12-25): after a pass's outcome and counters are settled, on its connection,
+ * until it is confirmed once. Never when the account is a main again. Nothing here changes the pass result: a failure,
+ * a flood or an abort is logged and the next pass tries again. A preempt ends it at once (no privacy call after it).
+ */
+async function hideOldMainOnce(deps, ep, client, guard, deadlineAt) {
+    if (!deps.hideOldMain || hiddenEpisodes.has(ep._id))
+        return;
+    const now = deps.now();
+    if (deadlineAt - now < HIDE_MIN_LEFT_MS || (floodUntil.get(ep._id) ?? 0) > now || guard.tripped)
+        return;
+    try {
+        const facts = await guard.race((0,_pass_context__WEBPACK_IMPORTED_MODULE_1__.storeCall)(deps, deps.adapter.accountFacts(ep.mobile, ep), 'accountFacts'));
+        if (facts.mainOfClientIds.length > 0)
+            return;
+        const r = await guard.race(deps.hideOldMain(client, ep.mobile, () => guard.tripped !== null));
+        if (hiddenEpisodes.size >= HIDDEN_MAX) {
+            hiddenEpisodes.clear();
+            floodUntil.clear();
+        }
+        if (r.hidden)
+            hiddenEpisodes.add(ep._id);
+        if (r.waitSeconds)
+            floodUntil.set(ep._id, deps.now() + r.waitSeconds * 1000);
+        if (r.hidden)
+            deps.logger.info(`[parked] old main ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__.maskMobile)(ep.mobile)} hidden`);
+        else
+            deps.logger.warn(`[parked] old main ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__.maskMobile)(ep.mobile)} not hidden this pass: ${r.reason ?? 'unknown'}`);
+    }
+    catch (error) {
+        deps.logger.warn(`[parked] old main hide on ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__.maskMobile)(ep.mobile)} ended: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_1__.describeError)(error)}`);
+    }
 }
 
 
@@ -47046,9 +47118,11 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _session_parked_session__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ../session/parked-session */ "../../packages/tg-parked/src/session/parked-session.ts");
 /* harmony import */ var _session_rpc_allowlist__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../session/rpc-allowlist */ "../../packages/tg-parked/src/session/rpc-allowlist.ts");
 /* harmony import */ var _chat_loop__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ./chat-loop */ "../../packages/tg-parked/src/run/chat-loop.ts");
-/* harmony import */ var _pass_context__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ./pass-context */ "../../packages/tg-parked/src/run/pass-context.ts");
-/* harmony import */ var _pass_guard__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ./pass-guard */ "../../packages/tg-parked/src/run/pass-guard.ts");
-/* harmony import */ var _pass_outcomes__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ./pass-outcomes */ "../../packages/tg-parked/src/run/pass-outcomes.ts");
+/* harmony import */ var _hide_step__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ./hide-step */ "../../packages/tg-parked/src/run/hide-step.ts");
+/* harmony import */ var _pass_context__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ./pass-context */ "../../packages/tg-parked/src/run/pass-context.ts");
+/* harmony import */ var _pass_guard__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ./pass-guard */ "../../packages/tg-parked/src/run/pass-guard.ts");
+/* harmony import */ var _pass_outcomes__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ./pass-outcomes */ "../../packages/tg-parked/src/run/pass-outcomes.ts");
+
 
 
 
@@ -47075,7 +47149,7 @@ const CONNECT_CAP_JITTER_MS = 30 * 60000;
 /** Bounded (one string): the last episode a missing persona was logged for (log once per episode). */
 let lastNoPersonaLogged = '';
 function eligibilityView(deps, ep) {
-    return { app: ep.app, clientId: ep.clientId, liveSinceMs: ep.liveSince ? ep.liveSince.getTime() : null, expiresAtMs: (0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.effectiveExpiresAtMs)(deps.limits, ep) };
+    return { app: ep.app, clientId: ep.clientId, liveSinceMs: ep.liveSince ? ep.liveSince.getTime() : null, expiresAtMs: (0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.effectiveExpiresAtMs)(deps.limits, ep) };
 }
 async function connectAndLoop(deps, ep, facts, session, fence, deadlineAt, result, guard, holder, sentToday) {
     let dialogs = null;
@@ -47086,12 +47160,12 @@ async function connectAndLoop(deps, ep, facts, session, fence, deadlineAt, resul
             connectTimeoutMs: Math.min(remainingMs, 60000),
             paramsOverride: { ..._constants__WEBPACK_IMPORTED_MODULE_2__.PARKED_CLIENT_PARAMS },
             beforeConnect: (c) => {
-                (0,_session_rpc_allowlist__WEBPACK_IMPORTED_MODULE_6__.installRpcAllowlist)(c, (denied) => deps.onRpcDenied?.(ep.mobile, denied.className));
+                (0,_session_rpc_allowlist__WEBPACK_IMPORTED_MODULE_6__.installRpcAllowlist)(c, (denied) => deps.onRpcDenied?.(ep.mobile, denied.className), { privacyHide: deps.hideOldMain !== undefined });
                 holder.client = c;
                 // Tripped while the session was being built: never start connect() (GramJS connect ignores destroy).
                 // The throw lands in openParkedSession's catch, which destroys the client.
                 if (guard.tripped)
-                    throw new _pass_guard__WEBPACK_IMPORTED_MODULE_9__.PassAborted(guard.tripped);
+                    throw new _pass_guard__WEBPACK_IMPORTED_MODULE_10__.PassAborted(guard.tripped);
             },
             onConnecting: (connecting) => holder.trackConnect(connecting),
         });
@@ -47120,18 +47194,21 @@ async function connectAndLoop(deps, ep, facts, session, fence, deadlineAt, resul
                 result.floodUntilMs = end.floodUntilMs;
         }
         if (result.outcome === 'ok' && result.replied > 0 && facts.floodCount > 0) {
-            await guard.race((0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.storeCall)(deps, deps.stores.leases.clearFloodCount(ep.mobile), 'clearFloodCount')).catch(() => false);
+            await guard.race((0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.storeCall)(deps, deps.stores.leases.clearFloodCount(ep.mobile), 'clearFloodCount')).catch(() => false);
             result.floodCount = 0;
         }
+        // Last, with the outcome and counters settled: the hide never changes them (hide-step.ts).
+        if (result.outcome === 'ok')
+            await (0,_hide_step__WEBPACK_IMPORTED_MODULE_8__.hideOldMainOnce)(deps, ep, client, guard, deadlineAt);
     }
     catch (error) {
-        if ((0,_pass_guard__WEBPACK_IMPORTED_MODULE_9__.isPassAborted)(error)) {
-            result.outcome = (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.abortOutcome)(error.reason);
+        if ((0,_pass_guard__WEBPACK_IMPORTED_MODULE_10__.isPassAborted)(error)) {
+            result.outcome = (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.abortOutcome)(error.reason);
             result.aborted = error.reason;
             result.error = error.message;
         }
         else {
-            await (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.classifyPassError)(deps, ep, facts, error, result);
+            await (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.classifyPassError)(deps, ep, facts, error, result);
         }
         deps.logger.warn(`[parked] pass on ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(ep.mobile)} ended ${result.outcome}: ${result.error}`);
     }
@@ -47143,34 +47220,34 @@ async function connectAndLoop(deps, ep, facts, session, fence, deadlineAt, resul
                 deps.adapter.recordDailyCounters?.(ep.mobile, { parkedInbound: result.newInbound });
             }
             catch (error) {
-                deps.logger.warn(`[parked] parked_inbound not recorded for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(ep.mobile)}: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.describeError)(error)}`);
+                deps.logger.warn(`[parked] parked_inbound not recorded for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(ep.mobile)}: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.describeError)(error)}`);
             }
         }
         try {
             dialogs?.cleanup();
         }
         catch (error) {
-            deps.logger.warn(`[parked] dialog cleanup failed for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(ep.mobile)}: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.describeError)(error)}`);
+            deps.logger.warn(`[parked] dialog cleanup failed for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(ep.mobile)}: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.describeError)(error)}`);
         }
         await holder.dispose();
     }
 }
 async function runPass(deps, ep) {
     const startedAt = deps.now();
-    const result = (0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.newResult)(ep, 0);
+    const result = (0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.newResult)(ep, 0);
     const finish = () => {
         result.durationMs = deps.now() - startedAt;
         return result;
     };
-    if (!(await (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.settlePendingFlood)(deps, ep, result, startedAt)))
+    if (!(await (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.settlePendingFlood)(deps, ep, result, startedAt)))
         return finish();
     let facts;
     try {
-        facts = await (0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.storeCall)(deps, deps.adapter.accountFacts(ep.mobile, ep), 'accountFacts');
+        facts = await (0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.storeCall)(deps, deps.adapter.accountFacts(ep.mobile, ep), 'accountFacts');
     }
     catch (error) {
         result.outcome = 'transient';
-        result.error = `facts: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.describeError)(error)}`;
+        result.error = `facts: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.describeError)(error)}`;
         return finish();
     }
     result.floodCount = facts.floodCount;
@@ -47199,19 +47276,19 @@ async function runPass(deps, ep) {
         return finish();
     }
     // Review 4: the cap is per ACCOUNT (accountLeases), so a new episode of the same mobile inherits it.
-    const today = (0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.istDay)(startedAt);
+    const today = (0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.istDay)(startedAt);
     const capReached = () => {
         result.outcome = 'connect_cap';
-        result.waitUntilMs = (0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.nextIstDayStartMs)(startedAt) + Math.round(deps.random() * CONNECT_CAP_JITTER_MS);
+        result.waitUntilMs = (0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.nextIstDayStartMs)(startedAt) + Math.round(deps.random() * CONNECT_CAP_JITTER_MS);
         return finish();
     };
-    const used = Math.max((0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.todayCount)(facts.connectsToday, today), (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.todayCount)(ep.connectsToday, today));
+    const used = Math.max((0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.todayCount)(facts.connectsToday, today), (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.todayCount)(ep.connectsToday, today));
     if (used >= deps.limits.connectsPerDay)
         return capReached();
     let session;
     try {
-        session = await (0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.storeCall)(deps, deps.adapter.readSession(ep.mobile), 'readSession');
-        if (session && (await (0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.storeCall)(deps, deps.stores.leases.isUsersSession(session, ep.mobile), 'isUsersSession'))) {
+        session = await (0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.storeCall)(deps, deps.adapter.readSession(ep.mobile), 'readSession');
+        if (session && (await (0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.storeCall)(deps, deps.stores.leases.isUsersSession(session, ep.mobile), 'isUsersSession'))) {
             result.outcome = 'skipped_ineligible';
             result.stopReason = 'shared_key';
             return finish();
@@ -47219,7 +47296,7 @@ async function runPass(deps, ep) {
     }
     catch (error) {
         result.outcome = 'transient';
-        result.error = `session check: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.describeError)(error)}`;
+        result.error = `session check: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.describeError)(error)}`;
         return finish();
     }
     if (!session) {
@@ -47230,11 +47307,11 @@ async function runPass(deps, ep) {
     // Re-review 2 nit: capped like every other store call. A late success after the cap leaves the lease to its TTL.
     let acquired;
     try {
-        acquired = await (0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.storeCall)(deps, (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_0__.acquireParkedLease)(deps.stores.leases, ep.mobile, { kind: 'parked', owner: deps.owner, app: ep.app, clientId: ep.clientId }, deps.limits.leaseTtlMs), 'acquireParkedLease');
+        acquired = await (0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.storeCall)(deps, (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_0__.acquireParkedLease)(deps.stores.leases, ep.mobile, { kind: 'parked', owner: deps.owner, app: ep.app, clientId: ep.clientId }, deps.limits.leaseTtlMs), 'acquireParkedLease');
     }
     catch (error) {
         result.outcome = 'transient';
-        result.error = `lease: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.describeError)(error)}`;
+        result.error = `lease: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.describeError)(error)}`;
         return finish();
     }
     if (acquired.ok !== true) {
@@ -47248,8 +47325,8 @@ async function runPass(deps, ep) {
     const fence = acquired.fence;
     const acquiredAtMs = deps.now();
     const deadlineAt = acquiredAtMs + deps.limits.passDeadlineMs;
-    const holder = new _pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.ClientHolder(deps, ep.mobile);
-    const guard = new _pass_guard__WEBPACK_IMPORTED_MODULE_9__.PassGuard({
+    const holder = new _pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.ClientHolder(deps, ep.mobile);
+    const guard = new _pass_guard__WEBPACK_IMPORTED_MODULE_10__.PassGuard({
         store: deps.stores.leases,
         mobile: ep.mobile,
         owner: deps.owner,
@@ -47266,18 +47343,18 @@ async function runPass(deps, ep) {
     });
     guard.start();
     // Round 3 (lease tail): renewed until the release, so it cannot expire while a socket may still be open.
-    const renewer = (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.startLeaseRenewer)(deps, ep.mobile, fence, acquiredAtMs);
+    const renewer = (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.startLeaseRenewer)(deps, ep.mobile, fence, acquiredAtMs);
     try {
         // Round 3 (M8): kill switch re-read under the lease, before the CAS and the connect.
-        if (await (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.killSwitchOffUnderLease)(deps, ep, guard, result))
+        if (await (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.killSwitchOffUnderLease)(deps, ep, guard, result))
             return finish();
         // Re-check under the lease, right before connect (the account may have gone live since the first read).
         try {
-            facts = await guard.race((0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.storeCall)(deps, deps.adapter.accountFacts(ep.mobile, ep), 'accountFacts'));
+            facts = await guard.race((0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.storeCall)(deps, deps.adapter.accountFacts(ep.mobile, ep), 'accountFacts'));
         }
         catch (error) {
-            result.outcome = (0,_pass_guard__WEBPACK_IMPORTED_MODULE_9__.isPassAborted)(error) ? (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.abortOutcome)(error.reason) : 'transient';
-            result.error = `facts: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.describeError)(error)}`;
+            result.outcome = (0,_pass_guard__WEBPACK_IMPORTED_MODULE_10__.isPassAborted)(error) ? (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.abortOutcome)(error.reason) : 'transient';
+            result.error = `facts: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.describeError)(error)}`;
             return finish();
         }
         const again = (0,_registry_eligibility__WEBPACK_IMPORTED_MODULE_3__.evaluateEligibility)(eligibilityView(deps, ep), facts, deps.now());
@@ -47295,11 +47372,11 @@ async function runPass(deps, ep) {
         const patch = { passes, lastPassAt: new Date(deps.now()), ...(ep.state === 'pending' ? { state: 'active' } : {}) };
         let casOk = false;
         try {
-            casOk = await guard.race((0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.storeCall)(deps, deps.stores.episodes.transition(ep._id, ep.version, patch, new Date(deps.now())), 'transition'));
+            casOk = await guard.race((0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.storeCall)(deps, deps.stores.episodes.transition(ep._id, ep.version, patch, new Date(deps.now())), 'transition'));
         }
         catch (error) {
-            if ((0,_pass_guard__WEBPACK_IMPORTED_MODULE_9__.isPassAborted)(error)) {
-                result.outcome = (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.abortOutcome)(error.reason);
+            if ((0,_pass_guard__WEBPACK_IMPORTED_MODULE_10__.isPassAborted)(error)) {
+                result.outcome = (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.abortOutcome)(error.reason);
                 result.error = error.message;
                 return finish();
             }
@@ -47314,11 +47391,11 @@ async function runPass(deps, ep) {
         result.passes = passes;
         let counted;
         try {
-            counted = await guard.race((0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.storeCall)(deps, deps.stores.leases.recordConnect(ep.mobile, deps.owner, fence, today, deps.limits.connectsPerDay), 'recordConnect'));
+            counted = await guard.race((0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.storeCall)(deps, deps.stores.leases.recordConnect(ep.mobile, deps.owner, fence, today, deps.limits.connectsPerDay), 'recordConnect'));
         }
         catch (error) {
-            result.outcome = (0,_pass_guard__WEBPACK_IMPORTED_MODULE_9__.isPassAborted)(error) ? (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.abortOutcome)(error.reason) : 'transient';
-            result.error = `connect count: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.describeError)(error)}`;
+            result.outcome = (0,_pass_guard__WEBPACK_IMPORTED_MODULE_10__.isPassAborted)(error) ? (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.abortOutcome)(error.reason) : 'transient';
+            result.error = `connect count: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.describeError)(error)}`;
             return finish();
         }
         if (!counted.ok) {
@@ -47333,7 +47410,7 @@ async function runPass(deps, ep) {
         }
         const connectsToday = { day: today, n: counted.n };
         result.connectsToday = connectsToday;
-        const sentToday = Math.max((0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.todayCount)(ep.repliesToday, today), (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.todayCount)(facts.repliesToday, today));
+        const sentToday = Math.max((0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.todayCount)(ep.repliesToday, today), (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.todayCount)(facts.repliesToday, today));
         await connectAndLoop(deps, ep, facts, session, fence, deadlineAt, result, guard, holder, sentToday);
     }
     finally {
@@ -47347,10 +47424,43 @@ async function runPass(deps, ep) {
         finally {
             renewer.stop();
         }
-        await (0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.storeCall)(deps, (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_0__.releaseLease)(deps.stores.leases, ep.mobile, deps.owner, fence), 'releaseLease')
-            .catch((error) => deps.logger.warn(`[parked] lease release on ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(ep.mobile)} failed: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.describeError)(error)}; it expires with its TTL`));
+        await (0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.storeCall)(deps, (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_0__.releaseLease)(deps.stores.leases, ep.mobile, deps.owner, fence), 'releaseLease')
+            .catch((error) => deps.logger.warn(`[parked] lease release on ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(ep.mobile)} failed: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.describeError)(error)}; it expires with its TTL`));
     }
     return finish();
+}
+
+
+/***/ },
+
+/***/ "../../packages/tg-parked/src/run/pre-restart-notice.ts"
+/*!**************************************************************!*\
+  !*** ../../packages/tg-parked/src/run/pre-restart-notice.ts ***!
+  \**************************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   sendSwapNoticesBeforeRestart: () => (/* binding */ sendSwapNoticesBeforeRestart)
+/* harmony export */ });
+/* harmony import */ var _constants__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../constants */ "../../packages/tg-parked/src/constants.ts");
+/* harmony import */ var _chat_loop__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ./chat-loop */ "../../packages/tg-parked/src/run/chat-loop.ts");
+/* harmony import */ var _pass_context__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ./pass-context */ "../../packages/tg-parked/src/run/pass-context.ts");
+/* harmony import */ var _swap_notice__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ./swap-notice */ "../../packages/tg-parked/src/run/swap-notice.ts");
+
+
+
+
+/**
+ * Swap notices from the old main's own live process, after CMS committed the swap and before the restart (owner
+ * 2026-12-25). Same audience, order, text, gaps, refusal rule and parkedChats records (same episode id) as the parked
+ * pass, so the parked responder later sends only to the people left. No parked lease: `sendGate` replaces eligibility
+ * and the lease check before each send. Throws what a parked pass throws (flood, auth, session): the caller restarts.
+ */
+async function sendSwapNoticesBeforeRestart(deps, input) {
+    const ctx = { ...input, deps, sentThisPass: 0 };
+    await (0,_pass_context__WEBPACK_IMPORTED_MODULE_2__.withTimeout)(ctx.dialogs.initialize(_constants__WEBPACK_IMPORTED_MODULE_0__.DIALOG_LIMIT), Math.max(0, input.deadlineAt - deps.now()), 'dialogs.initialize');
+    return (0,_swap_notice__WEBPACK_IMPORTED_MODULE_3__.sendSwapNotices)(ctx, _chat_loop__WEBPACK_IMPORTED_MODULE_1__.loopHelpers);
 }
 
 
@@ -47754,23 +47864,31 @@ async function noticeLoop(ctx, { claimAndSend, guarded, io, rpc }) {
     const decided = paid.length > 0 ? await io(ctx, chats.findDecisions(ep._id, paid), 'findDecisions') : new Map();
     const todo = paid.filter((id) => !decided.has(id));
     const n = { sent: 0, failed: 0, notInDialogs: 0 };
+    const tried = new Set(); // one attempt per person in this run, payer or active writer
     let end = null;
     let i = 0;
     let refused = 0; // PEER_FLOOD refusals: this pass, and in a row
     let inRow = 0;
-    if (todo.length > 0) {
+    if (todo.length > 0 || ctx.activeChats) {
         const main = await (0,_main_copy__WEBPACK_IMPORTED_MODULE_5__.readMain)(ctx, io);
         if (!main) {
             deps.logger.warn(`[parked] no valid main handle for ${ep.clientId}; no swap notice from ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_4__.maskMobile)(ep.mobile)}`);
             return null;
         }
-        const rows = await io(ctx, chats.readUserDataCounts(ep.persona, todo), 'readUserDataCounts');
-        for (; i < todo.length; i += 1) {
+        const rows = todo.length > 0 ? await io(ctx, chats.readUserDataCounts(ep.persona, todo), 'readUserDataCounts') : new Map();
+        for (;;) {
             const gap = ctx.sentThisPass + refused > 0 ? (0,_reply_pacing__WEBPACK_IMPORTED_MODULE_1__.sendGapMs)(deps.random(), ctx.limited) : 0;
             // The pass cap counts every send tried (replies went first); the time left keeps the gap plus the send's RPCs.
             if (ctx.sentThisPass + refused >= ctx.caps.perPass || ctx.deadlineAt - deps.now() < gap + 2 * deps.limits.rpcDeadlineMs)
                 break;
-            const chatId = todo[i];
+            // Before the restart: an active writer who is ready goes before the next payer (asked again at every step).
+            const active = ctx.activeChats ? (await io(ctx, ctx.activeChats(), 'activeChats')).find((id) => !tried.has(id)) : undefined;
+            if (active === undefined && i >= todo.length)
+                break; // the payers are done: never wait for new writers
+            const chatId = active ?? todo[i++];
+            const back = () => { if (active === undefined)
+                i -= 1; }; // a payer not handled stays left
+            tried.add(chatId);
             const entity = await rpc(ctx, ctx.dialogs.getEntity(chatId), 'getEntity').catch((error) => {
                 if (ctx.guard?.tripped)
                     throw error;
@@ -47780,12 +47898,14 @@ async function noticeLoop(ctx, { claimAndSend, guarded, io, rpc }) {
                 n.notInDialogs += 1;
                 continue;
             }
-            const row = rows.get(chatId);
+            const row = active === undefined ? rows.get(chatId) : (await io(ctx, chats.readUserDataCounts(ep.persona, [chatId]), 'readUserDataCounts')).get(chatId);
             if ((0,_reply_reply_policy__WEBPACK_IMPORTED_MODULE_2__.userDataSkip)(row, deps.now()))
                 continue;
             const copy = (0,_main_copy__WEBPACK_IMPORTED_MODULE_5__.renderCopy)(ctx, main.handle, 'swap notice');
-            if (!copy)
+            if (!copy) {
+                back();
                 break;
+            }
             if (gap > 0)
                 await guarded(ctx, Promise.resolve(deps.sleep(gap)));
             const key = { episodeId: ep._id, app: ep.app, mobile: ep.mobile, clientId: ep.clientId, persona: ep.persona, chatId, lastMessageId: 0, lastInboundAt: 0, kind: 'notice' };
@@ -47800,13 +47920,12 @@ async function noticeLoop(ctx, { claimAndSend, guarded, io, rpc }) {
                 n.failed += 1;
                 refused += 1;
                 inRow += 1;
-                if (inRow >= _constants__WEBPACK_IMPORTED_MODULE_0__.NOTICE_REFUSALS_MAX) {
-                    i += 1;
-                    break;
-                } // the people left go at the next normal pass
+                if (inRow >= _constants__WEBPACK_IMPORTED_MODULE_0__.NOTICE_REFUSALS_MAX)
+                    break; // the people left go at the next normal pass
                 continue;
             }
             if (step !== 'next') {
+                back();
                 end = step;
                 break;
             }
@@ -47816,6 +47935,7 @@ async function noticeLoop(ctx, { claimAndSend, guarded, io, rpc }) {
     }
     if (i >= todo.length && !end && inRow < _constants__WEBPACK_IMPORTED_MODULE_0__.NOTICE_REFUSALS_MAX)
         result.noticesDone = true;
+    result.notices = { audience: paid.length, sent: n.sent, failed: n.failed, left: todo.length - i };
     deps.logger.info(`[parked] swap notices app=${ep.app} ep=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_3__.episodeHash)(ep._id)} audience=${paid.length} before=${paid.length - todo.length} sent=${n.sent} failed=${n.failed} notInDialogs=${n.notInDialogs} left=${todo.length - i}${result.noticesDone ? ' done' : ''}`);
     return end;
 }
@@ -48236,8 +48356,8 @@ __webpack_require__.r(__webpack_exports__);
 
 /**
  * RPC allowlist for parked sessions (design I9): read dialogs/history, send a message, mark read, plus the
- * GramJS internals a connect and an entity resolve need. Everything else (profile, privacy, username, 2FA,
- * auth removal, joins, presence, downloads) is refused before it reaches Telegram.
+ * GramJS internals a connect and an entity resolve need (plus, where the hide is wired, the old-main hide calls). Everything
+ * else (profile, username, 2FA, auth removal, joins, presence, downloads) is refused before it reaches Telegram.
  * Wrappers (InvokeWithLayer, InitConnection, ...) are checked through their nested `.query`.
  * Installed by the P3 runner; the P1 scraper shim does not install it (parity).
  */
@@ -48266,6 +48386,19 @@ const PARKED_RPC_ALLOWLIST = new Set([
     'messages.SendMessage',
     'messages.ReadHistory',
 ]);
+/** The old-main hide (owner 2026-12-25, run/hide-step.ts): the five hide keys, DisallowAll (plus the paid-user call list). */
+const HIDE_KEYS = new Set(['InputPrivacyKeyProfilePhoto', 'InputPrivacyKeyStatusTimestamp', 'InputPrivacyKeyForwards', 'InputPrivacyKeyPhoneNumber', 'InputPrivacyKeyPhoneCall']);
+function isHideCall(request) {
+    const r = request;
+    if (!HIDE_KEYS.has(String(r?.key?.className)))
+        return false;
+    if (r?.className === 'account.GetPrivacy')
+        return true;
+    if (r?.className !== 'account.SetPrivacy' || !Array.isArray(r.rules))
+        return false;
+    const names = r.rules.map((rule) => String(rule?.className)).sort().join(',');
+    return names === 'InputPrivacyValueDisallowAll' || names === 'InputPrivacyValueAllowUsers,InputPrivacyValueDisallowAll';
+}
 class ParkedRpcDeniedError extends Error {
     constructor(className) {
         super(`${_errors_error_policy__WEBPACK_IMPORTED_MODULE_0__.PARKED_RPC_DENIED}: ${className}`);
@@ -48279,11 +48412,11 @@ function classNameOf(request) {
     return typeof name === 'string' && name ? name : 'unknown';
 }
 /** The first refused class name in the request chain, or null when every level is allowed. */
-function deniedClassName(request, maxDepth = 5) {
+function deniedClassName(request, maxDepth = 5, opts = {}) {
     let current = request;
     for (let depth = 0; depth <= maxDepth; depth += 1) {
         const name = classNameOf(current);
-        if (!PARKED_RPC_ALLOWLIST.has(name))
+        if (!PARKED_RPC_ALLOWLIST.has(name) && !(opts.privacyHide && isHideCall(current)))
             return name;
         const nested = current.query;
         if (nested === undefined || nested === null)
@@ -48299,10 +48432,10 @@ function isAllowedRequest(request) {
  * Wrap `client.invoke`. A refused request rejects with ParkedRpcDeniedError and is never sent.
  * Returns an uninstall function that restores the original invoke.
  */
-function installRpcAllowlist(client, onDenied) {
+function installRpcAllowlist(client, onDenied, opts = {}) {
     const original = client.invoke;
     const guarded = function (request, ...rest) {
-        const denied = deniedClassName(request);
+        const denied = deniedClassName(request, 5, opts);
         if (denied !== null) {
             const error = new ParkedRpcDeniedError(denied);
             try {
@@ -48638,6 +48771,8 @@ function formatPersonaTimestampShort(value, nowMs = Date.now()) {
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   __resetPersonaFailureBudgetForTests: () => (/* binding */ __resetPersonaFailureBudgetForTests),
+/* harmony export */   ensurePrivacy: () => (/* binding */ ensurePrivacy),
+/* harmony export */   isFlood: () => (/* binding */ isFlood),
 /* harmony export */   verifyAndCorrectPersona: () => (/* binding */ verifyAndCorrectPersona)
 /* harmony export */ });
 /* harmony import */ var telegram__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! telegram */ "telegram");
@@ -48801,13 +48936,16 @@ const FULL_PRIVACY = [
     { key: new telegram__WEBPACK_IMPORTED_MODULE_0__.Api.InputPrivacyKeyPhoneNumber(), label: 'PhoneNumber', desired: 'disallow' },
     { key: new telegram__WEBPACK_IMPORTED_MODULE_0__.Api.InputPrivacyKeyStatusTimestamp(), label: 'LastSeen', desired: 'allow' },
 ];
-async function ensurePrivacy(client, mobile, expectations) {
+const isFlood = (err) => /FLOOD/i.test(String(err?.errorMessage ?? err?.message ?? '')) || typeof err?.seconds === 'number';
+async function ensurePrivacy(client, mobile, expectations, opts = {}) {
     let readFailures = 0;
     let writeFailures = 0;
     // Phase 1: sequential reads with small human-like gaps
     const mismatches = [];
     for (const expectation of expectations) {
         const { key, label, desired } = expectation;
+        if (opts.stop?.())
+            throw new Error('privacy run stopped');
         try {
             const current = await client.invoke(new telegram__WEBPACK_IMPORTED_MODULE_0__.Api.account.GetPrivacy({ key }));
             const hasAllowAll = current.rules.some((r) => r.className === 'PrivacyValueAllowAll');
@@ -48822,10 +48960,12 @@ async function ensurePrivacy(client, mobile, expectations) {
             }
         }
         catch (err) {
+            if (opts.stopOnFlood && isFlood(err))
+                throw err;
             logger.warn(`[Persona] [${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_9__.maskMobile)(mobile)}] ${label}: read failed — ${err.message}`);
             readFailures++;
         }
-        await delay(gaussianRandom(1500, 500, 800, 3000));
+        await delay(opts.gapMs ? opts.gapMs('read') : gaussianRandom(1500, 500, 800, 3000));
     }
     if (mismatches.length === 0) {
         return { updated: 0, readFailures, writeFailures, allConfirmed: readFailures === 0 };
@@ -48833,6 +48973,8 @@ async function ensurePrivacy(client, mobile, expectations) {
     // Phase 2: sequential writes with human-like delays between toggles
     let updated = 0;
     for (const { key, label, desired } of mismatches) {
+        if (opts.stop?.())
+            throw new Error('privacy run stopped');
         try {
             const rules = desired === 'allow'
                 ? [new telegram__WEBPACK_IMPORTED_MODULE_0__.Api.InputPrivacyValueAllowAll()]
@@ -48842,10 +48984,12 @@ async function ensurePrivacy(client, mobile, expectations) {
             updated++;
         }
         catch (err) {
+            if (opts.stopOnFlood && isFlood(err))
+                throw err;
             logger.warn(`[Persona] [${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_9__.maskMobile)(mobile)}] ${label}: write failed — ${err.message}`);
             writeFailures++;
         }
-        await delay(gaussianRandom(5000, 2000, 3000, 10000));
+        await delay(opts.gapMs ? opts.gapMs('write') : gaussianRandom(5000, 2000, 3000, 10000));
     }
     return { updated, readFailures, writeFailures, allConfirmed: readFailures === 0 && writeFailures === 0 };
 }
@@ -56089,8 +56233,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "caf83ebda94507b43272f439ce85d0adda393efc" : 0;
-    const builtAt =  true ? "2026-12-25T16:47:19.601Z" : 0;
+    const sha =  true ? "17c118c16e4c554e5522c111f1d45f6929ebe00d" : 0;
+    const builtAt =  true ? "2026-12-25T17:58:58.674Z" : 0;
     return { sha, builtAt };
 }
 
