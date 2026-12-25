@@ -37829,7 +37829,7 @@ const PARKED_CHATS_GC_INDEX = 'gcAt_ttl';
 const PARKED_CHATS_GC_MS = 14 * 24 * 60 * 60 * 1000;
 /** Most chats read in one decision lookup (the scanner reads ≤ 300 dialogs). */
 const PARKED_CHATS_MAX_LOOKUP = 500;
-const BUSY = ['claimed', 'replied'];
+const BUSY = ['claimed', 'replied', 'noticed'];
 function parkedChatId(episodeId, chatId) {
     return `${episodeId}:${chatId}`;
 }
@@ -37855,7 +37855,7 @@ class ParkedChatsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_0_
         const _id = parkedChatId(key.episodeId, key.chatId);
         try {
             await this.collection.findOneAndUpdate({ _id, status: { $nin: BUSY } }, {
-                $set: { status: 'claimed', claimedAt: now, lastMessageId: key.lastMessageId, lastInboundAt: key.lastInboundAt },
+                $set: { status: 'claimed', claimedAt: now, lastMessageId: key.lastMessageId, lastInboundAt: key.lastInboundAt, ...(key.kind ? { kind: key.kind } : {}) },
                 $unset: { skipReason: '', error: '' },
                 $setOnInsert: insertOnly(key, now),
             }, { upsert: true });
@@ -37869,7 +37869,7 @@ class ParkedChatsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_0_
     }
     async markReplied(episodeId, chatId, outcome, now) {
         const _id = parkedChatId(episodeId, chatId);
-        const set = { status: 'replied', repliedAt: now, msgCountAtReply: outcome.msgCountAtReply, preExisting: outcome.preExisting, reachedAt: null };
+        const set = { status: outcome.notice ? 'noticed' : 'replied', repliedAt: now, msgCountAtReply: outcome.msgCountAtReply, preExisting: outcome.preExisting, reachedAt: null };
         if (outcome.sentMessageId !== undefined)
             set.sentMessageId = outcome.sentMessageId;
         if (outcome.variant !== undefined)
@@ -38049,7 +38049,7 @@ function tuningFields(doc) {
     if (!doc || typeof doc !== 'object' || Array.isArray(doc))
         return null;
     const d = doc;
-    return { windowHours: d.windowHours, maxAgeHours: d.maxAgeHours, connectsPerDay: d.connectsPerDay };
+    return { windowHours: d.windowHours, maxAgeHours: d.maxAgeHours, connectsPerDay: d.connectsPerDay, ...(d.swapNotice !== undefined ? { swapNotice: d.swapNotice } : {}) };
 }
 class ParkedControlRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_0__.BaseRepository {
     constructor() {
@@ -40173,6 +40173,8 @@ const USER_DATA_DEFAULTS = {
  * creditPayment) and no operator fake-payment mark. highestPayAmount is the current service tier, never this.
  */
 const PAYER_FILTER = Object.freeze({ lifetimePaid: { $gt: 0 }, fakePaymentAt: null });
+/** Big userData fields the swap-notice payer read (listPayerRows) never uses. */
+const PAYER_ROW_OMIT = Object.freeze({ creditKeys: 0, fakePaymentHistory: 0, fakePaymentProofIds: 0, fakePaymentPrev: 0, attributionChannelIds: 0, accessHash: 0 });
 /** The same rule on a row in memory. */
 function isPayerRow(row) {
     const paid = Number(row?.lifetimePaid);
@@ -40616,6 +40618,18 @@ class UserDataRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_2__.B
             .limit(limit)
             .toArray();
         return rows.map((row) => String(row.chatId)).filter(Boolean);
+    }
+    /**
+     * Swap contact notice (owner 2026-12-25): this persona's payers (PAYER_FILTER), latest payment first (the caller orders
+     * by "still owed a show", which reads the ladder fields through canCallUser, so only the big unused fields are left
+     * out). The profile prefix uses profile_lastMsgTimeStamp; the sort runs on the persona's payers only. Throws.
+     */
+    async listPayerRows(identity, limit) {
+        return this.collection
+            .find({ ...(0,_tg_core_utils_user_scope__WEBPACK_IMPORTED_MODULE_0__.mineFilter)(identity), ...PAYER_FILTER }, { maxTimeMS: 5000, projection: PAYER_ROW_OMIT })
+            .sort({ lastPaidAt: -1 })
+            .limit(limit)
+            .toArray();
     }
     /**
      * chatIds (of `chatIds`) whose persona row holds a balance (payAmount) >= `min`. One read, chatId only. Same persona
@@ -45285,6 +45299,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   isReached: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_20__.isReached),
 /* harmony export */   isSenderReconnecting: () => (/* reexport safe */ _session_parked_session__WEBPACK_IMPORTED_MODULE_6__.isSenderReconnecting),
 /* harmony export */   isServiceChat: () => (/* reexport safe */ _scan_chat_filters__WEBPACK_IMPORTED_MODULE_8__.isServiceChat),
+/* harmony export */   isStoreError: () => (/* reexport safe */ _run_pass_context__WEBPACK_IMPORTED_MODULE_15__.isStoreError),
 /* harmony export */   isValidHandle: () => (/* reexport safe */ _reply_copy_guard__WEBPACK_IMPORTED_MODULE_10__.isValidHandle),
 /* harmony export */   isWithinWindow: () => (/* reexport safe */ _scan_chat_filters__WEBPACK_IMPORTED_MODULE_8__.isWithinWindow),
 /* harmony export */   istDay: () => (/* reexport safe */ _run_pass_context__WEBPACK_IMPORTED_MODULE_15__.istDay),
@@ -45310,6 +45325,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   sendGapMs: () => (/* reexport safe */ _reply_pacing__WEBPACK_IMPORTED_MODULE_11__.sendGapMs),
 /* harmony export */   skipBuckets: () => (/* reexport safe */ _metrics_pass_log__WEBPACK_IMPORTED_MODULE_21__.skipBuckets),
 /* harmony export */   storeCall: () => (/* reexport safe */ _run_pass_context__WEBPACK_IMPORTED_MODULE_15__.storeCall),
+/* harmony export */   swapNoticeSinceMs: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_23__.swapNoticeSinceMs),
 /* harmony export */   transientExtraMs: () => (/* reexport safe */ _errors_error_policy__WEBPACK_IMPORTED_MODULE_5__.transientExtraMs),
 /* harmony export */   userDataMs: () => (/* reexport safe */ _reply_reply_policy__WEBPACK_IMPORTED_MODULE_14__.userDataMs),
 /* harmony export */   userDataSkip: () => (/* reexport safe */ _reply_reply_policy__WEBPACK_IMPORTED_MODULE_14__.userDataSkip),
@@ -45931,6 +45947,7 @@ async function applyPassResult(deps, ep, r) {
             // Review 5: an unwritten flood rides on the episode until a pass writes it (null clears it).
             ...(r.floodPending !== undefined ? { floodPending: r.floodPending } : {}),
             ...(ep.lastDefer ? { lastDefer: null } : {}),
+            ...(r.noticesDone ? { noticesDone: true } : {}),
             runner: null,
         }, new Date(now));
     }
@@ -45964,9 +45981,11 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _scan_chat_filters__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ../scan/chat-filters */ "../../packages/tg-parked/src/scan/chat-filters.ts");
 /* harmony import */ var _scan_scanner__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ../scan/scanner */ "../../packages/tg-parked/src/scan/scanner.ts");
 /* harmony import */ var _inbound_seen__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ./inbound-seen */ "../../packages/tg-parked/src/run/inbound-seen.ts");
-/* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
-/* harmony import */ var _metrics_pass_log__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../metrics/pass-log */ "../../packages/tg-parked/src/metrics/pass-log.ts");
-/* harmony import */ var _pass_context__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ./pass-context */ "../../packages/tg-parked/src/run/pass-context.ts");
+/* harmony import */ var _swap_notice__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ./swap-notice */ "../../packages/tg-parked/src/run/swap-notice.ts");
+/* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
+/* harmony import */ var _metrics_pass_log__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../metrics/pass-log */ "../../packages/tg-parked/src/metrics/pass-log.ts");
+/* harmony import */ var _pass_context__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ./pass-context */ "../../packages/tg-parked/src/run/pass-context.ts");
+
 
 
 
@@ -45988,18 +46007,18 @@ function guarded(ctx, promise) {
     return ctx.guard ? ctx.guard.race(promise) : promise;
 }
 function rpc(ctx, promise, label) {
-    return guarded(ctx, (0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.withTimeout)(promise, Math.min(ctx.deps.limits.rpcDeadlineMs, Math.max(0, remaining(ctx))), label));
+    return guarded(ctx, (0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.withTimeout)(promise, Math.min(ctx.deps.limits.rpcDeadlineMs, Math.max(0, remaining(ctx))), label));
 }
 /** A Mongo / Redis call of the loop: capped (storeTimeoutMs) and raced against the lease watcher. */
 function io(ctx, promise, label) {
-    return guarded(ctx, (0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.storeCall)(ctx.deps, promise, label));
+    return guarded(ctx, (0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.storeCall)(ctx.deps, promise, label));
 }
 function chatKey(ctx, chat, lastInboundAt) {
     const { ep } = ctx;
     return { episodeId: ep._id, app: ep.app, mobile: ep.mobile, clientId: ep.clientId, persona: ep.persona, chatId: chat.id, lastMessageId: chat.lastMessageId, lastInboundAt };
 }
 async function skip(ctx, chat, reason, lastInboundAt = 0) {
-    (0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.countSkip)(ctx.result, reason);
+    (0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.countSkip)(ctx.result, reason);
     if (_scan_scanner__WEBPACK_IMPORTED_MODULE_9__.MEMO_REASONS.has(reason))
         await io(ctx, ctx.deps.stores.chats.memoSkip(chatKey(ctx, chat, lastInboundAt), reason, new Date(ctx.deps.now())), 'memoSkip');
 }
@@ -46011,10 +46030,10 @@ async function checkpoint(ctx) {
     if (remaining(ctx) <= 0)
         return { outcome: 'deadline' };
     // Re-review 2 nit: capped like every store call; a stalled check counts as lost (fail closed, like a store error).
-    const lease = await guarded(ctx, (0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.storeCall)(ctx.deps, (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_0__.checkParkedLease)(ctx.deps.stores.leases, ctx.ep.mobile, ctx.deps.owner, ctx.fence), 'checkParkedLease')
+    const lease = await guarded(ctx, (0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.storeCall)(ctx.deps, (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_0__.checkParkedLease)(ctx.deps.stores.leases, ctx.ep.mobile, ctx.deps.owner, ctx.fence), 'checkParkedLease')
         .catch(() => 'lost'));
     if (lease !== 'held') {
-        ctx.deps.logger.warn(`[parked] lease ${lease} for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_11__.maskMobile)(ctx.ep.mobile)}; ending the pass`);
+        ctx.deps.logger.warn(`[parked] lease ${lease} for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_12__.maskMobile)(ctx.ep.mobile)}; ending the pass`);
         return { outcome: 'lease_busy' };
     }
     return null;
@@ -46025,7 +46044,7 @@ async function sendGates(ctx) {
     if (!(await io(ctx, deps.stores.control.isEnabled(ep.app, ep.clientId), 'control')))
         return { outcome: 'disabled' };
     const facts = await io(ctx, deps.adapter.accountFacts(ep.mobile, ep), 'accountFacts');
-    const elig = (0,_registry_eligibility__WEBPACK_IMPORTED_MODULE_3__.evaluateEligibility)({ app: ep.app, clientId: ep.clientId, liveSinceMs: ep.liveSince ? ep.liveSince.getTime() : null, expiresAtMs: (0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.effectiveExpiresAtMs)(deps.limits, ep) }, facts, deps.now());
+    const elig = (0,_registry_eligibility__WEBPACK_IMPORTED_MODULE_3__.evaluateEligibility)({ app: ep.app, clientId: ep.clientId, liveSinceMs: ep.liveSince ? ep.liveSince.getTime() : null, expiresAtMs: (0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.effectiveExpiresAtMs)(deps.limits, ep) }, facts, deps.now());
     if (elig.kind === 'stop')
         return { outcome: 'skipped_ineligible', stopReason: elig.reason };
     if (elig.kind === 'wait')
@@ -46055,13 +46074,13 @@ async function replyTo(ctx, chat, route) {
         : { handle: await io(ctx, deps.adapter.mainHandle(), 'mainHandle'), mobile: null };
     const handle = main.handle;
     if (!(0,_reply_copy_guard__WEBPACK_IMPORTED_MODULE_4__.isValidHandle)(handle) || deps.rejectHandle?.(handle) === true) {
-        (0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.countSkip)(result, 'no_handle');
-        deps.logger.warn(`[parked] no valid main handle for ${ep.clientId}; nothing sent from ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_11__.maskMobile)(ep.mobile)}`);
+        (0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.countSkip)(result, 'no_handle');
+        deps.logger.warn(`[parked] no valid main handle for ${ep.clientId}; nothing sent from ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_12__.maskMobile)(ep.mobile)}`);
         return 'stop_loop';
     }
     const { text, templateId } = (0,_reply_templates__WEBPACK_IMPORTED_MODULE_7__.renderParkedReplyDetailed)(handle, deps.random);
     if (!(0,_reply_copy_guard__WEBPACK_IMPORTED_MODULE_4__.isPlainCopy)(text)) {
-        deps.logger.error(`[parked] reply text failed the copy guard; not sent (${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_11__.maskMobile)(ep.mobile)})`);
+        deps.logger.error(`[parked] reply text failed the copy guard; not sent (${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_12__.maskMobile)(ep.mobile)})`);
         return 'stop_loop';
     }
     const snapshot = await io(ctx, deps.stores.chats.readUserDataCounts(ep.persona, [chat.id]), 'readUserDataCounts');
@@ -46081,13 +46100,21 @@ async function replyTo(ctx, chat, route) {
             throw error;
         return undefined;
     })) ?? chat.id;
-    // Kill switch, eligibility and the lease fence right before the claim and the send (I4, I15, review 2).
+    return claimAndSend(ctx, chatKey(ctx, chat, inboundAt), entity, { text, templateId }, row, main, inboundAt);
+}
+/**
+ * Gates, claim, send and after-send writes of a reply (inboundAt = its inbound) or a swap notice (kind 'notice', inboundAt
+ * null). Kill switch, eligibility and lease fence right before the claim and the send (I4, I15, review 2). Throws pass enders.
+ */
+async function claimAndSend(ctx, key, entity, copy, row, main, inboundAt) {
+    const { deps, ep, client, result } = ctx;
+    const { text, templateId } = copy;
     const gate = await sendGates(ctx);
     if (gate)
         return gate;
     const now = new Date(deps.now());
-    if ((await io(ctx, deps.stores.chats.claim(chatKey(ctx, chat, inboundAt), now), 'claim')) === 'taken') {
-        (0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.countSkip)(result, 'already_replied');
+    if ((await io(ctx, deps.stores.chats.claim(key, now), 'claim')) === 'taken') {
+        (0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.countSkip)(result, 'already_replied');
         return 'next';
     }
     let sent;
@@ -46098,43 +46125,61 @@ async function replyTo(ctx, chat, route) {
     }
     catch (error) {
         const cls = (0,_errors_error_policy__WEBPACK_IMPORTED_MODULE_2__.classifyParkedError)(error);
+        if (key.kind === 'notice' && cls.kind === 'peer_flood') {
+            // Review H3: ends the notices of this switch and the pass only (no stop, no 7-day hold); the record stays failed.
+            await io(ctx, deps.stores.chats.markFailed(key.episodeId, key.chatId, 'PEER_FLOOD'), 'markFailed');
+            deps.logger.warn(`[parked] PEER_FLOOD on a swap notice from ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_12__.maskMobile)(ep.mobile)}; no more notices this switch`);
+            result.failedChats += 1;
+            result.noticesDone = true;
+            return 'next';
+        }
         if (cls.kind === 'flood' || cls.kind === 'peer_flood' || cls.kind === 'rpc_denied') {
             // The server (or our own allowlist) refused the send before acting: the chat may be claimed again.
-            await (0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.storeCall)(deps, deps.stores.chats.releaseClaim(ep._id, chat.id, cls.kind), 'releaseClaim').catch(() => false);
+            await (0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.storeCall)(deps, deps.stores.chats.releaseClaim(key.episodeId, key.chatId, cls.kind), 'releaseClaim').catch(() => false);
         }
         else if (cls.kind === 'per_chat') {
-            await io(ctx, deps.stores.chats.markFailed(ep._id, chat.id, cls.code), 'markFailed');
+            await io(ctx, deps.stores.chats.markFailed(key.episodeId, key.chatId, cls.code), 'markFailed');
             result.failedChats += 1;
             return 'next';
         }
         // Timeout / disconnect / unknown / permanent: the claim stays (at-most-once by design).
         throw error;
     }
-    result.replied += 1;
+    if (key.kind === 'notice')
+        result.swapNotices = (result.swapNotices ?? 0) + 1;
+    else {
+        result.replied += 1;
+        ctx.sentToday += 1;
+    }
     ctx.sentThisPass += 1;
-    ctx.sentToday += 1;
-    await rpc(ctx, ctx.dialogs.markAsRead(chat.id), 'markAsRead').catch((error) => deps.logger.warn(`[parked] markAsRead failed for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_11__.maskMobile)(ep.mobile)}: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.describeError)(error)}`));
-    await io(ctx, deps.stores.chats.markReplied(ep._id, chat.id, {
+    if (inboundAt !== null) {
+        await rpc(ctx, ctx.dialogs.markAsRead(key.chatId), 'markAsRead').catch((error) => deps.logger.warn(`[parked] markAsRead failed for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_12__.maskMobile)(ep.mobile)}: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.describeError)(error)}`));
+    }
+    await io(ctx, deps.stores.chats.markReplied(key.episodeId, key.chatId, {
         sentMessageId: sent?.id,
         msgCountAtReply: row?.msgCount ?? 0,
         preExisting: row !== undefined,
         variant: `t${templateId}`,
-        sentHandle: handle,
+        sentHandle: main.handle ?? undefined,
         sentMainMobile: main.mobile ?? null,
-        replyText: text,
+        replyText: text, ...(key.kind === 'notice' ? { notice: true } : {}),
     }, now), 'markReplied');
     if (deps.adapter.recordSent) {
-        await io(ctx, deps.adapter.recordSent(ep.mobile, chat.id, now.getTime()), 'recordSent').catch((error) => {
+        await io(ctx, deps.adapter.recordSent(ep.mobile, key.chatId, now.getTime()), 'recordSent').catch((error) => {
             if (ctx.guard?.tripped)
                 throw error;
-            deps.logger.warn(`[parked] recordSent failed: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.describeError)(error)}`);
+            deps.logger.warn(`[parked] recordSent failed: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.describeError)(error)}`);
         });
     }
+    if (inboundAt === null) {
+        deps.logger.info(`[parked] swap notice app=${ep.app} ep=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_13__.episodeHash)(ep._id)} chat=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_13__.episodeHash)(String(key.chatId))} paid=${(row?.payAmount ?? 0) > 0}`);
+        return 'sent';
+    }
     // Review 4: replies per ACCOUNT per IST day live on accountLeases, so a new episode inherits the count.
-    const accountToday = await io(ctx, deps.stores.leases.recordReply(ep.mobile, (0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.istDay)(now.getTime())), 'recordReply').catch((error) => {
+    const accountToday = await io(ctx, deps.stores.leases.recordReply(ep.mobile, (0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.istDay)(now.getTime())), 'recordReply').catch((error) => {
         if (ctx.guard?.tripped)
             throw error;
-        deps.logger.warn(`[parked] recordReply failed for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_11__.maskMobile)(ep.mobile)}: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.describeError)(error)}`);
+        deps.logger.warn(`[parked] recordReply failed for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_12__.maskMobile)(ep.mobile)}: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.describeError)(error)}`);
         return 0;
     });
     if (accountToday > ctx.sentToday)
@@ -46145,14 +46190,23 @@ async function replyTo(ctx, chat, route) {
     // Observe only: it changes nothing.
     const touchedMs = (0,_reply_reply_policy__WEBPACK_IMPORTED_MODULE_6__.userDataMs)(row?.lastMsgTimeStamp);
     const touchedAfterSwap = touchedMs !== undefined && touchedMs > ep.parkedAt.getTime();
-    deps.logger.info(`[parked] replied app=${ep.app} ep=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_12__.episodeHash)(ep._id)} chat=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_12__.episodeHash)(String(chat.id))} inboundAgeS=${Math.max(0, Math.round((now.getTime() - inboundAt) / 1000))} preExisting=${row !== undefined} paid=${(row?.payAmount ?? 0) > 0} touchedAfterSwap=${touchedAfterSwap}`);
+    deps.logger.info(`[parked] replied app=${ep.app} ep=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_13__.episodeHash)(ep._id)} chat=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_13__.episodeHash)(String(key.chatId))} inboundAgeS=${Math.max(0, Math.round((now.getTime() - inboundAt) / 1000))} preExisting=${row !== undefined} paid=${(row?.payAmount ?? 0) > 0} touchedAfterSwap=${touchedAfterSwap}`);
     deps.adapter.recordDailyCounters?.(ep.mobile, { parkedReplies: 1 });
     return 'sent';
 }
 async function runChatLoop(deps, input) {
     const ctx = { ...input, deps, sentThisPass: 0 };
-    const { ep, result } = ctx;
-    await guarded(ctx, (0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.withTimeout)(ctx.dialogs.initialize(_constants__WEBPACK_IMPORTED_MODULE_1__.DIALOG_LIMIT), Math.max(0, remaining(ctx)), 'dialogs.initialize'));
+    await guarded(ctx, (0,_pass_context__WEBPACK_IMPORTED_MODULE_14__.withTimeout)(ctx.dialogs.initialize(_constants__WEBPACK_IMPORTED_MODULE_1__.DIALOG_LIMIT), Math.max(0, remaining(ctx)), 'dialogs.initialize'));
+    const end = await replyToUnread(ctx);
+    if (end === 'stop_loop')
+        return null;
+    if (end)
+        return end;
+    return (0,_swap_notice__WEBPACK_IMPORTED_MODULE_11__.sendSwapNotices)(ctx, { checkpoint, claimAndSend, guarded, io, rpc });
+}
+/** The replies to unread inbounds of one pass. 'stop_loop' = an account cap or no handle ended them (no swap notice). */
+async function replyToUnread(ctx) {
+    const { deps, ep, result } = ctx;
     const chats = ctx.dialogs.unreadPersonal();
     result.unreadDialogs = chats.length;
     if (chats.length === 0)
@@ -46178,7 +46232,7 @@ async function runChatLoop(deps, input) {
             return end;
         const step = await replyTo(ctx, todo[i], routes.get(todo[i].id));
         if (step === 'stop_loop')
-            return null;
+            return 'stop_loop';
         if (step === 'next')
             continue;
         if (step !== 'sent')
@@ -46427,6 +46481,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   countSkip: () => (/* binding */ countSkip),
 /* harmony export */   describeError: () => (/* binding */ describeError),
 /* harmony export */   effectiveExpiresAtMs: () => (/* binding */ effectiveExpiresAtMs),
+/* harmony export */   isStoreError: () => (/* binding */ isStoreError),
 /* harmony export */   istDay: () => (/* binding */ istDay),
 /* harmony export */   newResult: () => (/* binding */ newResult),
 /* harmony export */   nextIstDayStartMs: () => (/* binding */ nextIstDayStartMs),
@@ -46466,8 +46521,17 @@ function effectiveExpiresAtMs(limits, ep) {
     return limits.expiresAtFor(ep, limits.maxAgeMs ?? _constants__WEBPACK_IMPORTED_MODULE_0__.PARK_MAX_AGE_MS[ep.app]);
 }
 /** Cap one store (Mongo / Redis) call of a pass; a timeout is a transient error (P3 review 2). */
+const storeErrors = new WeakSet();
 function storeCall(deps, promise, label) {
-    return withTimeout(promise, deps.limits.storeTimeoutMs ?? _constants__WEBPACK_IMPORTED_MODULE_0__.STORE_TIMEOUT_MS, `store ${label}`);
+    return withTimeout(promise, deps.limits.storeTimeoutMs ?? _constants__WEBPACK_IMPORTED_MODULE_0__.STORE_TIMEOUT_MS, `store ${label}`).catch((error) => {
+        if (error !== null && typeof error === 'object')
+            storeErrors.add(error);
+        throw error;
+    });
+}
+/** True for an error thrown by a storeCall (a Mongo / Redis call or its timeout), never a Telegram or lease error. */
+function isStoreError(error) {
+    return error !== null && typeof error === 'object' && storeErrors.has(error);
 }
 function newResult(ep, floodCount) {
     return {
@@ -47581,6 +47645,129 @@ class ParkedResponder {
 
 /***/ },
 
+/***/ "../../packages/tg-parked/src/run/swap-notice.ts"
+/*!*******************************************************!*\
+  !*** ../../packages/tg-parked/src/run/swap-notice.ts ***!
+  \*******************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   sendSwapNotices: () => (/* binding */ sendSwapNotices)
+/* harmony export */ });
+/* harmony import */ var _reply_copy_guard__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../reply/copy-guard */ "../../packages/tg-parked/src/reply/copy-guard.ts");
+/* harmony import */ var _reply_pacing__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../reply/pacing */ "../../packages/tg-parked/src/reply/pacing.ts");
+/* harmony import */ var _reply_reply_policy__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../reply/reply-policy */ "../../packages/tg-parked/src/reply/reply-policy.ts");
+/* harmony import */ var _reply_templates__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ../reply/templates */ "../../packages/tg-parked/src/reply/templates.ts");
+/* harmony import */ var _metrics_pass_log__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ../metrics/pass-log */ "../../packages/tg-parked/src/metrics/pass-log.ts");
+/* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
+/* harmony import */ var _pass_context__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ./pass-context */ "../../packages/tg-parked/src/run/pass-context.ts");
+
+
+
+
+
+
+
+/**
+ * Swap contact notice (owner 2026-12-25: "you just route all paid users to new account"). After the replies of a pass
+ * that runs anyway, the parked old main sends the persona's payers (adapter.paidChats: still owed a show first, then the
+ * latest payment) ONE message: the parked routing text with the new main's handle, through the same gates, claim and
+ * sender as a reply. A notice never costs a reply (review 2026-12-25): it never changes when the next pass runs, it uses
+ * none of the reply day / episode caps, and it stops while time is left in the pass (a normal end, never 'deadline').
+ * One attempt per person per switch: any record of this episode (a parked reply, an earlier notice, a failure) ends it.
+ * Only chats in this account's loaded dialogs (never first contact). PEER_FLOOD on a notice ends the notices of this
+ * switch and the pass; the episode and its replies go on (chat-loop claimAndSend). On per client: parkedControl
+ * `swapNotice` = the time it went on; only swaps from then on.
+ */
+async function sendSwapNotices(ctx, helpers) {
+    try {
+        return await noticeLoop(ctx, helpers);
+    }
+    catch (error) {
+        // Recheck N1: a database error ends only this pass's notices; the pass ends normally. Telegram, auth, session
+        // and lease errors still stop the pass. A claim made before the error stays, so that person is never sent twice.
+        if (ctx.guard?.tripped || !(0,_pass_context__WEBPACK_IMPORTED_MODULE_6__.isStoreError)(error))
+            throw error;
+        ctx.deps.logger.warn(`[parked] swap notices ended for this pass (${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_5__.maskMobile)(ctx.ep.mobile)}): ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_6__.describeError)(error)}`);
+        return null;
+    }
+}
+async function noticeLoop(ctx, { checkpoint, claimAndSend, guarded, io, rpc }) {
+    const { deps, ep, result } = ctx;
+    const since = deps.limits.swapNoticeSinceMs;
+    if (since === undefined || ep.parkedAt.getTime() < since || ep.noticesDone === true || !deps.adapter.paidChats)
+        return null;
+    const chats = deps.stores.chats;
+    const paid = await io(ctx, deps.adapter.paidChats(ep, deps.now()), 'paidChats');
+    const decided = paid.length > 0 ? await io(ctx, chats.findDecisions(ep._id, paid), 'findDecisions') : new Map();
+    const todo = paid.filter((id) => !decided.has(id));
+    const n = { sent: 0, failed: 0, notInDialogs: 0 };
+    let end = null;
+    let i = 0;
+    if (todo.length > 0) {
+        const main = deps.adapter.mainAccount
+            ? await io(ctx, deps.adapter.mainAccount(), 'mainAccount')
+            : { handle: await io(ctx, deps.adapter.mainHandle(), 'mainHandle'), mobile: null };
+        if (!(0,_reply_copy_guard__WEBPACK_IMPORTED_MODULE_0__.isValidHandle)(main.handle) || deps.rejectHandle?.(main.handle) === true) {
+            deps.logger.warn(`[parked] no valid main handle for ${ep.clientId}; no swap notice from ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_5__.maskMobile)(ep.mobile)}`);
+            return null;
+        }
+        const rows = await io(ctx, chats.readUserDataCounts(ep.persona, todo), 'readUserDataCounts');
+        for (; i < todo.length; i += 1) {
+            const gap = ctx.sentThisPass > 0 ? (0,_reply_pacing__WEBPACK_IMPORTED_MODULE_1__.sendGapMs)(deps.random(), ctx.limited) : 0;
+            // The pass cap (replies went first) and the time left: the gap plus room for the send's own RPCs.
+            if (ctx.sentThisPass >= ctx.caps.perPass || ctx.deadlineAt - deps.now() < gap + 2 * deps.limits.rpcDeadlineMs)
+                break;
+            end = await checkpoint(ctx);
+            if (end)
+                break;
+            const chatId = todo[i];
+            const entity = await rpc(ctx, ctx.dialogs.getEntity(chatId), 'getEntity').catch((error) => {
+                if (ctx.guard?.tripped)
+                    throw error;
+                return undefined;
+            });
+            if (!entity) {
+                n.notInDialogs += 1;
+                continue;
+            }
+            const row = rows.get(chatId);
+            if ((0,_reply_reply_policy__WEBPACK_IMPORTED_MODULE_2__.userDataSkip)(row, deps.now()))
+                continue;
+            const copy = (0,_reply_templates__WEBPACK_IMPORTED_MODULE_3__.renderParkedReplyDetailed)(main.handle, deps.random);
+            if (!(0,_reply_copy_guard__WEBPACK_IMPORTED_MODULE_0__.isPlainCopy)(copy.text)) {
+                deps.logger.error(`[parked] swap notice text failed the copy guard; not sent (${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_5__.maskMobile)(ep.mobile)})`);
+                break;
+            }
+            if (gap > 0)
+                await guarded(ctx, Promise.resolve(deps.sleep(gap)));
+            const key = { episodeId: ep._id, app: ep.app, mobile: ep.mobile, clientId: ep.clientId, persona: ep.persona, chatId, lastMessageId: 0, lastInboundAt: 0, kind: 'notice' };
+            const failedBefore = result.failedChats;
+            const step = await claimAndSend(ctx, key, entity, copy, row, main, null);
+            if (step === 'sent')
+                n.sent += 1;
+            else if (step !== 'next') {
+                end = step;
+                break;
+            }
+            else if (result.failedChats > failedBefore)
+                n.failed += 1;
+            if (result.noticesDone) {
+                i += 1;
+                break;
+            } // PEER_FLOOD on this notice
+        }
+    }
+    if (i >= todo.length && !end)
+        result.noticesDone = true;
+    deps.logger.info(`[parked] swap notices app=${ep.app} ep=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_4__.episodeHash)(ep._id)} audience=${paid.length} before=${paid.length - todo.length} sent=${n.sent} failed=${n.failed} notInDialogs=${n.notInDialogs} left=${todo.length - i}${result.noticesDone ? ' done' : ''}`);
+    return end;
+}
+
+
+/***/ },
+
 /***/ "../../packages/tg-parked/src/run/tuning.ts"
 /*!**************************************************!*\
   !*** ../../packages/tg-parked/src/run/tuning.ts ***!
@@ -47593,7 +47780,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   createTuningResolver: () => (/* binding */ createTuningResolver),
 /* harmony export */   formatHours: () => (/* binding */ formatHours),
 /* harmony export */   formatTuning: () => (/* binding */ formatTuning),
-/* harmony export */   resolveParkedTuning: () => (/* binding */ resolveParkedTuning)
+/* harmony export */   resolveParkedTuning: () => (/* binding */ resolveParkedTuning),
+/* harmony export */   swapNoticeSinceMs: () => (/* binding */ swapNoticeSinceMs)
 /* harmony export */ });
 /* harmony import */ var _constants__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../constants */ "../../packages/tg-parked/src/constants.ts");
 
@@ -47674,6 +47862,15 @@ function resolveParkedTuning(app, clientId, defaults, src, warn) {
         : clamp(defaults.connectsPerDay, B.connectsPerDay.min, B.connectsPerDay.max, 'default.connectsPerDay', warn, String);
     return { windowMs, maxAgeMs, connectsPerDay };
 }
+/**
+ * tg-aut swap contact notice switch: the first set value of overrides[clientId], then of the app doc. A date (the time
+ * the switch went on) = on for swaps at or after it; anything else (false, true, junk) = off. Returns ms or undefined.
+ */
+function swapNoticeSinceMs(src) {
+    const v = src?.client?.swapNotice ?? src?.app?.swapNotice;
+    const ms = v instanceof Date ? v.getTime() : typeof v === 'string' ? Date.parse(v) : NaN;
+    return Number.isFinite(ms) ? ms : undefined;
+}
 /** The pass-log suffix: `win=24h maxAge=72h cap=4`. */
 function formatTuning(t) {
     return `win=${formatHours(t.windowMs)} maxAge=${formatHours(t.maxAgeMs)} cap=${t.connectsPerDay}`;
@@ -47706,7 +47903,7 @@ function createTuningResolver() {
             const defaults = { windowMs: limits.windowMs, maxAgeMs: limits.maxAgeMs ?? _constants__WEBPACK_IMPORTED_MODULE_0__.PARK_MAX_AGE_MS[adapter.app], connectsPerDay: limits.connectsPerDay };
             const t = resolveParkedTuning(adapter.app, adapter.clientId, defaults, state.tuning, warn);
             last = t;
-            return { tuning: t, deps: { ...deps, limits: { ...limits, windowMs: t.windowMs, connectsPerDay: t.connectsPerDay, maxAgeMs: t.maxAgeMs } } };
+            return { tuning: t, deps: { ...deps, limits: { ...limits, windowMs: t.windowMs, connectsPerDay: t.connectsPerDay, maxAgeMs: t.maxAgeMs, swapNoticeSinceMs: swapNoticeSinceMs(state.tuning) } } };
         },
         current: () => last,
         enabled: () => enabled,
@@ -47797,7 +47994,7 @@ const MEMO_REASONS = new Set(['service', 'joined', 'stale', 'no_inbound', 'route
 function preFetchSkip(chat, decision, api, nowMs, windowMs) {
     if ((0,_chat_filters__WEBPACK_IMPORTED_MODULE_0__.isServiceChat)(chat.id))
         return 'service';
-    if (decision && (decision.status === 'claimed' || decision.status === 'replied'))
+    if (decision && (decision.status === 'claimed' || decision.status === 'replied' || decision.status === 'noticed'))
         return 'already_replied';
     if (decision && decision.status === 'skipped' && decision.lastMessageId === chat.lastMessageId)
         return 'memo_unchanged';
@@ -55847,8 +56044,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "467f39eb45f262e72384dbc7fec75ed885e716ca" : 0;
-    const builtAt =  true ? "2026-12-25T06:28:48.279Z" : 0;
+    const sha =  true ? "057c040ac9f0f61e858069ecdf3c9a752ff49fe8" : 0;
+    const builtAt =  true ? "2026-12-25T12:46:16.989Z" : 0;
     return { sha, builtAt };
 }
 
