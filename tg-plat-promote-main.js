@@ -14452,7 +14452,7 @@ class BasePromotionEngine {
             }
             // Re-check on the sanitized text: a dropped line can leave an odd `**` -> send plain instead.
             const reconciled = styled ? (0,_tg_core_utils_stylePromotionText__WEBPACK_IMPORTED_MODULE_4__.reconcilePromotionParseMode)(validatedOutgoing, styled.parseMode) : undefined;
-            const sentMessage = await (0,_tg_core_telegram_utils_sendMessageWithTimout__WEBPACK_IMPORTED_MODULE_5__.sendMessageWithTimeoutOrThrow)(this.client, entity, reconciled ? { message: reconciled.text, parseMode: reconciled.parseMode } : { message: validatedOutgoing });
+            const sentMessage = await (0,_tg_core_telegram_utils_sendMessageWithTimout__WEBPACK_IMPORTED_MODULE_5__.sendMessageWithTimeoutOrThrow)(this.client, entity, (0,_tg_core_utils_stylePromotionText__WEBPACK_IMPORTED_MODULE_4__.promotionTextParams)(reconciled, validatedOutgoing));
             return { message: sentMessage, checkableByChannelId: true };
         }
         catch (error) {
@@ -33852,6 +33852,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   escapePromotionMarkdown: () => (/* binding */ escapePromotionMarkdown),
 /* harmony export */   isPromoObfuscationEnabled: () => (/* binding */ isPromoObfuscationEnabled),
 /* harmony export */   needsPlainTextFallback: () => (/* binding */ needsPlainTextFallback),
+/* harmony export */   promotionTextParams: () => (/* binding */ promotionTextParams),
 /* harmony export */   reconcilePromotionParseMode: () => (/* binding */ reconcilePromotionParseMode),
 /* harmony export */   stylePromotionMessage: () => (/* binding */ stylePromotionMessage),
 /* harmony export */   stylePromotionText: () => (/* binding */ stylePromotionText)
@@ -33931,6 +33932,15 @@ function reconcilePromotionParseMode(text, parseMode) {
         return { text: stripBoldMarkers(text), parseMode: PROMOTION_PLAIN_PARSE_MODE };
     }
     return { text, parseMode };
+}
+/**
+ * Text send params for a channel, group or topic promotion: the reconciled styled text (or the plain
+ * text), with link previews off (owner 2026-12-25). Media and captions do not go through this.
+ */
+function promotionTextParams(reconciled, plainText) {
+    return reconciled
+        ? { message: reconciled.text, parseMode: reconciled.parseMode, linkPreview: false }
+        : { message: plainText, linkPreview: false };
 }
 /** A delimiter pair is real emphasis only when its content is non-empty and hugs the markers. */
 function isTightPair(text, openEnd, closeStart) {
@@ -56233,8 +56243,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "917af78c9d893a31312a9d29bb4e0b0dd7c2cce1" : 0;
-    const builtAt =  true ? "2026-12-25T18:15:04.866Z" : 0;
+    const sha =  true ? "4cd63814045288714dc732cc118a873c76f6b779" : 0;
+    const builtAt =  true ? "2026-12-25T18:32:19.365Z" : 0;
     return { sha, builtAt };
 }
 
@@ -59849,7 +59859,7 @@ class PromotionEngine extends _tg_channel_state__WEBPACK_IMPORTED_MODULE_17__.Ba
             const validatedFinalText = this.assertSendablePromotionText(finalText);
             // Re-check on the sanitized text: a dropped line can leave an odd `**` -> send plain instead.
             const reconciled = styled ? (0,_tg_core_utils_stylePromotionText__WEBPACK_IMPORTED_MODULE_9__.reconcilePromotionParseMode)(validatedFinalText, styled.parseMode) : undefined;
-            const sent = await (0,_tg_core_telegram_utils_sendMessageWithTimout__WEBPACK_IMPORTED_MODULE_14__.sendMessageWithTimeoutOrThrow)(this.client, username, reconciled ? { message: reconciled.text, parseMode: reconciled.parseMode } : { message: validatedFinalText });
+            const sent = await (0,_tg_core_telegram_utils_sendMessageWithTimout__WEBPACK_IMPORTED_MODULE_14__.sendMessageWithTimeoutOrThrow)(this.client, username, (0,_tg_core_utils_stylePromotionText__WEBPACK_IMPORTED_MODULE_9__.promotionTextParams)(reconciled, validatedFinalText));
             // A verified username send is fresh evidence that this channel is
             // reachable. Repair the stale private flag, but never let a
             // best-effort persistence failure turn a completed Telegram send
