@@ -22299,6 +22299,7 @@ var ChannelCategory;
     ChannelCategory["CLIENT_PROMOTIONS_1"] = "CLIENT_PROMOTIONS_1";
     ChannelCategory["CLIENT_PROMOTIONS_2"] = "CLIENT_PROMOTIONS_2";
     ChannelCategory["UNWANTED_UPDATES"] = "UNWANTED_UPDATES";
+    ChannelCategory["DB_BACKUPS"] = "DB_BACKUPS";
 })(ChannelCategory || (exports.ChannelCategory = ChannelCategory = {}));
 
 
