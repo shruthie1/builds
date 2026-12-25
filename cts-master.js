@@ -1646,6 +1646,8 @@ const schedule = __importStar(__webpack_require__(/*! node-schedule-tz */ "node-
 const components_1 = __webpack_require__(/*! ./components */ "./src/components/index.ts");
 const utils_1 = __webpack_require__(/*! ./utils */ "./src/utils/index.ts");
 const bot_notice_1 = __webpack_require__(/*! ./utils/bot-notice */ "./src/utils/bot-notice.ts");
+const redact_secrets_1 = __webpack_require__(/*! ./utils/redact-secrets */ "./src/utils/redact-secrets.ts");
+const user_data_retention_1 = __webpack_require__(/*! ./components/user-data/user-data.retention */ "./src/components/user-data/user-data.retention.ts");
 const notice_batch_1 = __webpack_require__(/*! ./utils/notice-batch */ "./src/utils/notice-batch.ts");
 const channel_cycle_1 = __webpack_require__(/*! ./utils/channel-cycle */ "./src/utils/channel-cycle.ts");
 const base_client_service_1 = __webpack_require__(/*! ./components/shared/base-client.service */ "./src/components/shared/base-client.service.ts");
@@ -1658,7 +1660,7 @@ const rich_message_1 = __webpack_require__(/*! ./utils/rich-message */ "./src/ut
 const runtime_config_service_1 = __webpack_require__(/*! ./control-plane/config/runtime-config.service */ "./src/control-plane/config/runtime-config.service.ts");
 const account_maintenance_service_1 = __webpack_require__(/*! ./control-plane/maintenance/account-maintenance.service */ "./src/control-plane/maintenance/account-maintenance.service.ts");
 let AppService = AppService_1 = class AppService {
-    constructor(usersService, telegramService, userDataService, clientService, activeChannelsService, upiIdService, statService, stat2Service, promoteStatService, channelsService, timestampService, botsService, eventManagerService, runtimeConfig, bufferClientService, maintenance) {
+    constructor(usersService, telegramService, userDataService, clientService, activeChannelsService, upiIdService, statService, stat2Service, promoteStatService, channelsService, timestampService, botsService, eventManagerService, runtimeConfig, bufferClientService, maintenance, userDataRetention) {
         this.usersService = usersService;
         this.telegramService = telegramService;
         this.userDataService = userDataService;
@@ -1675,6 +1677,7 @@ let AppService = AppService_1 = class AppService {
         this.runtimeConfig = runtimeConfig;
         this.bufferClientService = bufferClientService;
         this.maintenance = maintenance;
+        this.userDataRetention = userDataRetention;
         this.logger = new common_1.Logger(AppService_1.name);
         this.userAccessData = new Map();
         this.joinChannelMap = new Map();
@@ -1728,11 +1731,6 @@ let AppService = AppService_1 = class AppService {
                 if (channelJoinJob)
                     this.scheduledJobs.push(channelJoinJob);
             }
-            if (this.runtimeConfig.enabled('UMS_SCHEDULER')) {
-                const retentionJob = schedule.scheduleJob('ums-user-data-retention', '0 3 * * * ', 'Asia/Kolkata', () => this.runUserDataRetention());
-                if (retentionJob)
-                    this.scheduledJobs.push(retentionJob);
-            }
             console.log('Added enabled UMS cron jobs:', this.runtimeConfig.activeSchedulers());
         }
         catch (error) {
@@ -1774,13 +1772,27 @@ let AppService = AppService_1 = class AppService {
         }
     }
     async runUserDataRetention() {
-        this.logger.log('Starting UMS timestamp retention (userData delete disabled: never delete records)');
+        this.logger.log('Starting UMS retention: timestamps clear, then userData clean-up');
         try {
             await this.timestampService.clear();
             this.logger.log('Completed UMS timestamps clear');
         }
         catch (e) {
             this.logger.error(`UMS timestamps clear failed: ${(0, utils_1.parseError)(e, 'timestamps clear', false).message}`);
+        }
+        try {
+            const summary = await this.userDataRetention.run();
+            return { userDataRetention: summary };
+        }
+        catch (e) {
+            const message = (0, redact_secrets_1.maskDigitRuns)(e?.message ?? e).slice(0, 300);
+            this.logger.error(`userdata-retention kind=failed error=${message}`);
+            await (0, bot_notice_1.sendBotNotice)('notif', {
+                severity: 'error',
+                title: 'userData clean-up failed',
+                summary: message,
+            }).catch(() => undefined);
+            throw e;
         }
     }
     async processEligibleUsers(limit, skip) {
@@ -2858,7 +2870,8 @@ exports.AppService = AppService = AppService_1 = __decorate([
         components_1.EventManagerService,
         runtime_config_service_1.RuntimeConfigService,
         components_1.BufferClientService,
-        account_maintenance_service_1.AccountMaintenanceService])
+        account_maintenance_service_1.AccountMaintenanceService,
+        user_data_retention_1.UserDataRetentionService])
 ], AppService);
 function isNonBlankString(value) {
     return typeof value === 'string' && value.trim().length > 0;
@@ -65983,6 +65996,128 @@ exports.UserDataSchema.index({ clientId: 1, chatId: 1 }, { name: 'clientId_chatI
 
 /***/ },
 
+/***/ "./src/components/user-data/user-data.archive.ts"
+/*!*******************************************************!*\
+  !*** ./src/components/user-data/user-data.archive.ts ***!
+  \*******************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.statfsFreeSpace = void 0;
+exports.encodeArchive = encodeArchive;
+exports.decodeArchive = decodeArchive;
+exports.sha256Of = sha256Of;
+exports.readArchive = readArchive;
+exports.archiveFileName = archiveFileName;
+exports.writeVerifiedArchive = writeVerifiedArchive;
+const crypto_1 = __webpack_require__(/*! crypto */ "crypto");
+const fs_1 = __webpack_require__(/*! fs */ "fs");
+const path = __importStar(__webpack_require__(/*! path */ "path"));
+const zlib_1 = __webpack_require__(/*! zlib */ "zlib");
+const mongoose = __importStar(__webpack_require__(/*! mongoose */ "mongoose"));
+const { EJSON } = mongoose.mongo.BSON;
+function encodeArchive(docs) {
+    return Buffer.from(docs.map((d) => EJSON.stringify(d, { relaxed: false })).join('\n') + (docs.length ? '\n' : ''), 'utf8');
+}
+function decodeArchive(raw) {
+    return raw
+        .toString('utf8')
+        .split('\n')
+        .filter((line) => line.length > 0)
+        .map((line) => EJSON.parse(line, { relaxed: false }));
+}
+function sha256Of(raw) {
+    return (0, crypto_1.createHash)('sha256').update(raw).digest('hex');
+}
+async function readArchive(file) {
+    const raw = (0, zlib_1.gunzipSync)(await fs_1.promises.readFile(file));
+    return { docs: decodeArchive(raw), sha256: sha256Of(raw) };
+}
+function archiveFileName(now) {
+    return `userData-${new Date(now).toISOString().replace(/[:.]/g, '-')}-${process.pid}.ejson.gz`;
+}
+exports.statfsFreeSpace = {
+    async freeBytes(dir) {
+        const s = await fs_1.promises.statfs(dir);
+        return Number(s.bavail) * Number(s.bsize);
+    },
+};
+async function writeVerifiedArchive(dir, docs, now, minFreeBytes, space = exports.statfsFreeSpace, onOpen) {
+    await fs_1.promises.mkdir(dir, { recursive: true, mode: 0o700 });
+    const raw = encodeArchive(docs);
+    const sha256 = sha256Of(raw);
+    const gz = (0, zlib_1.gzipSync)(raw);
+    const free = await space.freeBytes(dir);
+    if (!(free - gz.length >= minFreeBytes)) {
+        throw new Error(`archive refused: ${free} bytes free, archive ${gz.length} bytes, minimum free ${minFreeBytes}`);
+    }
+    const file = path.join(dir, archiveFileName(now));
+    const handle = await fs_1.promises.open(file, 'wx', 0o600);
+    onOpen?.(file);
+    try {
+        await handle.writeFile(gz);
+        await handle.sync();
+    }
+    finally {
+        await handle.close();
+    }
+    await fs_1.promises.chmod(file, 0o600);
+    const dirHandle = await fs_1.promises.open(dir, 'r');
+    try {
+        await dirHandle.sync();
+    }
+    finally {
+        await dirHandle.close();
+    }
+    const back = await readArchive(file);
+    if (back.docs.length !== docs.length)
+        throw new Error(`archive verify failed: count ${back.docs.length} != ${docs.length}`);
+    if (back.sha256 !== sha256)
+        throw new Error('archive verify failed: checksum mismatch');
+    for (let i = 0; i < docs.length; i++) {
+        if (String(back.docs[i]._id) !== String(docs[i]._id))
+            throw new Error(`archive verify failed: _id mismatch at line ${i + 1}`);
+    }
+    return { file, count: docs.length, sha256, bytes: gz.length };
+}
+
+
+/***/ },
+
 /***/ "./src/components/user-data/user-data.controller.ts"
 /*!**********************************************************!*\
   !*** ./src/components/user-data/user-data.controller.ts ***!
@@ -66214,6 +66349,8 @@ const user_data_schema_1 = __webpack_require__(/*! ./schemas/user-data.schema */
 const user_data_service_1 = __webpack_require__(/*! ./user-data.service */ "./src/components/user-data/user-data.service.ts");
 const user_data_controller_1 = __webpack_require__(/*! ./user-data.controller */ "./src/components/user-data/user-data.controller.ts");
 const init_module_1 = __webpack_require__(/*! ../ConfigurationInit/init.module */ "./src/components/ConfigurationInit/init.module.ts");
+const daily_analytics_module_1 = __webpack_require__(/*! ../daily-analytics/daily-analytics.module */ "./src/components/daily-analytics/daily-analytics.module.ts");
+const user_data_retention_1 = __webpack_require__(/*! ./user-data.retention */ "./src/components/user-data/user-data.retention.ts");
 let UserDataModule = class UserDataModule {
 };
 exports.UserDataModule = UserDataModule;
@@ -66221,11 +66358,12 @@ exports.UserDataModule = UserDataModule = __decorate([
     (0, common_1.Module)({
         imports: [
             init_module_1.InitModule,
+            daily_analytics_module_1.DailyAnalyticsModule,
             mongoose_1.MongooseModule.forFeature([{ name: user_data_schema_1.UserData.name, schema: user_data_schema_1.UserDataSchema, collection: "userData" }])
         ],
         controllers: [user_data_controller_1.UserDataController],
-        providers: [user_data_service_1.UserDataService],
-        exports: [user_data_service_1.UserDataService]
+        providers: [user_data_service_1.UserDataService, user_data_retention_1.UserDataRetentionService],
+        exports: [user_data_service_1.UserDataService, user_data_retention_1.UserDataRetentionService]
     })
 ], UserDataModule);
 
@@ -66331,6 +66469,476 @@ function userDataResetFields() {
         callProgress: {},
     };
 }
+
+
+/***/ },
+
+/***/ "./src/components/user-data/user-data.retention.ts"
+/*!*********************************************************!*\
+  !*** ./src/components/user-data/user-data.retention.ts ***!
+  \*********************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+var __param = (this && this.__param) || function (paramIndex, decorator) {
+    return function (target, key) { decorator(target, key, paramIndex); }
+};
+var UserDataRetentionService_1;
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.UserDataRetentionService = exports.DECISION_PROJECTION = exports.EVENTS_COLLECTION = exports.TRANSACTIONS_COLLECTION = exports.PAYMENT_PROOF_LEDGER_COLLECTION = exports.RETENTION_ARCHIVE_DIR = exports.RETENTION_MIN_FREE_BYTES = exports.RETENTION_CHECK_CHATS = exports.RETENTION_BATCH_PAUSE_MS = exports.RETENTION_BATCH_ROWS = exports.RETENTION_NIGHTLY_CAP = exports.RETENTION_IDLE_MS = void 0;
+exports.idleCutoff = idleCutoff;
+exports.removableRowFilter = removableRowFilter;
+exports.plainValue = plainValue;
+exports.rowIdleReason = rowIdleReason;
+exports.rowKeepReason = rowKeepReason;
+exports.personMarker = personMarker;
+exports.formatRetentionSummary = formatRetentionSummary;
+const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
+const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
+const mongoose = __importStar(__webpack_require__(/*! mongoose */ "mongoose"));
+const os = __importStar(__webpack_require__(/*! os */ "os"));
+const path = __importStar(__webpack_require__(/*! path */ "path"));
+const user_data_schema_1 = __webpack_require__(/*! ./schemas/user-data.schema */ "./src/components/user-data/schemas/user-data.schema.ts");
+const analytics_pg_reader_1 = __webpack_require__(/*! ../daily-analytics/analytics-pg.reader */ "./src/components/daily-analytics/analytics-pg.reader.ts");
+const payment_proof_schema_1 = __webpack_require__(/*! ../payment-proofs/schemas/payment-proof.schema */ "./src/components/payment-proofs/schemas/payment-proof.schema.ts");
+const user_data_archive_1 = __webpack_require__(/*! ./user-data.archive */ "./src/components/user-data/user-data.archive.ts");
+exports.RETENTION_IDLE_MS = 30 * 24 * 60 * 60 * 1000;
+exports.RETENTION_NIGHTLY_CAP = 10_000;
+exports.RETENTION_BATCH_ROWS = 200;
+exports.RETENTION_BATCH_PAUSE_MS = 3_000;
+exports.RETENTION_CHECK_CHATS = 200;
+exports.RETENTION_MIN_FREE_BYTES = 512 * 1024 * 1024;
+exports.RETENTION_ARCHIVE_DIR = path.join(os.homedir(), 'tg-archives', 'userdata-retention');
+exports.PAYMENT_PROOF_LEDGER_COLLECTION = 'paymentProofLedger';
+exports.TRANSACTIONS_COLLECTION = 'transactions';
+exports.EVENTS_COLLECTION = 'events';
+const PAY_NUMBERS = ['payAmount', 'highestPayAmount', 'lifetimePaid', 'lifetimeCredits', 'cyclePaid', 'paidCount'];
+const SERVICE_NUMBERS = ['fullShow', 'callTime', 'demoCompletions', 'showCompletions', 'cycleVideoBase'];
+const PAY_DATES = ['firstPaidAt', 'lastPaidAt'];
+const PAY_ARRAYS = ['creditKeys'];
+const SERVICE_ARRAYS = ['videos'];
+const FAKE_ARRAYS = ['fakePaymentHistory', 'fakePaymentProofIds'];
+const SERVICE_FLAGS = ['secondShow', 'demoGiven'];
+exports.DECISION_PROJECTION = {
+    ...Object.fromEntries(['_id', 'chatId', 'profile', 'lastMsgTimeStamp', 'canReply', 'limitTime', 'fakePaymentAt', 'fakePaymentPrev',
+        'graceFlag', 'showsPaidTo', 'callProgress', 'updatedAt',
+        ...PAY_NUMBERS, ...SERVICE_NUMBERS, ...PAY_DATES, ...SERVICE_FLAGS].map((f) => [f, 1])),
+    ...Object.fromEntries([...PAY_ARRAYS, ...SERVICE_ARRAYS, ...FAKE_ARRAYS].map((f) => [f, { $slice: 1 }])),
+};
+const NUMERIC_TYPES = ['double', 'int', 'long'];
+const zeroOrNull = (f) => ({ [f]: { $in: [0, null] } });
+const nullish = (f) => ({ [f]: null });
+const noFirst = (f) => ({ [`${f}.0`]: { $exists: false } });
+const falseOrNull = (f) => ({ [f]: { $in: [false, null] } });
+function idleCutoff(now) {
+    return now - exports.RETENTION_IDLE_MS;
+}
+function removableRowFilter(now) {
+    return {
+        chatId: { $type: 'string', $ne: '' },
+        profile: { $type: 'string', $ne: '' },
+        lastMsgTimeStamp: { $type: NUMERIC_TYPES, $gt: 0, $lt: idleCutoff(now) },
+        canReply: 1,
+        graceFlag: { $ne: true },
+        $and: [
+            ...[...PAY_NUMBERS, ...SERVICE_NUMBERS, 'showsPaidTo'].map(zeroOrNull),
+            ...[...PAY_DATES, 'fakePaymentAt', 'fakePaymentPrev'].map(nullish),
+            ...[...PAY_ARRAYS, ...SERVICE_ARRAYS, ...FAKE_ARRAYS].map(noFirst),
+            ...SERVICE_FLAGS.map(falseOrNull),
+            { $or: [{ callProgress: null }, { callProgress: {} }] },
+            { $or: [{ limitTime: null }, { limitTime: { $type: NUMERIC_TYPES, $lte: now } }] },
+        ],
+    };
+}
+const BSON_NUMBERS = new Set(['Int32', 'Double', 'Long']);
+function canonical(doc) {
+    return mongoose.mongo.BSON.EJSON.stringify(doc, { relaxed: false });
+}
+function plainValue(v) {
+    const t = v?._bsontype;
+    if (t && BSON_NUMBERS.has(t)) {
+        const n = v;
+        return typeof n.toNumber === 'function' ? n.toNumber() : Number(n.valueOf());
+    }
+    return v;
+}
+const zeroOrNullJs = (v) => v === undefined || v === null || v === 0;
+const nullishJs = (v) => v === undefined || v === null;
+const noFirstJs = (v) => nullishJs(v) || (Array.isArray(v) && v.length === 0);
+const falseOrNullJs = (v) => nullishJs(v) || v === false;
+const emptyObjectJs = (v) => nullishJs(v)
+    || (typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype && Object.keys(v).length === 0);
+function rowIdleReason(raw, now) {
+    const row = (f) => plainValue(raw[f]);
+    const chatId = row('chatId');
+    const profile = row('profile');
+    const ts = row('lastMsgTimeStamp');
+    if (typeof chatId !== 'string' || !chatId || typeof profile !== 'string' || !profile)
+        return 'odd_type';
+    if (typeof ts !== 'number' || !Number.isFinite(ts) || ts <= 0)
+        return 'odd_type';
+    if (ts >= idleCutoff(now))
+        return 'active';
+    return null;
+}
+function rowKeepReason(raw, now) {
+    return rowIdleReason(raw, now) ?? personMarker(raw, now);
+}
+function personMarker(raw, now) {
+    const row = (f) => plainValue(raw[f]);
+    if (row('canReply') !== 1)
+        return 'blocked';
+    const limit = row('limitTime');
+    if (!(nullishJs(limit) || (typeof limit === 'number' && limit <= now)))
+        return 'limited';
+    if (!nullishJs(row('fakePaymentAt')) || !nullishJs(row('fakePaymentPrev')) || !FAKE_ARRAYS.every((f) => noFirstJs(row(f))))
+        return 'fake';
+    if (row('graceFlag') === true)
+        return 'grace';
+    if (!PAY_NUMBERS.every((f) => zeroOrNullJs(row(f))))
+        return 'paid';
+    if (!PAY_DATES.every((f) => nullishJs(row(f))) || !PAY_ARRAYS.every((f) => noFirstJs(row(f))))
+        return 'paid';
+    if (!zeroOrNullJs(row('showsPaidTo')))
+        return 'owed';
+    if (!SERVICE_NUMBERS.every((f) => zeroOrNullJs(row(f))))
+        return 'service';
+    if (!SERVICE_ARRAYS.every((f) => noFirstJs(row(f))) || !SERVICE_FLAGS.every((f) => falseOrNullJs(row(f))))
+        return 'service';
+    if (!emptyObjectJs(row('callProgress')))
+        return 'service';
+    return null;
+}
+function formatRetentionSummary(s) {
+    const kept = Object.entries(s.kept).map(([k, n]) => `kept_${k}=${n}`).join(' ');
+    return `userdata-retention kind=summary scanned=${s.scanned} chats=${s.chats}${kept ? ` ${kept}` : ''} archived=${s.archived} `
+        + `deleted=${s.deleted} race_kept=${s.raceKept} rows_kept_active=${s.rowsKept} cap_reached=${s.capReached} file=${s.file ?? '-'} `
+        + `bytes=${s.archiveBytes} sha256=${s.sha256 ? s.sha256.slice(0, 16) : '-'} ms=${s.ms}${s.error ? ` error=${s.error}` : ''}`;
+}
+let UserDataRetentionService = UserDataRetentionService_1 = class UserDataRetentionService {
+    constructor(userDataModel, pg) {
+        this.userDataModel = userDataModel;
+        this.pg = pg;
+        this.logger = new common_1.Logger(UserDataRetentionService_1.name);
+        this.archiveDir = exports.RETENTION_ARCHIVE_DIR;
+        this.space = user_data_archive_1.statfsFreeSpace;
+    }
+    pause(ms) {
+        return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+    get users() {
+        return this.userDataModel.collection;
+    }
+    other(name) {
+        return this.userDataModel.db.collection(name);
+    }
+    async run(now = Date.now()) {
+        const started = Date.now();
+        const s = {
+            scanned: 0, chats: 0, kept: {}, archived: 0, deleted: 0, raceKept: 0, rowsKept: 0, capReached: false,
+            file: null, sha256: null, archiveBytes: 0, ms: 0,
+        };
+        try {
+            await this.preflight();
+            const chosen = await this.choose(now, s);
+            if (chosen.size === 0)
+                return s;
+            const archived = await this.archive(chosen, now, s);
+            await this.deleteBatches(archived, now, s);
+            return s;
+        }
+        catch (error) {
+            s.error = String(error?.message ?? error).replace(/\d{6,}/g, (r) => `****${r.slice(-4)}`).slice(0, 200);
+            throw error;
+        }
+        finally {
+            s.ms = Date.now() - started;
+            const line = formatRetentionSummary(s);
+            if (s.error)
+                this.logger.error(line);
+            else
+                this.logger.log(line);
+        }
+    }
+    async preflight() {
+        const infos = await this.userDataModel.db.db
+            .listCollections({}, { nameOnly: true })
+            .toArray();
+        const names = new Set(infos.map((c) => c.name));
+        const missing = [exports.TRANSACTIONS_COLLECTION, payment_proof_schema_1.PAYMENT_PROOF_COLLECTION, exports.PAYMENT_PROOF_LEDGER_COLLECTION].filter((n) => !names.has(n));
+        if (missing.length)
+            throw new Error(`backstop collection missing: ${missing.join(',')}`);
+        let pgError;
+        const rows = await this.pg.query('SELECT EXISTS (SELECT 1 FROM payment_event) AS has_rows', [], (e) => { pgError = e; });
+        if (!rows)
+            throw new Error(`payment_event unreadable (${pgError?.kind ?? 'unknown'}${pgError?.code ? ` ${pgError.code}` : ''})`);
+        if (rows[0]?.has_rows !== true)
+            throw new Error('payment_event is empty');
+    }
+    bump(s, reason) {
+        s.kept[reason] = (s.kept[reason] ?? 0) + 1;
+    }
+    async choose(now, s) {
+        const chosen = new Map();
+        let rows = 0;
+        const seen = new Set();
+        let pending = [];
+        const decide = async () => {
+            const checks = await this.checkChats(pending, now);
+            pending = [];
+            for (const [chatId, c] of checks) {
+                s.chats++;
+                if (c.keep) {
+                    this.bump(s, c.keep);
+                    continue;
+                }
+                if (rows + c.ids.length > exports.RETENTION_NIGHTLY_CAP) {
+                    s.capReached = true;
+                    return false;
+                }
+                chosen.set(chatId, c);
+                rows += c.ids.length;
+                s.rowsKept += c.rowKept;
+            }
+            if (rows >= exports.RETENTION_NIGHTLY_CAP) {
+                s.capReached = true;
+                return false;
+            }
+            return true;
+        };
+        const cursor = this.users.find(removableRowFilter(now), {
+            projection: { _id: 0, chatId: 1 },
+            batchSize: 500,
+            readPreference: 'secondaryPreferred',
+        });
+        let go = true;
+        try {
+            for await (const row of cursor) {
+                s.scanned++;
+                const chatId = row.chatId;
+                if (typeof chatId !== 'string' || seen.has(chatId))
+                    continue;
+                seen.add(chatId);
+                pending.push(chatId);
+                if (pending.length >= exports.RETENTION_CHECK_CHATS) {
+                    go = await decide();
+                    if (!go)
+                        break;
+                    await this.pause(exports.RETENTION_BATCH_PAUSE_MS);
+                }
+            }
+        }
+        finally {
+            await cursor.close?.();
+        }
+        if (go && pending.length)
+            await decide();
+        return chosen;
+    }
+    async checkChats(chatIds, now) {
+        const out = new Map();
+        if (chatIds.length === 0)
+            return out;
+        const rows = await this.users
+            .find({ chatId: { $in: chatIds } }, { projection: exports.DECISION_PROJECTION })
+            .toArray();
+        for (const row of rows) {
+            const chatId = row.chatId;
+            const c = out.get(chatId) ?? { keep: null, ids: [], raw: [], rowKept: 0 };
+            c.keep = c.keep ?? personMarker(row, now);
+            if (rowIdleReason(row, now))
+                c.rowKept++;
+            else {
+                c.ids.push(String(row._id));
+                c.raw.push(row._id);
+            }
+            out.set(chatId, c);
+        }
+        for (const c of out.values()) {
+            if (!c.keep && c.ids.length === 0)
+                c.keep = 'active';
+            if (c.keep) {
+                c.ids = [];
+                c.raw = [];
+            }
+        }
+        const open = [...out].filter(([, c]) => !c.keep).map(([id]) => id);
+        if (open.length === 0)
+            return out;
+        const projection = { _id: 0, chatId: 1 };
+        const [proofs, transactions, ledger, owedEvents] = await Promise.all([
+            this.other(payment_proof_schema_1.PAYMENT_PROOF_COLLECTION).find({ chatId: { $in: open } }, { projection }).toArray(),
+            this.other(exports.TRANSACTIONS_COLLECTION).find({ chatId: { $in: open } }, { projection }).toArray(),
+            this.other(exports.PAYMENT_PROOF_LEDGER_COLLECTION).find({ chatId: { $in: open } }, { projection }).toArray(),
+            this.other(exports.EVENTS_COLLECTION).find({ chatId: { $in: open }, clientId: { $regex: /::owed$/ } }, { projection }).toArray(),
+        ]);
+        let pgError;
+        const events = await this.pg.query('SELECT DISTINCT chat_id FROM payment_event WHERE chat_id = ANY($1::text[])', [open], (e) => { pgError = e; });
+        if (!events)
+            throw new Error(`payment_event unreadable (${pgError?.kind ?? 'unknown'}${pgError?.code ? ` ${pgError.code}` : ''})`);
+        const mark = (list, reason) => {
+            for (const r of list) {
+                const c = out.get(String(r.chatId ?? r.chat_id));
+                if (c && !c.keep) {
+                    c.keep = reason;
+                    c.ids = [];
+                    c.raw = [];
+                }
+            }
+        };
+        mark(proofs, 'payment_proof');
+        mark(transactions, 'transaction');
+        mark(ledger, 'proof_ledger');
+        mark(owedEvents, 'owed_event');
+        mark(events, 'payment_event');
+        return out;
+    }
+    async archive(chosen, now, s) {
+        const byId = new Map();
+        const rawIds = [...chosen.values()].flatMap((c) => c.raw);
+        for (let i = 0; i < rawIds.length; i += 500) {
+            if (i > 0)
+                await this.pause(exports.RETENTION_BATCH_PAUSE_MS);
+            const docs = await this.users
+                .find({ _id: { $in: rawIds.slice(i, i + 500) } }, { promoteValues: false })
+                .toArray();
+            for (const d of docs)
+                byId.set(String(d._id), d);
+        }
+        const archived = new Map();
+        for (const [chatId, c] of chosen) {
+            const found = c.ids.map((id) => byId.get(id)).filter((d) => d && plainValue(d.chatId) === chatId);
+            if (found.some((d) => personMarker(d, now) !== null)) {
+                this.bump(s, 'changed');
+                continue;
+            }
+            const docs = found.filter((d) => rowIdleReason(d, now) === null);
+            s.rowsKept += c.ids.length - docs.length;
+            if (docs.length)
+                archived.set(chatId, docs);
+        }
+        const all = [...archived.values()].flat();
+        if (all.length === 0)
+            return archived;
+        const result = await (0, user_data_archive_1.writeVerifiedArchive)(this.archiveDir, all, now, exports.RETENTION_MIN_FREE_BYTES, this.space, (file) => this.logger.log(`userdata-retention kind=archive_open file=${path.basename(file)}`));
+        s.archived = result.count;
+        s.file = path.basename(result.file);
+        s.sha256 = result.sha256;
+        s.archiveBytes = result.bytes;
+        return archived;
+    }
+    async deleteBatches(archived, now, s) {
+        const batches = [];
+        let current = [];
+        let size = 0;
+        for (const [chatId, docs] of archived) {
+            if (current.length && size + docs.length > exports.RETENTION_BATCH_ROWS) {
+                batches.push(current);
+                current = [];
+                size = 0;
+            }
+            current.push(chatId);
+            size += docs.length;
+        }
+        if (current.length)
+            batches.push(current);
+        for (let b = 0; b < batches.length; b++) {
+            if (b > 0)
+                await this.pause(exports.RETENTION_BATCH_PAUSE_MS);
+            const chats = batches[b];
+            const recheck = await this.checkChats(chats, now);
+            const current = new Map();
+            const batchIds = chats.flatMap((chatId) => archived.get(chatId).map((d) => d._id));
+            const liveDocs = await this.users
+                .find({ _id: { $in: batchIds } }, { promoteValues: false })
+                .toArray();
+            for (const d of liveDocs)
+                current.set(String(d._id), canonical(d));
+            const ops = [];
+            for (const chatId of chats) {
+                const docs = archived.get(chatId);
+                const c = recheck.get(chatId);
+                if (!c || c.keep) {
+                    s.raceKept += docs.length;
+                    continue;
+                }
+                const still = docs.filter((d) => c.ids.includes(String(d._id)) && current.get(String(d._id)) === canonical(d));
+                s.raceKept += docs.length - still.length;
+                for (const d of still) {
+                    ops.push({
+                        deleteOne: {
+                            filter: {
+                                $and: [
+                                    removableRowFilter(now),
+                                    {
+                                        _id: d._id,
+                                        chatId,
+                                        lastMsgTimeStamp: d.lastMsgTimeStamp,
+                                        updatedAt: d.updatedAt === undefined ? { $exists: false } : d.updatedAt,
+                                    },
+                                ],
+                            },
+                        },
+                    });
+                }
+            }
+            if (ops.length === 0)
+                continue;
+            const res = await this.users.bulkWrite(ops, { ordered: false });
+            const deleted = Number(res?.deletedCount ?? 0);
+            s.deleted += deleted;
+            s.raceKept += ops.length - deleted;
+        }
+    }
+};
+exports.UserDataRetentionService = UserDataRetentionService;
+exports.UserDataRetentionService = UserDataRetentionService = UserDataRetentionService_1 = __decorate([
+    (0, common_1.Injectable)(),
+    __param(0, (0, mongoose_1.InjectModel)(user_data_schema_1.UserData.name)),
+    __metadata("design:paramtypes", [Function, analytics_pg_reader_1.AnalyticsPgReader])
+], UserDataRetentionService);
 
 
 /***/ },
@@ -71800,7 +72408,7 @@ var __param = (this && this.__param) || function (paramIndex, decorator) {
 };
 var ScheduledJobsService_1;
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.ScheduledJobsService = exports.DAILY_RESET_WINDOW_VALUE = exports.DAILY_RESET_WINDOW_ABOVE = exports.JOB_RUN_RESERVED_KEYS = exports.SWAP_MAINTENANCE_CLAIM_TTL_MS = void 0;
+exports.ScheduledJobsService = exports.DAILY_RESET_WINDOW_VALUE = exports.DAILY_RESET_WINDOW_ABOVE = exports.USER_DATA_RETENTION_CLAIM_TTL_MS = exports.USER_DATA_RETENTION_CRON = exports.JOB_RUN_RESERVED_KEYS = exports.SWAP_MAINTENANCE_CLAIM_TTL_MS = void 0;
 const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
 const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
 const mongoose_2 = __webpack_require__(/*! mongoose */ "mongoose");
@@ -71819,6 +72427,8 @@ const web_push_service_1 = __webpack_require__(/*! ../../components/web-push/web
 const IST = 'Asia/Kolkata';
 exports.SWAP_MAINTENANCE_CLAIM_TTL_MS = 60 * 60 * 1000;
 exports.JOB_RUN_RESERVED_KEYS = ['_id', 'startedAt', 'completedAt', 'leaseOwner', 'leaseExpiresAt', 'claimToken', 'failedAt', 'error'];
+exports.USER_DATA_RETENTION_CRON = '13 5 * * *';
+exports.USER_DATA_RETENTION_CLAIM_TTL_MS = 2 * 60 * 60 * 1000;
 exports.DAILY_RESET_WINDOW_ABOVE = 30;
 exports.DAILY_RESET_WINDOW_VALUE = 10;
 let ScheduledJobsService = ScheduledJobsService_1 = class ScheduledJobsService {
@@ -71938,6 +72548,7 @@ let ScheduledJobsService = ScheduledJobsService_1 = class ScheduledJobsService {
         });
         this.afterStartup('ums-promote-initial-join', 4 * 60_000, () => this.maintenance.preparePromoteClientJoin());
         this.register('maintenance-daily-promote-stats-reset', '25 0 * * *', () => this.runDailyPromoteReset());
+        this.register('ums-user-data-retention', exports.USER_DATA_RETENTION_CRON, () => this.runClaimed(`user-data-retention:${this.istDateKey()}`, 'userData retention', () => this.appService.runUserDataRetention(), { ttlMs: exports.USER_DATA_RETENTION_CLAIM_TTL_MS }));
         this.register('maintenance-daily-promote-stats-reset-recovery', '30,45 0 * * *', () => this.runDailyPromoteReset());
         if (this.isDailyResetRecoveryWindow()) {
             this.afterStartup('ums-daily-promote-reset-recovery', 15_000, () => this.isDailyResetRecoveryWindow() ? this.runDailyPromoteReset() : Promise.resolve());
@@ -77935,6 +78546,16 @@ module.exports = require("url");
 (module) {
 
 module.exports = require("util");
+
+/***/ },
+
+/***/ "zlib"
+/*!***********************!*\
+  !*** external "zlib" ***!
+  \***********************/
+(module) {
+
+module.exports = require("zlib");
 
 /***/ }
 
