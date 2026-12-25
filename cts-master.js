@@ -33919,17 +33919,22 @@ var __decorate = (this && this.__decorate) || function (decorators, target, key,
 var __metadata = (this && this.__metadata) || function (k, v) {
     if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
 };
+var __param = (this && this.__param) || function (paramIndex, decorator) {
+    return function (target, key) { decorator(target, key, paramIndex); }
+};
 var AnalyticsHealthCheck_1;
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.AnalyticsHealthCheck = exports.HISTORY_REALERT_DAYS = exports.HISTORY_JOB_MAX_AGE_MS = exports.HISTORY_CRON_JOB = exports.ANALYTICS_HEALTH_CATEGORY = exports.PROBE_RETRY_DELAY_MS = exports.PROBE_RETRIES = exports.ANALYTICS_HEALTH_TRAILING_DAYS = exports.PROMOTION_SEND_MIN_MEDIAN_RATIO = void 0;
+exports.AnalyticsHealthCheck = exports.MONGO_SIZE_CRITICAL_MIB = exports.MONGO_SIZE_WARN_MIB = exports.HISTORY_REALERT_DAYS = exports.HISTORY_JOB_MAX_AGE_MS = exports.HISTORY_CRON_JOB = exports.ANALYTICS_HEALTH_CATEGORY = exports.PROBE_RETRY_DELAY_MS = exports.PROBE_RETRIES = exports.ANALYTICS_HEALTH_TRAILING_DAYS = exports.PROMOTION_SEND_MIN_MEDIAN_RATIO = void 0;
 exports.summariseParity = summariseParity;
 exports.median = median;
 exports.decideAnalyticsHealth = decideAnalyticsHealth;
 exports.decideHistoryFindings = decideHistoryFindings;
+exports.decideMongoSizeFindings = decideMongoSizeFindings;
 exports.dedupeHistoryFindings = dedupeHistoryFindings;
 exports.summariseHistoryFindings = summariseHistoryFindings;
 exports.istDay = istDay;
 const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
+const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
 const channel_category_enum_1 = 0;
 const bot_service_instance_1 = __webpack_require__(/*! ../../utils/bot.service.instance */ "./src/utils/bot.service.instance.ts");
 const analytics_pg_reader_1 = __webpack_require__(/*! ./analytics-pg.reader */ "./src/components/daily-analytics/analytics-pg.reader.ts");
@@ -33945,6 +33950,10 @@ const INSUFFICIENT_PRIVILEGE = '42501';
 exports.HISTORY_CRON_JOB = 'analytics-history';
 exports.HISTORY_JOB_MAX_AGE_MS = 26 * 60 * 60 * 1000;
 exports.HISTORY_REALERT_DAYS = 7;
+exports.MONGO_SIZE_WARN_MIB = 450;
+exports.MONGO_SIZE_CRITICAL_MIB = 475;
+const MIB = 1024 * 1024;
+const MONGO_KEY_PREFIX = 'mongo:';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 function summariseParity(input) {
@@ -34057,6 +34066,23 @@ function decideHistoryFindings(input) {
     }
     return out;
 }
+function decideMongoSizeFindings(reading) {
+    if (!reading)
+        return [];
+    if ('error' in reading) {
+        return [{ key: `${MONGO_KEY_PREFIX}unreadable`, kind: 'mongo', level: 'warn', text: `Mongo size could not be read: ${reading.error.slice(0, 200)}` }];
+    }
+    const mib = (reading.dataBytes + reading.indexBytes) / MIB;
+    const level = mib >= exports.MONGO_SIZE_CRITICAL_MIB ? 'critical' : mib >= exports.MONGO_SIZE_WARN_MIB ? 'warn' : undefined;
+    if (!level)
+        return [];
+    return [{
+            key: `${MONGO_KEY_PREFIX}size:${level}`,
+            kind: 'mongo',
+            level,
+            text: `Mongo ${reading.dbName} data + index ${mib.toFixed(1)} MiB (${level}; warn ${exports.MONGO_SIZE_WARN_MIB} MiB, critical ${exports.MONGO_SIZE_CRITICAL_MIB} MiB; free plan quota "512 MB")`,
+        }];
+}
 function istDayIndex(day) {
     return Math.round(Date.parse(`${day}T00:00:00Z`) / DAY_MS);
 }
@@ -34104,8 +34130,9 @@ function istDay(now, offsetDays = 0) {
     return new Date(now + IST_OFFSET_MS + offsetDays * DAY_MS).toISOString().slice(0, 10);
 }
 let AnalyticsHealthCheck = AnalyticsHealthCheck_1 = class AnalyticsHealthCheck {
-    constructor(pg) {
+    constructor(pg, mongo) {
         this.pg = pg;
+        this.mongo = mongo;
         this.logger = new common_1.Logger(AnalyticsHealthCheck_1.name);
         this.notify = async (input) => {
             const bots = (0, bot_service_instance_1.tryGetBotsServiceInstance)();
@@ -34116,6 +34143,22 @@ let AnalyticsHealthCheck = AnalyticsHealthCheck_1 = class AnalyticsHealthCheck {
             return bots.sendMessageByCategory(exports.ANALYTICS_HEALTH_CATEGORY, input);
         };
         this.sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    }
+    async collectMongoSize() {
+        if (!this.mongo)
+            return undefined;
+        try {
+            const db = this.mongo.db;
+            if (!db)
+                throw new Error('Mongo connection has no database handle');
+            const stats = await db.stats();
+            return { dbName: String(stats.db ?? db.databaseName), dataBytes: Number(stats.dataSize) || 0, indexBytes: Number(stats.indexSize) || 0 };
+        }
+        catch (error) {
+            const message = error?.message ?? String(error);
+            this.logger.warn(`Mongo size check failed: ${message}`);
+            return { error: message };
+        }
     }
     async probe(sql, params) {
         let error;
@@ -34267,14 +34310,23 @@ let AnalyticsHealthCheck = AnalyticsHealthCheck_1 = class AnalyticsHealthCheck {
         }
         if (input.disabled) {
             this.logger.log(`Analytics health check skipped for ${input.day}: ANALYTICS_DB_URL not set`);
-            return { problems: [], suppressed: [], historyAlerts: previous };
         }
+        const mongoFindings = decideMongoSizeFindings(await this.collectMongoSize());
         const base = decideAnalyticsHealth(input);
-        const findings = input.pgError !== undefined ? [] : decideHistoryFindings(input);
+        const pgSkipped = input.disabled === true || input.pgError !== undefined;
         const today = istDay(now, 0);
-        const dedupe = input.pgError !== undefined
-            ? { alert: [], suppressed: [], state: previous }
-            : dedupeHistoryFindings(findings, previous, today);
+        let dedupe;
+        if (pgSkipped) {
+            const kept = {};
+            const prevMongo = {};
+            for (const [k, v] of Object.entries(previous))
+                (k.startsWith(MONGO_KEY_PREFIX) ? prevMongo : kept)[k] = v;
+            const m = dedupeHistoryFindings(mongoFindings, prevMongo, today);
+            dedupe = { ...m, state: { ...kept, ...m.state } };
+        }
+        else {
+            dedupe = dedupeHistoryFindings([...decideHistoryFindings(input), ...mongoFindings], previous, today);
+        }
         const historyLines = summariseHistoryFindings(dedupe.alert);
         const suppressed = summariseHistoryFindings(dedupe.suppressed);
         if (suppressed.length) {
@@ -34282,6 +34334,8 @@ let AnalyticsHealthCheck = AnalyticsHealthCheck_1 = class AnalyticsHealthCheck {
         }
         const problems = [...base, ...historyLines];
         if (!problems.length) {
+            if (input.disabled)
+                return { problems, suppressed, historyAlerts: dedupe.state };
             this.logger.log(`Analytics health OK for ${input.day}: promotion_send=${input.promotionSendRows} daily_client=${input.dailyClientRows} daily_mobile=${input.dailyMobileRows ?? 'n/a'} parity_rows=${input.parityRows?.length ?? 'n/a'} size_rows=${input.sizeRows?.length ?? 'n/a'} ledger_bad=${input.ledgerRows?.length ?? 'n/a'} history_job=${input.historyJob?.status ?? (input.historyJob === null ? 'never' : 'n/a')}`);
             return { problems, suppressed, historyAlerts: dedupe.state };
         }
@@ -34296,14 +34350,17 @@ let AnalyticsHealthCheck = AnalyticsHealthCheck_1 = class AnalyticsHealthCheck {
                 { label: 'parity mismatches', value: String(input.parityRows?.length ?? 'n/a') },
             ]
             : [];
-        if (historyLines.length) {
+        const mongoAlerts = dedupe.alert.filter((f) => f.kind === 'mongo');
+        if (mongoAlerts.length)
+            fields.push({ label: 'Mongo size', value: mongoAlerts.map((f) => f.level).join(', ') });
+        if (historyLines.length && !pgSkipped) {
             fields.push({ label: 'size warn/critical', value: String(dedupe.alert.filter((f) => f.kind === 'size').length) }, { label: 'ledger mismatch/error', value: String(dedupe.alert.filter((f) => f.kind === 'ledger').length) }, { label: `${exports.HISTORY_CRON_JOB} last run`, value: input.historyJob ? `${input.historyJob.status} ${toIso(input.historyJob.start_time)}` : input.historyJobMissing ? 'not scheduled' : input.historyJob === null ? 'never' : 'n/a' });
         }
         if (dedupe.suppressed.length)
             fields.push({ label: 'already reported', value: String(dedupe.suppressed.length) });
         const sent = await this.notify({
             severity: critical ? 'critical' : 'error',
-            title: base.length ? 'Analytics Postgres health check failed' : 'Analytics history guardrails',
+            title: base.length ? 'Analytics Postgres health check failed' : mongoAlerts.length === dedupe.alert.length ? 'Mongo size' : 'Analytics history guardrails',
             summary: `IST day ${input.day}`,
             fields,
             details: problems,
@@ -34326,7 +34383,9 @@ let AnalyticsHealthCheck = AnalyticsHealthCheck_1 = class AnalyticsHealthCheck {
 exports.AnalyticsHealthCheck = AnalyticsHealthCheck;
 exports.AnalyticsHealthCheck = AnalyticsHealthCheck = AnalyticsHealthCheck_1 = __decorate([
     (0, common_1.Injectable)(),
-    __metadata("design:paramtypes", [analytics_pg_reader_1.AnalyticsPgReader])
+    __param(1, (0, common_1.Optional)()),
+    __param(1, (0, mongoose_1.InjectConnection)()),
+    __metadata("design:paramtypes", [analytics_pg_reader_1.AnalyticsPgReader, Function])
 ], AnalyticsHealthCheck);
 
 
@@ -67040,7 +67099,7 @@ __decorate([
 ], User.prototype, "mobile", void 0);
 __decorate([
     (0, swagger_1.ApiProperty)({ description: 'Telegram session string' }),
-    (0, mongoose_1.Prop)({ required: true, unique: true }),
+    (0, mongoose_1.Prop)({ required: true }),
     __metadata("design:type", String)
 ], User.prototype, "session", void 0);
 __decorate([
@@ -67249,6 +67308,7 @@ exports.User = User = __decorate([
     })
 ], User);
 exports.UserSchema = mongoose_1.SchemaFactory.createForClass(User);
+exports.UserSchema.index({ session: 'hashed' });
 exports.UserSchema.index({ 'relationships.bestScore': -1 });
 exports.UserSchema.index({ lastActive: -1 });
 
@@ -68211,6 +68271,9 @@ let UsersService = UsersService_1 = class UsersService {
         }
         else {
             await this.botsService.sendHtmlByCategory(bots_1.ChannelCategory.ACCOUNT_LOGINS, accountLoginHtml(userData, canonicalMobile));
+            if (userData.session && (await this.userModel.exists({ session: userData.session }).exec())) {
+                throw new common_1.ConflictException('duplicate key: a users doc already holds this session');
+            }
             const newUser = new this.userModel(userData);
             const saved = await newUser.save();
             const scoreDelayMs = userData.sessionConfirmStatus === 'pending' ? 210_000 : 5000;
@@ -68687,8 +68750,18 @@ let UsersService = UsersService_1 = class UsersService {
         if (updateData.mobile !== undefined) {
             updateData.mobile = this.canonicalMobile(updateData.mobile);
         }
+        let filter = { tgId };
+        if (updateData.session !== undefined) {
+            const target = await this.userModel.findOne({ tgId }).sort({ _id: 1 }).select('_id').lean().exec();
+            if (!target)
+                throw new common_1.NotFoundException(`User with tgId ${tgId} not found`);
+            if (await this.userModel.exists({ session: updateData.session, _id: { $ne: target._id } }).exec()) {
+                throw new common_1.ConflictException('duplicate key: another users doc already holds this session');
+            }
+            filter = { _id: target._id, tgId };
+        }
         const updated = await this.userModel
-            .findOneAndUpdate({ tgId }, { $set: updateData }, { returnDocument: 'after', sort: { _id: 1 } })
+            .findOneAndUpdate(filter, { $set: updateData }, { returnDocument: 'after', sort: { _id: 1 } })
             .exec();
         if (!updated) {
             throw new common_1.NotFoundException(`User with tgId ${tgId} not found`);
