@@ -52347,6 +52347,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   LEASE_WATCH_MS: () => (/* binding */ LEASE_WATCH_MS),
 /* harmony export */   LIMITED_GAP_MULTIPLIER: () => (/* binding */ LIMITED_GAP_MULTIPLIER),
 /* harmony export */   MAIN_WINDOW_COUNT_MAX: () => (/* binding */ MAIN_WINDOW_COUNT_MAX),
+/* harmony export */   NOTICE_LINK_BASE: () => (/* binding */ NOTICE_LINK_BASE),
+/* harmony export */   NOTICE_REFUSALS_MAX: () => (/* binding */ NOTICE_REFUSALS_MAX),
 /* harmony export */   PARKED_CLIENT_PARAMS: () => (/* binding */ PARKED_CLIENT_PARAMS),
 /* harmony export */   PARK_MAX_AGE_MS: () => (/* binding */ PARK_MAX_AGE_MS),
 /* harmony export */   PEER_FLOOD_HOLD_MS: () => (/* binding */ PEER_FLOOD_HOLD_MS),
@@ -52461,6 +52463,10 @@ const TRANSIENT_BACKOFF_UNIT_MS = 30 * MIN;
 const TRANSIENT_CAP = 6;
 /** D3: new episodes stop while the mobile's last PEER_FLOOD is newer than this. */
 const PEER_FLOOD_HOLD_MS = 7 * DAY;
+/** Swap notices: this many PEER_FLOOD refusals in a row end the notices of one pass (a refusal looks per chat). */
+const NOTICE_REFUSALS_MAX = 5;
+/** Swap notice link: the client's permanent page on the one payment site; it redirects to the current account. */
+const NOTICE_LINK_BASE = 'https://paidgirls.site/t/';
 
 
 /***/ },
@@ -52589,6 +52595,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   LeaseRenewer: () => (/* reexport safe */ _run_pass_guard__WEBPACK_IMPORTED_MODULE_18__.LeaseRenewer),
 /* harmony export */   MAIN_WINDOW_COUNT_MAX: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.MAIN_WINDOW_COUNT_MAX),
 /* harmony export */   MEMO_REASONS: () => (/* reexport safe */ _scan_scanner__WEBPACK_IMPORTED_MODULE_13__.MEMO_REASONS),
+/* harmony export */   NOTICE_LINK_BASE: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.NOTICE_LINK_BASE),
+/* harmony export */   NOTICE_REFUSALS_MAX: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.NOTICE_REFUSALS_MAX),
 /* harmony export */   PARKED_CLIENT_PARAMS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.PARKED_CLIENT_PARAMS),
 /* harmony export */   PARKED_REPLY_TEMPLATES: () => (/* reexport safe */ _reply_templates__WEBPACK_IMPORTED_MODULE_9__.PARKED_REPLY_TEMPLATES),
 /* harmony export */   PARKED_RPC_ALLOWLIST: () => (/* reexport safe */ _session_rpc_allowlist__WEBPACK_IMPORTED_MODULE_7__.PARKED_RPC_ALLOWLIST),
@@ -52651,6 +52659,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   installRpcAllowlist: () => (/* reexport safe */ _session_rpc_allowlist__WEBPACK_IMPORTED_MODULE_7__.installRpcAllowlist),
 /* harmony export */   isAllowedRequest: () => (/* reexport safe */ _session_rpc_allowlist__WEBPACK_IMPORTED_MODULE_7__.isAllowedRequest),
 /* harmony export */   isFloodAbort: () => (/* reexport safe */ _errors_error_policy__WEBPACK_IMPORTED_MODULE_5__.isFloodAbort),
+/* harmony export */   isNoticeCopy: () => (/* reexport safe */ _reply_copy_guard__WEBPACK_IMPORTED_MODULE_10__.isNoticeCopy),
 /* harmony export */   isPassAborted: () => (/* reexport safe */ _run_pass_guard__WEBPACK_IMPORTED_MODULE_18__.isPassAborted),
 /* harmony export */   isPlainCopy: () => (/* reexport safe */ _reply_copy_guard__WEBPACK_IMPORTED_MODULE_10__.isPlainCopy),
 /* harmony export */   isReached: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_20__.isReached),
@@ -52674,6 +52683,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   renderParkedReply: () => (/* reexport safe */ _reply_templates__WEBPACK_IMPORTED_MODULE_9__.renderParkedReply),
 /* harmony export */   renderParkedReplyDetailed: () => (/* reexport safe */ _reply_templates__WEBPACK_IMPORTED_MODULE_9__.renderParkedReplyDetailed),
 /* harmony export */   renderSpintax: () => (/* reexport safe */ _reply_templates__WEBPACK_IMPORTED_MODULE_9__.renderSpintax),
+/* harmony export */   renderSwapNotice: () => (/* reexport safe */ _reply_templates__WEBPACK_IMPORTED_MODULE_9__.renderSwapNotice),
 /* harmony export */   resolveParkedTuning: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_23__.resolveParkedTuning),
 /* harmony export */   resolvingParkedStores: () => (/* reexport safe */ _run_resolving_stores__WEBPACK_IMPORTED_MODULE_22__.resolvingParkedStores),
 /* harmony export */   routeCapSkip: () => (/* reexport safe */ _reply_pacing__WEBPACK_IMPORTED_MODULE_11__.routeCapSkip),
@@ -53028,6 +53038,7 @@ function nextAfterPass(f, nowMs, random, relock, idleBaseMs) {
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   isNoticeCopy: () => (/* binding */ isNoticeCopy),
 /* harmony export */   isPlainCopy: () => (/* binding */ isPlainCopy),
 /* harmony export */   isValidHandle: () => (/* binding */ isValidHandle)
 /* harmony export */ });
@@ -53040,6 +53051,12 @@ __webpack_require__.r(__webpack_exports__);
 const PLAIN_COPY = /^[\x20-\x7E\n\r\t\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{1F3FB}-\u{1F3FF}]*$/u;
 function isPlainCopy(text) {
     return typeof text === 'string' && PLAIN_COPY.test(text);
+}
+/** The swap notice may carry exactly one link, of exactly this shape (NOTICE_LINK_BASE + a client id), and no other. */
+const NOTICE_LINK = /^https:\/\/paidgirls\.site\/t\/[a-z][a-z0-9]{1,31}$/;
+function isNoticeCopy(text) {
+    const links = isPlainCopy(text) ? text.match(/https?:\/\/\S+|t\.me\/|@/g) ?? [] : [];
+    return links.length === 1 && NOTICE_LINK.test(links[0]);
 }
 /** Telegram public username shape: 5-32 chars, starts with a letter, letters / digits / underscore. */
 const HANDLE = /^[A-Za-z][A-Za-z0-9_]{4,31}$/;
@@ -53186,7 +53203,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   pickTemplateIndex: () => (/* binding */ pickTemplateIndex),
 /* harmony export */   renderParkedReply: () => (/* binding */ renderParkedReply),
 /* harmony export */   renderParkedReplyDetailed: () => (/* binding */ renderParkedReplyDetailed),
-/* harmony export */   renderSpintax: () => (/* binding */ renderSpintax)
+/* harmony export */   renderSpintax: () => (/* binding */ renderSpintax),
+/* harmony export */   renderSwapNotice: () => (/* binding */ renderSwapNotice)
 /* harmony export */ });
 /**
  * Parked reply copy (design §6.4, D1 / review S7): the promote scraper's three templates, used by both apps.
@@ -53219,6 +53237,15 @@ function renderSpintax(template, handle, random) {
 function renderParkedReplyDetailed(handle, random) {
     const templateId = pickTemplateIndex(random());
     return { text: renderSpintax(PARKED_REPLY_TEMPLATES[templateId], handle, random), templateId };
+}
+/**
+ * The swap notice: the "Msg me here" layout with the client's permanent link instead of t.me/<handle> (the link
+ * redirects to the current account). The same random draws, in the same order, as renderParkedReplyDetailed.
+ */
+function renderSwapNotice(link, random) {
+    random(); // the template draw: one layout for the notice
+    const templateId = 1;
+    return { text: renderSpintax(PARKED_REPLY_TEMPLATES[templateId].replace('https://t.me/{USERNAME}', link), '', random), templateId };
 }
 function renderParkedReply(handle, random) {
     return renderParkedReplyDetailed(handle, random).text;
@@ -53460,7 +53487,8 @@ async function replyTo(ctx, chat, route) {
             throw error;
         return undefined;
     })) ?? chat.id;
-    return claimAndSend(ctx, chatKey(ctx, chat, inboundAt), entity, copy, row, main, inboundAt);
+    const step = await claimAndSend(ctx, chatKey(ctx, chat, inboundAt), entity, copy, row, main, inboundAt);
+    return step === 'refused' ? 'next' : step; // only a notice is ever 'refused'
 }
 /**
  * Gates, claim, send and after-send writes of a reply (inboundAt = its inbound) or a swap notice (kind 'notice', inboundAt
@@ -53481,17 +53509,16 @@ async function claimAndSend(ctx, key, entity, copy, row, main, inboundAt) {
     try {
         // The watcher may have tripped during the claim round trip: never send then (the claim stays; at-most-once).
         ctx.guard?.assertLive();
-        sent = await rpc(ctx, client.sendMessage(entity, { message: text, linkPreview: true }), 'sendMessage');
+        sent = await rpc(ctx, client.sendMessage(entity, { message: text, linkPreview: key.kind !== 'notice' }), 'sendMessage');
     }
     catch (error) {
         const cls = (0,_errors_error_policy__WEBPACK_IMPORTED_MODULE_2__.classifyParkedError)(error);
         if (key.kind === 'notice' && cls.kind === 'peer_flood') {
-            // A notice is optional: PEER_FLOOD on it ends only the notices (no stop, no 7-day hold); the record stays failed.
+            // A notice is optional and the refusal looks per chat: that person stays failed (one attempt), the loop goes
+            // on. No stop, no 7-day hold.
             await io(ctx, deps.stores.chats.markFailed(key.episodeId, key.chatId, 'PEER_FLOOD'), 'markFailed');
-            deps.logger.warn(`[parked] PEER_FLOOD on a swap notice from ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_11__.maskMobile)(ep.mobile)}; no more notices this switch`);
             result.failedChats += 1;
-            result.noticesDone = true;
-            return 'next';
+            return 'refused';
         }
         if (cls.kind === 'flood' || cls.kind === 'peer_flood' || cls.kind === 'rpc_denied') {
             // The server (or our own allowlist) refused the send before acting: the chat may be claimed again.
@@ -53844,9 +53871,11 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   readMain: () => (/* binding */ readMain),
 /* harmony export */   renderCopy: () => (/* binding */ renderCopy)
 /* harmony export */ });
-/* harmony import */ var _reply_copy_guard__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../reply/copy-guard */ "../../packages/tg-parked/src/reply/copy-guard.ts");
-/* harmony import */ var _reply_templates__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../reply/templates */ "../../packages/tg-parked/src/reply/templates.ts");
-/* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
+/* harmony import */ var _constants__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../constants */ "../../packages/tg-parked/src/constants.ts");
+/* harmony import */ var _reply_copy_guard__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../reply/copy-guard */ "../../packages/tg-parked/src/reply/copy-guard.ts");
+/* harmony import */ var _reply_templates__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../reply/templates */ "../../packages/tg-parked/src/reply/templates.ts");
+/* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
+
 
 
 
@@ -53854,14 +53883,15 @@ __webpack_require__.r(__webpack_exports__);
 async function readMain(ctx, io) {
     const { adapter, rejectHandle } = ctx.deps;
     const main = adapter.mainAccount ? await io(ctx, adapter.mainAccount(), 'mainAccount') : { handle: await io(ctx, adapter.mainHandle(), 'mainHandle'), mobile: null };
-    return (0,_reply_copy_guard__WEBPACK_IMPORTED_MODULE_0__.isValidHandle)(main.handle) && rejectHandle?.(main.handle) !== true ? { handle: main.handle, mobile: main.mobile } : null;
+    return (0,_reply_copy_guard__WEBPACK_IMPORTED_MODULE_1__.isValidHandle)(main.handle) && rejectHandle?.(main.handle) !== true ? { handle: main.handle, mobile: main.mobile } : null;
 }
-/** The routing text for the handle, or null (logged) when it fails the copy guard. */
+/** The reply text (t.me/<handle>) or the swap notice text (the client's permanent link), or null (logged) when it fails its copy guard. */
 function renderCopy(ctx, handle, what) {
-    const copy = (0,_reply_templates__WEBPACK_IMPORTED_MODULE_1__.renderParkedReplyDetailed)(handle, ctx.deps.random);
-    if ((0,_reply_copy_guard__WEBPACK_IMPORTED_MODULE_0__.isPlainCopy)(copy.text))
+    const notice = what === 'swap notice';
+    const copy = notice ? (0,_reply_templates__WEBPACK_IMPORTED_MODULE_2__.renderSwapNotice)(`${_constants__WEBPACK_IMPORTED_MODULE_0__.NOTICE_LINK_BASE}${ctx.ep.clientId}`, ctx.deps.random) : (0,_reply_templates__WEBPACK_IMPORTED_MODULE_2__.renderParkedReplyDetailed)(handle, ctx.deps.random);
+    if (notice ? (0,_reply_copy_guard__WEBPACK_IMPORTED_MODULE_1__.isNoticeCopy)(copy.text) : (0,_reply_copy_guard__WEBPACK_IMPORTED_MODULE_1__.isPlainCopy)(copy.text))
         return copy;
-    ctx.deps.logger.error(`[parked] ${what} text failed the copy guard; not sent (${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_2__.maskMobile)(ctx.ep.mobile)})`);
+    ctx.deps.logger.error(`[parked] ${what} text failed the copy guard; not sent (${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(ctx.ep.mobile)})`);
     return null;
 }
 
@@ -55061,12 +55091,14 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   sendSwapNotices: () => (/* binding */ sendSwapNotices)
 /* harmony export */ });
-/* harmony import */ var _reply_pacing__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../reply/pacing */ "../../packages/tg-parked/src/reply/pacing.ts");
-/* harmony import */ var _reply_reply_policy__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../reply/reply-policy */ "../../packages/tg-parked/src/reply/reply-policy.ts");
-/* harmony import */ var _metrics_pass_log__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../metrics/pass-log */ "../../packages/tg-parked/src/metrics/pass-log.ts");
-/* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
-/* harmony import */ var _main_copy__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ./main-copy */ "../../packages/tg-parked/src/run/main-copy.ts");
-/* harmony import */ var _pass_context__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ./pass-context */ "../../packages/tg-parked/src/run/pass-context.ts");
+/* harmony import */ var _constants__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../constants */ "../../packages/tg-parked/src/constants.ts");
+/* harmony import */ var _reply_pacing__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../reply/pacing */ "../../packages/tg-parked/src/reply/pacing.ts");
+/* harmony import */ var _reply_reply_policy__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../reply/reply-policy */ "../../packages/tg-parked/src/reply/reply-policy.ts");
+/* harmony import */ var _metrics_pass_log__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ../metrics/pass-log */ "../../packages/tg-parked/src/metrics/pass-log.ts");
+/* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
+/* harmony import */ var _main_copy__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ./main-copy */ "../../packages/tg-parked/src/run/main-copy.ts");
+/* harmony import */ var _pass_context__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ./pass-context */ "../../packages/tg-parked/src/run/pass-context.ts");
+
 
 
 
@@ -55086,9 +55118,9 @@ async function sendSwapNotices(ctx, helpers) {
     catch (error) {
         // A database error must not end the replies' pass: it ends only this pass's notices. Telegram, auth, session and
         // lease errors still stop the pass. A claim made before the error stays, so nobody is sent twice.
-        if (ctx.guard?.tripped || !(0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.isStoreError)(error))
+        if (ctx.guard?.tripped || !(0,_pass_context__WEBPACK_IMPORTED_MODULE_6__.isStoreError)(error))
             throw error;
-        ctx.deps.logger.warn(`[parked] swap notices ended for this pass (${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(ctx.ep.mobile)}): ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_5__.describeError)(error)}`);
+        ctx.deps.logger.warn(`[parked] swap notices ended for this pass (${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_4__.maskMobile)(ctx.ep.mobile)}): ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_6__.describeError)(error)}`);
         return null;
     }
 }
@@ -55103,17 +55135,19 @@ async function noticeLoop(ctx, { claimAndSend, guarded, io, rpc }) {
     const n = { sent: 0, failed: 0, notInDialogs: 0 };
     let end = null;
     let i = 0;
+    let refused = 0; // PEER_FLOOD refusals: this pass, and in a row
+    let inRow = 0;
     if (todo.length > 0) {
-        const main = await (0,_main_copy__WEBPACK_IMPORTED_MODULE_4__.readMain)(ctx, io);
+        const main = await (0,_main_copy__WEBPACK_IMPORTED_MODULE_5__.readMain)(ctx, io);
         if (!main) {
-            deps.logger.warn(`[parked] no valid main handle for ${ep.clientId}; no swap notice from ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(ep.mobile)}`);
+            deps.logger.warn(`[parked] no valid main handle for ${ep.clientId}; no swap notice from ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_4__.maskMobile)(ep.mobile)}`);
             return null;
         }
         const rows = await io(ctx, chats.readUserDataCounts(ep.persona, todo), 'readUserDataCounts');
         for (; i < todo.length; i += 1) {
-            const gap = ctx.sentThisPass > 0 ? (0,_reply_pacing__WEBPACK_IMPORTED_MODULE_0__.sendGapMs)(deps.random(), ctx.limited) : 0;
-            // The pass cap (replies went first) and the time left: the gap plus room for the send's own RPCs.
-            if (ctx.sentThisPass >= ctx.caps.perPass || ctx.deadlineAt - deps.now() < gap + 2 * deps.limits.rpcDeadlineMs)
+            const gap = ctx.sentThisPass + refused > 0 ? (0,_reply_pacing__WEBPACK_IMPORTED_MODULE_1__.sendGapMs)(deps.random(), ctx.limited) : 0;
+            // The pass cap counts every send tried (replies went first); the time left keeps the gap plus the send's RPCs.
+            if (ctx.sentThisPass + refused >= ctx.caps.perPass || ctx.deadlineAt - deps.now() < gap + 2 * deps.limits.rpcDeadlineMs)
                 break;
             const chatId = todo[i];
             const entity = await rpc(ctx, ctx.dialogs.getEntity(chatId), 'getEntity').catch((error) => {
@@ -55126,9 +55160,9 @@ async function noticeLoop(ctx, { claimAndSend, guarded, io, rpc }) {
                 continue;
             }
             const row = rows.get(chatId);
-            if ((0,_reply_reply_policy__WEBPACK_IMPORTED_MODULE_1__.userDataSkip)(row, deps.now()))
+            if ((0,_reply_reply_policy__WEBPACK_IMPORTED_MODULE_2__.userDataSkip)(row, deps.now()))
                 continue;
-            const copy = (0,_main_copy__WEBPACK_IMPORTED_MODULE_4__.renderCopy)(ctx, main.handle, 'swap notice');
+            const copy = (0,_main_copy__WEBPACK_IMPORTED_MODULE_5__.renderCopy)(ctx, main.handle, 'swap notice');
             if (!copy)
                 break;
             if (gap > 0)
@@ -55136,23 +55170,32 @@ async function noticeLoop(ctx, { claimAndSend, guarded, io, rpc }) {
             const key = { episodeId: ep._id, app: ep.app, mobile: ep.mobile, clientId: ep.clientId, persona: ep.persona, chatId, lastMessageId: 0, lastInboundAt: 0, kind: 'notice' };
             const failedBefore = result.failedChats;
             const step = await claimAndSend(ctx, key, entity, copy, row, main, null);
-            if (step === 'sent')
+            if (step === 'sent') {
                 n.sent += 1;
-            else if (step !== 'next') {
+                inRow = 0;
+                continue;
+            }
+            if (step === 'refused') {
+                n.failed += 1;
+                refused += 1;
+                inRow += 1;
+                if (inRow >= _constants__WEBPACK_IMPORTED_MODULE_0__.NOTICE_REFUSALS_MAX) {
+                    i += 1;
+                    break;
+                } // the people left go at the next normal pass
+                continue;
+            }
+            if (step !== 'next') {
                 end = step;
                 break;
             }
-            else if (result.failedChats > failedBefore)
+            if (result.failedChats > failedBefore)
                 n.failed += 1;
-            if (result.noticesDone) {
-                i += 1;
-                break;
-            } // PEER_FLOOD on this notice
         }
     }
-    if (i >= todo.length && !end)
+    if (i >= todo.length && !end && inRow < _constants__WEBPACK_IMPORTED_MODULE_0__.NOTICE_REFUSALS_MAX)
         result.noticesDone = true;
-    deps.logger.info(`[parked] swap notices app=${ep.app} ep=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_2__.episodeHash)(ep._id)} audience=${paid.length} before=${paid.length - todo.length} sent=${n.sent} failed=${n.failed} notInDialogs=${n.notInDialogs} left=${todo.length - i}${result.noticesDone ? ' done' : ''}`);
+    deps.logger.info(`[parked] swap notices app=${ep.app} ep=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_3__.episodeHash)(ep._id)} audience=${paid.length} before=${paid.length - todo.length} sent=${n.sent} failed=${n.failed} notInDialogs=${n.notInDialogs} left=${todo.length - i}${result.noticesDone ? ' done' : ''}`);
     return end;
 }
 
@@ -66972,8 +67015,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "db76aa982a653abc343eef257c391bfb2e5e4c1e" : 0;
-    const builtAt =  true ? "2026-12-25T15:44:03.966Z" : 0;
+    const sha =  true ? "caf83ebda94507b43272f439ce85d0adda393efc" : 0;
+    const builtAt =  true ? "2026-12-25T16:47:20.147Z" : 0;
     return { sha, builtAt };
 }
 
