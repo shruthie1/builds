@@ -29103,6 +29103,7 @@ const CONFIG = {
 const SPAM_FREE_FRESH_MS = 6 * 60 * 60 * 1000;
 const CUTOVER_BACKUP_OPTS = { attempts: 1, timeoutMs: 30_000 };
 const MAX_SETUP_PROBES = 3;
+const OLD_MAIN_HIDE_TIMEOUT_MS = 45_000;
 const MAX_SETUP_BACKUP_CHECKS = 10;
 const SETUP_PROBE_TIME_BUDGET_MS = 45_000;
 const MIN_SETUP_PROBE_MS = 8_000;
@@ -30134,6 +30135,7 @@ let ClientService = ClientService_1 = class ClientService {
             this.logger.debug(`[${clientId}] Marked replacement buffer doc as the sole active/in-use primary`, { newMobile: (0, monitor_util_1.maskMobile)(newMobile) });
             this.logger.debug(`[${clientId}] Skipping delayed profile refresh — tg-aut handles on startup`);
             await this.prepareNewMainForLive(clientId, newMobile);
+            const hidByTgAut = formalities && await this.oldMainHidItself(existingClient, existingMobile);
             try {
                 if (existingClient.deployKey) {
                     this.logger.info(`[${clientId}] Triggering deploy restart after cutover`, { deployKeyPresent: true });
@@ -30152,7 +30154,7 @@ let ClientService = ClientService_1 = class ClientService {
                 formalities,
                 days,
             });
-            await this.handleReplacedClient(existingClient, existingMobile, formalities, returnOldToPool, days, reason, {
+            await this.handleReplacedClient(existingClient, existingMobile, formalities && !hidByTgAut, returnOldToPool, days, reason, {
                 swappedAt: committedClient?.swappedAt ? new Date(committedClient.swappedAt) : null,
                 persona: existingClient.dbcoll || '',
             });
@@ -30179,6 +30181,14 @@ let ClientService = ClientService_1 = class ClientService {
             this.telegramService.clearActiveClientSetup(newMobile);
             this.logger.debug(`[${clientId}] Cleared active setup state`, { newMobile: (0, monitor_util_1.maskMobile)(newMobile) });
         }
+    }
+    async oldMainHidItself(client, oldMobile) {
+        const response = await (0, fetchWithTimeout_1.fetchWithTimeout)(`${client.repl}/privacy/hide`, {
+            method: 'POST', data: { mobile: oldMobile }, timeout: OLD_MAIN_HIDE_TIMEOUT_MS, validateStatus: () => true,
+        }, 0);
+        const hidden = response?.data?.hidden === true;
+        this.logger.info(`[${client.clientId}] Old-main self hide mobile=${(0, monitor_util_1.maskMobile)(oldMobile)}: ${hidden ? 'hidden by tg-aut' : `path=users-session (status ${response?.status ?? 'none'})`}`);
+        return hidden;
     }
     async prepareNewMainForLive(clientId, newMobile) {
         try {
