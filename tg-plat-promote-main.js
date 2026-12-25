@@ -38049,7 +38049,7 @@ function tuningFields(doc) {
     if (!doc || typeof doc !== 'object' || Array.isArray(doc))
         return null;
     const d = doc;
-    return { windowHours: d.windowHours, maxAgeHours: d.maxAgeHours, connectsPerDay: d.connectsPerDay, ...(d.swapNotice !== undefined ? { swapNotice: d.swapNotice } : {}) };
+    return { windowHours: d.windowHours, maxAgeHours: d.maxAgeHours, connectsPerDay: d.connectsPerDay };
 }
 class ParkedControlRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_0__.BaseRepository {
     constructor() {
@@ -45325,7 +45325,6 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   sendGapMs: () => (/* reexport safe */ _reply_pacing__WEBPACK_IMPORTED_MODULE_11__.sendGapMs),
 /* harmony export */   skipBuckets: () => (/* reexport safe */ _metrics_pass_log__WEBPACK_IMPORTED_MODULE_21__.skipBuckets),
 /* harmony export */   storeCall: () => (/* reexport safe */ _run_pass_context__WEBPACK_IMPORTED_MODULE_15__.storeCall),
-/* harmony export */   swapNoticeSinceMs: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_23__.swapNoticeSinceMs),
 /* harmony export */   transientExtraMs: () => (/* reexport safe */ _errors_error_policy__WEBPACK_IMPORTED_MODULE_5__.transientExtraMs),
 /* harmony export */   userDataMs: () => (/* reexport safe */ _reply_reply_policy__WEBPACK_IMPORTED_MODULE_14__.userDataMs),
 /* harmony export */   userDataSkip: () => (/* reexport safe */ _reply_reply_policy__WEBPACK_IMPORTED_MODULE_14__.userDataSkip),
@@ -47677,8 +47676,8 @@ __webpack_require__.r(__webpack_exports__);
  * none of the reply day / episode caps, and it stops while time is left in the pass (a normal end, never 'deadline').
  * One attempt per person per switch: any record of this episode (a parked reply, an earlier notice, a failure) ends it.
  * Only chats in this account's loaded dialogs (never first contact). PEER_FLOOD on a notice ends the notices of this
- * switch and the pass; the episode and its replies go on (chat-loop claimAndSend). On per client: parkedControl
- * `swapNotice` = the time it went on; only swaps from then on.
+ * switch and the pass; the episode and its replies go on (chat-loop claimAndSend). On for every tg-aut parked episode
+ * (owner 2026-12-25: "default must be on, no flag"); stopped with the parked responder (parkedControl enabled).
  */
 async function sendSwapNotices(ctx, helpers) {
     try {
@@ -47695,8 +47694,7 @@ async function sendSwapNotices(ctx, helpers) {
 }
 async function noticeLoop(ctx, { checkpoint, claimAndSend, guarded, io, rpc }) {
     const { deps, ep, result } = ctx;
-    const since = deps.limits.swapNoticeSinceMs;
-    if (since === undefined || ep.parkedAt.getTime() < since || ep.noticesDone === true || !deps.adapter.paidChats)
+    if (ep.noticesDone === true || !deps.adapter.paidChats)
         return null;
     const chats = deps.stores.chats;
     const paid = await io(ctx, deps.adapter.paidChats(ep, deps.now()), 'paidChats');
@@ -47780,8 +47778,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   createTuningResolver: () => (/* binding */ createTuningResolver),
 /* harmony export */   formatHours: () => (/* binding */ formatHours),
 /* harmony export */   formatTuning: () => (/* binding */ formatTuning),
-/* harmony export */   resolveParkedTuning: () => (/* binding */ resolveParkedTuning),
-/* harmony export */   swapNoticeSinceMs: () => (/* binding */ swapNoticeSinceMs)
+/* harmony export */   resolveParkedTuning: () => (/* binding */ resolveParkedTuning)
 /* harmony export */ });
 /* harmony import */ var _constants__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../constants */ "../../packages/tg-parked/src/constants.ts");
 
@@ -47862,15 +47859,6 @@ function resolveParkedTuning(app, clientId, defaults, src, warn) {
         : clamp(defaults.connectsPerDay, B.connectsPerDay.min, B.connectsPerDay.max, 'default.connectsPerDay', warn, String);
     return { windowMs, maxAgeMs, connectsPerDay };
 }
-/**
- * tg-aut swap contact notice switch: the first set value of overrides[clientId], then of the app doc. A date (the time
- * the switch went on) = on for swaps at or after it; anything else (false, true, junk) = off. Returns ms or undefined.
- */
-function swapNoticeSinceMs(src) {
-    const v = src?.client?.swapNotice ?? src?.app?.swapNotice;
-    const ms = v instanceof Date ? v.getTime() : typeof v === 'string' ? Date.parse(v) : NaN;
-    return Number.isFinite(ms) ? ms : undefined;
-}
 /** The pass-log suffix: `win=24h maxAge=72h cap=4`. */
 function formatTuning(t) {
     return `win=${formatHours(t.windowMs)} maxAge=${formatHours(t.maxAgeMs)} cap=${t.connectsPerDay}`;
@@ -47903,7 +47891,7 @@ function createTuningResolver() {
             const defaults = { windowMs: limits.windowMs, maxAgeMs: limits.maxAgeMs ?? _constants__WEBPACK_IMPORTED_MODULE_0__.PARK_MAX_AGE_MS[adapter.app], connectsPerDay: limits.connectsPerDay };
             const t = resolveParkedTuning(adapter.app, adapter.clientId, defaults, state.tuning, warn);
             last = t;
-            return { tuning: t, deps: { ...deps, limits: { ...limits, windowMs: t.windowMs, connectsPerDay: t.connectsPerDay, maxAgeMs: t.maxAgeMs, swapNoticeSinceMs: swapNoticeSinceMs(state.tuning) } } };
+            return { tuning: t, deps: { ...deps, limits: { ...limits, windowMs: t.windowMs, connectsPerDay: t.connectsPerDay, maxAgeMs: t.maxAgeMs } } };
         },
         current: () => last,
         enabled: () => enabled,
@@ -56044,8 +56032,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "057c040ac9f0f61e858069ecdf3c9a752ff49fe8" : 0;
-    const builtAt =  true ? "2026-12-25T12:46:16.989Z" : 0;
+    const sha =  true ? "83904a1b3fe3d9f6eaeeffc8e7f2203106da40a4" : 0;
+    const builtAt =  true ? "2026-12-25T13:06:35.842Z" : 0;
     return { sha, builtAt };
 }
 
