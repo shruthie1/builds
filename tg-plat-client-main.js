@@ -53516,7 +53516,7 @@ async function claimAndSend(ctx, key, entity, copy, row, main, inboundAt) {
     try {
         // The watcher may have tripped during the claim round trip: never send then (the claim stays; at-most-once).
         ctx.guard?.assertLive();
-        sent = await rpc(ctx, client.sendMessage(entity, { message: text, linkPreview: key.kind !== 'notice' }), 'sendMessage');
+        sent = await rpc(ctx, client.sendMessage(entity, { message: text, linkPreview: true }), 'sendMessage');
     }
     catch (error) {
         const cls = (0,_errors_error_policy__WEBPACK_IMPORTED_MODULE_2__.classifyParkedError)(error);
@@ -67222,8 +67222,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "17c118c16e4c554e5522c111f1d45f6929ebe00d" : 0;
-    const builtAt =  true ? "2026-12-25T17:59:31.326Z" : 0;
+    const sha =  true ? "917af78c9d893a31312a9d29bb4e0b0dd7c2cce1" : 0;
+    const builtAt =  true ? "2026-12-25T18:15:07.509Z" : 0;
     return { sha, builtAt };
 }
 
