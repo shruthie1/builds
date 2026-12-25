@@ -24771,7 +24771,6 @@ let BufferClientService = BufferClientService_1 = class BufferClientService exte
     async updateInfo() {
         const primaryClientMobiles = await this.getPrimaryClientMobiles();
         await this.runPeriodicHealthChecks(primaryClientMobiles, base_client_service_1.BUFFER_RECONNECT_RUN);
-        await this.repairInUseMainBackups();
     }
     async joinchannelForBufferClients(skipExisting = true, clientId) {
         return this.runJoinSweep(skipExisting, clientId);
@@ -56255,6 +56254,7 @@ const account_role_events_1 = __webpack_require__(/*! ../clients/account-role-ev
 const account_facet_read_1 = __webpack_require__(/*! ./account-facet-read */ "./src/components/shared/account-facet-read.ts");
 const account_health_1 = __webpack_require__(/*! ./account-health */ "./src/components/shared/account-health.ts");
 const pool_session_in_use_1 = __webpack_require__(/*! ./pool-session-in-use */ "./src/components/shared/pool-session-in-use.ts");
+const withTimeout_1 = __webpack_require__(/*! ../../utils/withTimeout */ "./src/utils/withTimeout.ts");
 const pool_authorizations_1 = __webpack_require__(/*! ./pool-authorizations */ "./src/components/shared/pool-authorizations.ts");
 const client_channel_create_1 = __webpack_require__(/*! ../client-channels/client-channel-create */ "./src/components/client-channels/client-channel-create.ts");
 const channel_owner_guard_1 = __webpack_require__(/*! ../client-channels/channel-owner-guard */ "./src/components/client-channels/channel-owner-guard.ts");
@@ -56283,6 +56283,7 @@ function rotateAfterCursor(docs, cursor) {
     return start > 0 ? [...ordered.slice(start), ...ordered.slice(0, start)] : ordered;
 }
 exports.HEAL_DEFAULT_LIMIT = 50;
+const LOGIN_LIST_TIMEOUT_MS = 10_000;
 exports.RECONNECT_DUE_MS = 6 * 24 * 60 * 60 * 1000;
 exports.RECONNECT_MAX_PER_RUN = 7;
 function reconnectQuota(population, due, cap = exports.RECONNECT_MAX_PER_RUN, windowHours = 1) {
@@ -56506,7 +56507,6 @@ class BaseClientService {
         this.BACKUP_RECREATE_DELAY_MS = 30_000;
         this.unverifiedLeaseTeardowns = new WeakSet();
         this.KNOWN_2FA_PASSWORD = 'Ajtdmwajt1@';
-        this.MAIN_BACKUP_REPAIR_LIMIT = 5;
         this.logger = new logger_1.Logger(loggerName);
     }
     async findOneAndUpdateCapturingBefore(model, filter, updateData, onBeforeStatus) {
@@ -58141,18 +58141,6 @@ class BaseClientService {
         }
         catch (error) {
             this.logger.warn(`users-session kind=backup_retry_needed mobile=${(0, monitor_util_1.maskMobile)(mobile)} reason=error: ${(0, parseError_1.parseError)(error, `backupEnsure:${(0, monitor_util_1.maskMobile)(mobile)}`, false).message.split('\n')[0].slice(0, 120)}`);
-        }
-    }
-    async touchBackupKey(mobile, session) {
-        const client = await this.createVerifiedSessionClient(mobile, session);
-        try {
-            return !!client;
-        }
-        finally {
-            try {
-                await client?.destroy();
-            }
-            catch { }
         }
     }
     scheduleBackupRecreate(mobile, failedSession, poolSession) {
@@ -60135,14 +60123,28 @@ class BaseClientService {
         }
         const pool = poolSession.trim();
         const live = users.filter((u) => u?.expired !== true);
-        if (live.some((u) => u.session?.trim() && !(0, session_retire_guard_1.sameSessionKey)(u.session, pool)))
-            return 'none_needed';
-        const row = live[0] ?? users[0];
-        if (opts.budget) {
-            if (opts.budget.left <= 0)
+        const distinct = live.filter((u) => u.session?.trim() && !(0, session_retire_guard_1.sameSessionKey)(u.session, pool));
+        let row;
+        if (distinct.length) {
+            if (!(await this.onlyPoolLoginListed(client)))
+                return 'none_needed';
+            if (opts.budget && opts.budget.left <= 0)
                 return 'deferred';
-            opts.budget.left--;
+            this.logger.warn(`users-session kind=backup_dead mobile=${(0, monitor_util_1.maskMobile)(mobile)} rows=${distinct.length}: not in the pool's login list`);
+            for (const u of distinct) {
+                const expired = await this.usersService.expireSessionRow(mobile, u.session, 'Backup login missing from pool authorizations');
+                if (!expired)
+                    return 'write_failed';
+            }
+            row = { ...distinct[0], expired: true };
         }
+        else {
+            row = live[0] ?? users[0];
+            if (opts.budget && opts.budget.left <= 0)
+                return 'deferred';
+        }
+        if (opts.budget)
+            opts.budget.left--;
         const fresh = await this.createDistinctSessionString(mobile, [pool, row.session], opts.attempts ?? 2, 'heal_backup', client, opts.timeoutMs);
         if (!fresh)
             return 'create_failed';
@@ -60153,10 +60155,20 @@ class BaseClientService {
             this.logger.log(`users-session kind=backup_repaired mobile=${(0, monitor_util_1.maskMobile)(mobile)}`);
         return written ? 'repaired' : 'write_failed';
     }
+    async onlyPoolLoginListed(client) {
+        try {
+            const res = await (0, withTimeout_1.withTimeout)(() => client.invoke(new telegram_1.Api.account.GetAuthorizations()), { timeout: LOGIN_LIST_TIMEOUT_MS, errorMessage: 'login list timeout' });
+            const list = res?.authorizations;
+            return Array.isArray(list) && list.length === 1 && list[0]?.current === true;
+        }
+        catch {
+            return false;
+        }
+    }
     async repairBackupForMobile(mobile, opts = {}) {
         const out = { mobile: (0, monitor_util_1.maskMobile)(mobile), result: 'skipped' };
         const doc = await this.findOne(mobile, false);
-        if (!doc?.session?.trim() || doc.status !== 'active' || (doc.inUse === true && !opts.allowInUse))
+        if (!doc?.session?.trim() || doc.status !== 'active' || doc.inUse === true)
             return { ...out, detail: 'not an active, idle pool row' };
         const parked = await this.parkedSessionVerdict(mobile);
         if (parked.busy)
@@ -60216,42 +60228,6 @@ class BaseClientService {
             await this.destroyVerified(fresh);
             await this.endPoolLease(lease.lease, await this.destroyVerified(pool), mobile);
         }
-    }
-    async repairInUseMainBackups(limit = this.MAIN_BACKUP_REPAIR_LIMIT) {
-        const out = { checked: 0, attempted: 0, repaired: 0 };
-        try {
-            const docs = await this.model.find({ status: 'active', inUse: true }).select('mobile session').lean().exec();
-            const queue = rotateAfterCursor(docs ?? [], this.mainBackupCursor);
-            let lastAttempted;
-            let capped = false;
-            for (const doc of queue) {
-                if (out.attempted >= limit) {
-                    capped = true;
-                    break;
-                }
-                const mobile = doc.mobile;
-                const pool = typeof doc.session === 'string' ? doc.session.trim() : '';
-                if (typeof mobile !== 'string' || !pool)
-                    continue;
-                out.checked++;
-                const users = ((await this.usersService.findByMobileAnyStatus(mobile)) ?? []);
-                if (users.some((u) => u?.expired !== true && u.session?.trim() && !(0, session_retire_guard_1.sameSessionKey)(u.session, pool)))
-                    continue;
-                const r = await this.repairBackupForMobile(mobile, { allowInUse: true });
-                if (r.result !== 'skipped') {
-                    out.attempted++;
-                    lastAttempted = mobile;
-                }
-                if (r.result === 'repaired')
-                    out.repaired++;
-                this.logger.log(`users-session kind=main_backup_retry mobile=${(0, monitor_util_1.maskMobile)(mobile)} result=${r.result}${r.detail ? ` detail=${String(r.detail).split('\n')[0].slice(0, 120)}` : ''}`);
-            }
-            this.mainBackupCursor = capped ? lastAttempted ?? this.mainBackupCursor : undefined;
-        }
-        catch (error) {
-            this.logger.warn(`users-session kind=main_backup_retry_error error=${(0, parseError_1.parseError)(error, 'repairInUseMainBackups', false).message.split('\n')[0].slice(0, 160)}`);
-        }
-        return out;
     }
     async healDeadSessions(opts = {}) {
         const limit = Math.max(0, Math.floor(opts.limit ?? exports.HEAL_DEFAULT_LIMIT));
@@ -68867,13 +68843,15 @@ let UsersService = UsersService_1 = class UsersService {
         const ids = docs
             .filter((d) => (0, session_retire_guard_1.sameSessionKey)(d.session, session))
             .map((d) => d._id);
+        let expired = 0;
         if (ids.length) {
-            await this.userModel
+            const res = await this.userModel
                 .updateMany({ _id: { $in: ids }, expired: { $ne: true } }, { $set: this.buildFirstExpirySet(reason) })
                 .exec();
+            expired = Number(res?.modifiedCount ?? 0);
         }
-        this.logger.warn(`users-session kind=row_expired mobile=${(0, monitor_util_1.maskMobile)(canonicalMobile)} expired=${ids.length} of=${docs.length} reason=${reason.split('\n')[0].slice(0, 120)}`);
-        return ids.length;
+        this.logger.warn(`users-session kind=row_expired mobile=${(0, monitor_util_1.maskMobile)(canonicalMobile)} expired=${expired} of=${docs.length} reason=${reason.split('\n')[0].slice(0, 120)}`);
+        return expired;
     }
     retireEvidence(mobile, evidence, reason) {
         return (0, session_retire_guard_1.retireEvidenceFor)(mobile, evidence, reason);
