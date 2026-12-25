@@ -46063,7 +46063,8 @@ async function replyTo(ctx, chat, route) {
     const decision = (0,_reply_reply_policy__WEBPACK_IMPORTED_MODULE_5__.decideReply)(route, inboundAt, { thisPass: ctx.sentThisPass, today: ctx.sentToday, thisEpisode: ep.repliesTotal + result.replied }, ctx.caps);
     if (decision.kind === 'skip') {
         await skip(ctx, chat, decision.reason, inboundAt);
-        return (0,_reply_reply_policy__WEBPACK_IMPORTED_MODULE_5__.endsChatLoop)(decision.reason) ? 'stop_loop' : 'next';
+        // A reply cap ends the replies only: notices use none of them (and check the pass cap themselves).
+        return (0,_reply_reply_policy__WEBPACK_IMPORTED_MODULE_5__.endsChatLoop)(decision.reason) ? 'replies_done' : 'next';
     }
     const main = await (0,_main_copy__WEBPACK_IMPORTED_MODULE_10__.readMain)(ctx, io);
     if (!main) {
@@ -46191,9 +46192,9 @@ async function runChatLoop(deps, input) {
         return null;
     if (end)
         return end;
-    return (0,_swap_notice__WEBPACK_IMPORTED_MODULE_9__.sendSwapNotices)(ctx, { checkpoint, claimAndSend, guarded, io, rpc });
+    return (0,_swap_notice__WEBPACK_IMPORTED_MODULE_9__.sendSwapNotices)(ctx, { claimAndSend, guarded, io, rpc });
 }
-/** The replies to unread inbounds of one pass. 'stop_loop' = an account cap or no handle ended them (no swap notice). */
+/** The replies to unread inbounds of one pass. 'stop_loop' = no handle or a bad copy ended them (no swap notice). */
 async function replyToUnread(ctx) {
     const { deps, ep, result } = ctx;
     const chats = ctx.dialogs.unreadPersonal();
@@ -46222,6 +46223,8 @@ async function replyToUnread(ctx) {
         const step = await replyTo(ctx, todo[i], routes.get(todo[i].id));
         if (step === 'stop_loop')
             return 'stop_loop';
+        if (step === 'replies_done')
+            return null;
         if (step === 'next')
             continue;
         if (step !== 'sent')
@@ -47710,7 +47713,7 @@ async function sendSwapNotices(ctx, helpers) {
         return null;
     }
 }
-async function noticeLoop(ctx, { checkpoint, claimAndSend, guarded, io, rpc }) {
+async function noticeLoop(ctx, { claimAndSend, guarded, io, rpc }) {
     const { deps, ep, result } = ctx;
     if (ep.noticesDone === true || !deps.adapter.paidChats)
         return null;
@@ -47732,9 +47735,6 @@ async function noticeLoop(ctx, { checkpoint, claimAndSend, guarded, io, rpc }) {
             const gap = ctx.sentThisPass > 0 ? (0,_reply_pacing__WEBPACK_IMPORTED_MODULE_0__.sendGapMs)(deps.random(), ctx.limited) : 0;
             // The pass cap (replies went first) and the time left: the gap plus room for the send's own RPCs.
             if (ctx.sentThisPass >= ctx.caps.perPass || ctx.deadlineAt - deps.now() < gap + 2 * deps.limits.rpcDeadlineMs)
-                break;
-            end = await checkpoint(ctx);
-            if (end)
                 break;
             const chatId = todo[i];
             const entity = await rpc(ctx, ctx.dialogs.getEntity(chatId), 'getEntity').catch((error) => {
@@ -56046,8 +56046,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "1f4eff66c8acfe6d804e6420964c6ef92764f761" : 0;
-    const builtAt =  true ? "2026-12-25T13:42:56.943Z" : 0;
+    const sha =  true ? "db76aa982a653abc343eef257c391bfb2e5e4c1e" : 0;
+    const builtAt =  true ? "2026-12-25T15:44:03.630Z" : 0;
     return { sha, builtAt };
 }
 
