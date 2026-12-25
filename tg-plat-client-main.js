@@ -19259,7 +19259,7 @@ class BasePromotionEngine {
             }
             // Re-check on the sanitized text: a dropped line can leave an odd `**` -> send plain instead.
             const reconciled = styled ? (0,_tg_core_utils_stylePromotionText__WEBPACK_IMPORTED_MODULE_4__.reconcilePromotionParseMode)(validatedOutgoing, styled.parseMode) : undefined;
-            const sentMessage = await (0,_tg_core_telegram_utils_sendMessageWithTimout__WEBPACK_IMPORTED_MODULE_5__.sendMessageWithTimeoutOrThrow)(this.client, entity, reconciled ? { message: reconciled.text, parseMode: reconciled.parseMode } : { message: validatedOutgoing });
+            const sentMessage = await (0,_tg_core_telegram_utils_sendMessageWithTimout__WEBPACK_IMPORTED_MODULE_5__.sendMessageWithTimeoutOrThrow)(this.client, entity, (0,_tg_core_utils_stylePromotionText__WEBPACK_IMPORTED_MODULE_4__.promotionTextParams)(reconciled, validatedOutgoing));
             return { message: sentMessage, checkableByChannelId: true };
         }
         catch (error) {
@@ -28530,6 +28530,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   pickActiveChannelWrite: () => (/* reexport safe */ _types_activeChannel__WEBPACK_IMPORTED_MODULE_25__.pickActiveChannelWrite),
 /* harmony export */   probeDue: () => (/* reexport safe */ _account_health__WEBPACK_IMPORTED_MODULE_41__.probeDue),
 /* harmony export */   probeFloorAt: () => (/* reexport safe */ _account_health__WEBPACK_IMPORTED_MODULE_41__.probeFloorAt),
+/* harmony export */   promotionTextParams: () => (/* reexport safe */ _utils_stylePromotionText__WEBPACK_IMPORTED_MODULE_31__.promotionTextParams),
 /* harmony export */   quickGetEntity: () => (/* reexport safe */ _telegram_utils_getSafeEntity__WEBPACK_IMPORTED_MODULE_17__.quickGetEntity),
 /* harmony export */   readLatestSpamBotReply: () => (/* reexport safe */ _telegram_utils_spam_bot_probe__WEBPACK_IMPORTED_MODULE_35__.readLatestSpamBotReply),
 /* harmony export */   readPaceEnvMs: () => (/* reexport safe */ _account_health__WEBPACK_IMPORTED_MODULE_41__.readPaceEnvMs),
@@ -40420,6 +40421,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   escapePromotionMarkdown: () => (/* binding */ escapePromotionMarkdown),
 /* harmony export */   isPromoObfuscationEnabled: () => (/* binding */ isPromoObfuscationEnabled),
 /* harmony export */   needsPlainTextFallback: () => (/* binding */ needsPlainTextFallback),
+/* harmony export */   promotionTextParams: () => (/* binding */ promotionTextParams),
 /* harmony export */   reconcilePromotionParseMode: () => (/* binding */ reconcilePromotionParseMode),
 /* harmony export */   stylePromotionMessage: () => (/* binding */ stylePromotionMessage),
 /* harmony export */   stylePromotionText: () => (/* binding */ stylePromotionText)
@@ -40499,6 +40501,15 @@ function reconcilePromotionParseMode(text, parseMode) {
         return { text: stripBoldMarkers(text), parseMode: PROMOTION_PLAIN_PARSE_MODE };
     }
     return { text, parseMode };
+}
+/**
+ * Text send params for a channel, group or topic promotion: the reconciled styled text (or the plain
+ * text), with link previews off (owner 2026-12-25). Media and captions do not go through this.
+ */
+function promotionTextParams(reconciled, plainText) {
+    return reconciled
+        ? { message: reconciled.text, parseMode: reconciled.parseMode, linkPreview: false }
+        : { message: plainText, linkPreview: false };
 }
 /** A delimiter pair is real emphasis only when its content is non-empty and hugs the markers. */
 function isTightPair(text, openEnd, closeStart) {
@@ -67222,8 +67233,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "917af78c9d893a31312a9d29bb4e0b0dd7c2cce1" : 0;
-    const builtAt =  true ? "2026-12-25T18:15:07.509Z" : 0;
+    const sha =  true ? "4cd63814045288714dc732cc118a873c76f6b779" : 0;
+    const builtAt =  true ? "2026-12-25T18:32:21.103Z" : 0;
     return { sha, builtAt };
 }
 
@@ -77968,6 +77979,7 @@ async function handleGPayRequests(event, userDetails, text, broadcastName, chatI
             const gpayInfo = {
                 message: `<b>I Dont have GPay!!\n\nOnly "PhonePe / PayTm"/</b>Others!!\n\nTry these👇\n${_messages_payment_links__WEBPACK_IMPORTED_MODULE_23__.payLinks.gpay1}1 - Doubt (Try Once)\n${_messages_payment_links__WEBPACK_IMPORTED_MODULE_23__.payLinks.gpay2}2 - Doubt (Try Once)\n\n${_messages_payment_links__WEBPACK_IMPORTED_MODULE_23__.payLinks.paytm3} - Working\n${_messages_payment_links__WEBPACK_IMPORTED_MODULE_23__.payLinks.phonepe3} - Working`,
                 parseMode: "html",
+                linkPreview: false,
             };
             await (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_21__.floodSafe)(() => event.message.reply(gpayInfo), { chatId, label: 'existingUser.gpayInfo', intent: 'payment', record: eventRecord(event, userDetails, gpayInfo, true) });
             await (0,telegram_Helpers__WEBPACK_IMPORTED_MODULE_15__.sleep)(3000);
@@ -81122,7 +81134,9 @@ const trustReassuranceMsgs = [
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   PAYMENT_LINK_HOST: () => (/* binding */ PAYMENT_LINK_HOST),
 /* harmony export */   endpoint: () => (/* binding */ endpoint),
+/* harmony export */   firstLinkIsPayment: () => (/* binding */ firstLinkIsPayment),
 /* harmony export */   links2: () => (/* binding */ links2),
 /* harmony export */   payLinks: () => (/* binding */ payLinks)
 /* harmony export */ });
@@ -81132,21 +81146,37 @@ __webpack_require__.r(__webpack_exports__);
  */
 
 const endpoint = `mode=02&mam=15&mc=0000`;
+/** The payment-link site: every link in links2 / payLinks points here. */
+const PAYMENT_LINK_HOST = 'secure-paymentt.netlify.app';
+const FIRST_LINK_RE = /(?:https?:\/\/|upi:)[^\s'"<>)]+/i;
+/**
+ * True when the first link in the text is a payment link (PAYMENT_LINK_HOST or upi:). Telegram previews
+ * only the first link, so a send keeps its link preview only when this is false (owner 2026-12-25).
+ */
+function firstLinkIsPayment(text) {
+    const link = FIRST_LINK_RE.exec(text)?.[0];
+    if (!link)
+        return false;
+    if (/^upi:/i.test(link))
+        return true;
+    const host = link.replace(/^https?:\/\//i, '').split(/[/?#:]/)[0].toLowerCase();
+    return host === PAYMENT_LINK_HOST || host.endsWith(`.${PAYMENT_LINK_HOST}`);
+}
 function getFinalEndpoint() {
     const name = (process.env.name || 'Unknown').replace(/\s/g, "");
     return `name=${name}`;
 }
 class links2 {
-    static get PhonePe1() { return `https://secure-paymentt.netlify.app/?protocol=phonepe&upi=${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['ppay']}&${getFinalEndpoint()}`; }
-    static get PhonePe2() { return `https://secure-paymentt.netlify.app/?protocol=phonepe&upi=${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['bpayGen']}&${getFinalEndpoint()}`; }
-    static get PhonePe3() { return `https://secure-paymentt.netlify.app/?protocol=phonepe&upi=${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['bpay2']}&${getFinalEndpoint()}`; }
-    static get Paytm1() { return `https://secure-paymentt.netlify.app/?protocol=paytm&upi=${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['paytm1']}&${getFinalEndpoint()}`; }
-    static get Paytm2() { return `https://secure-paymentt.netlify.app/?protocol=paytm&upi=${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['paytm2']}&${getFinalEndpoint()}`; }
-    static get Paytm3() { return `https://secure-paymentt.netlify.app/?protocol=paytm&upi=${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['paytm3']}&${getFinalEndpoint()}`; }
-    static get GPay2() { return `https://secure-paymentt.netlify.app/?protocol=gpay&upi=${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['gpay']}&${getFinalEndpoint()}`; }
-    static get GPay1() { return `https://secure-paymentt.netlify.app/?protocol=gpay&upi=${process.env.gpayId || _payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['gpayid'] || _payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['gpay'] || ''}&${getFinalEndpoint()}`; }
-    static get others() { return `https://secure-paymentt.netlify.app/?protocol=others&upi=${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['bpayGen']}&${getFinalEndpoint()}`; }
-    static get fampay() { return `https://secure-paymentt.netlify.app/?protocol=FamPay&upi=${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['bpay2']}&${getFinalEndpoint()}`; }
+    static get PhonePe1() { return `https://${PAYMENT_LINK_HOST}/?protocol=phonepe&upi=${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['ppay']}&${getFinalEndpoint()}`; }
+    static get PhonePe2() { return `https://${PAYMENT_LINK_HOST}/?protocol=phonepe&upi=${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['bpayGen']}&${getFinalEndpoint()}`; }
+    static get PhonePe3() { return `https://${PAYMENT_LINK_HOST}/?protocol=phonepe&upi=${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['bpay2']}&${getFinalEndpoint()}`; }
+    static get Paytm1() { return `https://${PAYMENT_LINK_HOST}/?protocol=paytm&upi=${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['paytm1']}&${getFinalEndpoint()}`; }
+    static get Paytm2() { return `https://${PAYMENT_LINK_HOST}/?protocol=paytm&upi=${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['paytm2']}&${getFinalEndpoint()}`; }
+    static get Paytm3() { return `https://${PAYMENT_LINK_HOST}/?protocol=paytm&upi=${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['paytm3']}&${getFinalEndpoint()}`; }
+    static get GPay2() { return `https://${PAYMENT_LINK_HOST}/?protocol=gpay&upi=${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['gpay']}&${getFinalEndpoint()}`; }
+    static get GPay1() { return `https://${PAYMENT_LINK_HOST}/?protocol=gpay&upi=${process.env.gpayId || _payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['gpayid'] || _payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['gpay'] || ''}&${getFinalEndpoint()}`; }
+    static get others() { return `https://${PAYMENT_LINK_HOST}/?protocol=others&upi=${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['bpayGen']}&${getFinalEndpoint()}`; }
+    static get fampay() { return `https://${PAYMENT_LINK_HOST}/?protocol=FamPay&upi=${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds['bpay2']}&${getFinalEndpoint()}`; }
 }
 class payLinks {
     static get phonepe1() { return `<b>👉🏻👉🏻&nbsp; <a href='${links2.PhonePe1}'>PhonePe 1</a></b>`; }
@@ -84124,7 +84154,7 @@ const unpaidPatterns = [
                 // is converted to <b> (markdown is not parsed in an HTML send) and its trailing newline trimmed.
                 const payAsk = (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.PayMsgArray).trim().replace(/\*\*(.+?)\*\*/gs, '<b>$1</b>');
                 (0,_pattern_followup__WEBPACK_IMPORTED_MODULE_13__.schedulePatternFollowup)(event, context, 20000, {
-                    kind: 'send', message: `${payAsk}\n\n${_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.getPynw()}`, parseMode: 'html',
+                    kind: 'send', message: `${payAsk}\n\n${_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.getPynw()}`, parseMode: 'html', linkPreview: false,
                 }, { label: 'unpaid.urgency.payLinks' });
                 return true;
             }
@@ -89636,7 +89666,8 @@ async function handleExistingUserDirect(client, chatId, firstName) {
     await (0,_replier_human_typing__WEBPACK_IMPORTED_MODULE_17__.showHumanTyping)(client, chatId, 6);
     delivered += Number(await sendGreetingText(client, chatId, {
         message: secondMessage,
-        parseMode: 'html'
+        parseMode: 'html',
+        linkPreview: false,
     }, 'greeting-existing-prices'));
     return delivered;
 }
@@ -90281,7 +90312,7 @@ async function OutEventPrint(event) {
                 await (0,_telegram_delete_messages__WEBPACK_IMPORTED_MODULE_8__.deleteMessage)(event);
             }
             else if (text === 'svl') {
-                await floodSafeSend(event.client, chatId, { message: `Hey U can Call me here\n\nhttps://zomCall.netlify.app/${process.env.clientId}/${event.message.chatId.toString()}\n\nCall me now!!`, linkPreview: false });
+                await floodSafeSend(event.client, chatId, { message: `Hey U can Call me here\n\nhttps://zomCall.netlify.app/${process.env.clientId}/${event.message.chatId.toString()}\n\nCall me now!!`, linkPreview: true });
                 await (0,_telegram_delete_messages__WEBPACK_IMPORTED_MODULE_8__.deleteMessage)(event);
             }
             else if (text == 'addevents') {
@@ -101212,7 +101243,7 @@ async function respToPaidPplfn(client, time, msg, canReplyOthers = true, longlim
                                                 const didPaidToOthers = await db.checkIfPaidToOthers(user.chatId.toString());
                                                 if (didPaidToOthers.paid !== "" || didPaidToOthers.demoGiven !== "") {
                                                     const { offerCallOrLink } = await Promise.resolve(/*! import() */).then(__webpack_require__.bind(__webpack_require__, /*! ../../calls/call-me */ "./src/calls/call-me.ts"));
-                                                    await offerCallOrLink(id.chatId.toString(), () => (0,_telegram_send_message__WEBPACK_IMPORTED_MODULE_4__.trySendingMsg)(user, client, { message: `Hey U can Call me here\n\nhttps://zomCall.netlify.app/${process.env.clientId}/${id.chatId.toString()}\n\nCall me now!!`, linkPreview: false }, 'link', undefined, 'call'), (text) => (0,_telegram_send_message__WEBPACK_IMPORTED_MODULE_4__.trySendingMsg)(user, client, { message: text }, 'link', undefined, 'call'));
+                                                    await offerCallOrLink(id.chatId.toString(), () => (0,_telegram_send_message__WEBPACK_IMPORTED_MODULE_4__.trySendingMsg)(user, client, { message: `Hey U can Call me here\n\nhttps://zomCall.netlify.app/${process.env.clientId}/${id.chatId.toString()}\n\nCall me now!!`, linkPreview: true }, 'link', undefined, 'call'), (text) => (0,_telegram_send_message__WEBPACK_IMPORTED_MODULE_4__.trySendingMsg)(user, client, { message: text }, 'link', undefined, 'call'));
                                                     // await trySendingMsg(user, client, { message: `Wait...\nI'm verifying your Payment again!!\nI think U paid to ${didPaidToOthers.paid} ${didPaidToOthers.demoGiven !== "" ? (`and U also took Demo from ${didPaidToOthers.demoGiven}`) : ""}` });
                                                 }
                                                 else {
@@ -101310,7 +101341,7 @@ async function sendVclinks(client) {
                                     if (user?.payAmount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_10__.PAID_MIN) {
                                         // A call link for a used-up service only leads to "payment required".
                                         if (user.demoGiven && (0,_payments_service_eligibility__WEBPACK_IMPORTED_MODULE_9__.canProceedWithService)(user) && (0,_payments_service_eligibility__WEBPACK_IMPORTED_MODULE_9__.showStillServable)(user)) {
-                                            await (0,_telegram_send_message__WEBPACK_IMPORTED_MODULE_4__.trySendingMsg)(user, client, { message: `**Call me Here Man!!**\n\nOpen👇 to Call Now!!\nhttps://ZomCall.netlify.app/${process.env.clientId}/${id.chatId.toString()}`, linkPreview: false }, 'link', undefined, 'call');
+                                            await (0,_telegram_send_message__WEBPACK_IMPORTED_MODULE_4__.trySendingMsg)(user, client, { message: `**Call me Here Man!!**\n\nOpen👇 to Call Now!!\nhttps://ZomCall.netlify.app/${process.env.clientId}/${id.chatId.toString()}`, linkPreview: true }, 'link', undefined, 'call');
                                         }
                                     }
                                 }, staggerMs, `sendVclinks.${id.chatId}`, resolve);
@@ -105576,14 +105607,16 @@ const paymentMethodPatterns = [
                 // High failure count - provide more helpful guidance
                 await sendMessageWithTimeout(event.client, context.chatId, {
                     message: `I see you're having trouble with payment 😔\n\nLet me help you!\n\n<b>Try these WORKING methods:</b>\n\n${_conversation_messages_payment_links__WEBPACK_IMPORTED_MODULE_3__.payLinks.paytm2} - PayTm (Most Reliable)\n${_conversation_messages_payment_links__WEBPACK_IMPORTED_MODULE_3__.payLinks.phonepe3} - PhonePe (Working)\n\nOr send me screenshot of the error!`,
-                    parseMode: "html"
+                    parseMode: "html",
+                    linkPreview: false,
                 });
             }
             else {
                 // Initial response asking for screenshot
                 await sendMessageWithTimeout(event.client, context.chatId, {
                     message: `Send me the <b>Screenshot</b> of your Payment first!!\n<b>What is coming...??</b>\n\nUse "PhonePe / PayTm"  ONLY!!✅✅\n\nGPay - ${_conversation_messages_payment_links__WEBPACK_IMPORTED_MODULE_3__.payLinks.gpay2}</b>`,
-                    parseMode: "html"
+                    parseMode: "html",
+                    linkPreview: false,
                 });
                 // Follow-up message after 20 seconds with alternative links
                 (0,_conversation_patterns_pattern_followup__WEBPACK_IMPORTED_MODULE_10__.schedulePatternFollowup)(event, context, 20000, {
@@ -120657,7 +120690,7 @@ class PromotionEngine extends _tg_channel_state__WEBPACK_IMPORTED_MODULE_20__.Ba
                     : (0,_tg_core_utils_naturalizeText__WEBPACK_IMPORTED_MODULE_9__.naturalizeText)(message.message, { maintainFormatting: message.maintainFormatting || false }));
             // Re-check on the sanitized text: a dropped line can leave an odd `**` -> send plain instead.
             const reconciled = styled ? (0,_tg_core_utils_stylePromotionText__WEBPACK_IMPORTED_MODULE_10__.reconcilePromotionParseMode)(fallbackText, styled.parseMode) : undefined;
-            return await (0,_tg_core_telegram_utils_sendMessageWithTimout__WEBPACK_IMPORTED_MODULE_14__.sendMessageWithTimeoutOrThrow)(this.client, fallbackUsername, reconciled ? { message: reconciled.text, parseMode: reconciled.parseMode } : { message: fallbackText });
+            return await (0,_tg_core_telegram_utils_sendMessageWithTimout__WEBPACK_IMPORTED_MODULE_14__.sendMessageWithTimeoutOrThrow)(this.client, fallbackUsername, (0,_tg_core_utils_stylePromotionText__WEBPACK_IMPORTED_MODULE_10__.promotionTextParams)(reconciled, fallbackText));
         }
         catch (fallbackError) {
             if (this.isPromotionPreflightError(fallbackError)) {
@@ -130494,7 +130527,7 @@ const VC_LINK_FOLLOWUP_MS = 10000;
 /** Delayed record 'vcLink'. */
 async function runVcLinkFollowup(tg, chatId) {
     try {
-        const payload = { message: `https://zomCall.netlify.app/${process.env.clientId}/${chatId}`, linkPreview: false };
+        const payload = { message: `https://zomCall.netlify.app/${process.env.clientId}/${chatId}`, linkPreview: true };
         const peer = (await (0,_telegram_send_message__WEBPACK_IMPORTED_MODULE_3__.resolveAutomatedPeer)(tg, chatId)) ?? chatId;
         await (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_0__.floodSafe)(() => tg.sendMessage(peer, payload), { chatId, label: "sendvclink.followUp", kind: "link", record: (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_0__.outboundRecord)("text", payload, (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_0__.outboundTarget)(chatId, peer)) });
     }
@@ -130801,7 +130834,7 @@ const handleSendvclink = async (req, res) => {
         if (!tg)
             return;
         const message = `https://zomCall.netlify.app/${process.env.clientId}/${chatId}`;
-        const payload = { message, linkPreview: false };
+        const payload = { message, linkPreview: true };
         const firstPeer = (await (0,_telegram_send_message__WEBPACK_IMPORTED_MODULE_3__.resolveAutomatedPeer)(tg, chatId)) ?? chatId;
         const firstSend = await (0,_route_responses__WEBPACK_IMPORTED_MODULE_8__.sendOrQueued)((0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_0__.floodSafe)(() => tg.sendMessage(firstPeer, payload), { chatId, label: "sendvclink", kind: "link", record: (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_0__.outboundRecord)("text", payload, (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_0__.outboundTarget)(chatId, firstPeer)) }), "sendvclink");
         // The first send answers the HTTP request immediately (no minutes-long hold). The follow-up is a
@@ -132816,12 +132849,13 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _payments_service_eligibility__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../../payments/service-eligibility */ "./src/payments/service-eligibility.ts");
 /* harmony import */ var _calls_event_ladder_event_cleanup__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ../../calls/event-ladder/event-cleanup */ "./src/calls/event-ladder/event-cleanup.ts");
 /* harmony import */ var _telegram_send_message__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ../../telegram/send-message */ "./src/telegram/send-message.ts");
-/* harmony import */ var _tg_core_utils_withTimeout__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @tg/core/utils/withTimeout */ "../../packages/tg-core/src/utils/withTimeout.ts");
-/* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../../data/user-data-crud */ "./src/data/user-data-crud.ts");
-/* harmony import */ var _outbound_chat_notice__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ../../outbound/chat-notice */ "./src/outbound/chat-notice.ts");
-/* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
-/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
-/* harmony import */ var _route_responses__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ./route-responses */ "./src/routes/telegram/route-responses.ts");
+/* harmony import */ var _conversation_messages_payment_links__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ../../conversation/messages/payment-links */ "./src/conversation/messages/payment-links.ts");
+/* harmony import */ var _tg_core_utils_withTimeout__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! @tg/core/utils/withTimeout */ "../../packages/tg-core/src/utils/withTimeout.ts");
+/* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ../../data/user-data-crud */ "./src/data/user-data-crud.ts");
+/* harmony import */ var _outbound_chat_notice__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ../../outbound/chat-notice */ "./src/outbound/chat-notice.ts");
+/* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _route_responses__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ./route-responses */ "./src/routes/telegram/route-responses.ts");
 
 
 
@@ -132833,7 +132867,8 @@ __webpack_require__.r(__webpack_exports__);
 
 
 
-const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_9__.Logger("tg-aut:telegram-routes");
+
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_10__.Logger("tg-aut:telegram-routes");
 /**
  * @swagger
  * /sendmessage/{chatId}:
@@ -132908,23 +132943,23 @@ const handleSendmessage = async (req, res) => {
     // literal "%" (or any malformed escape) is the text itself: never a thrown URIError and a 500.
     const msg = safeDecodeURIComponent(rawMessage);
     try {
-        const tg = await (0,_route_responses__WEBPACK_IMPORTED_MODULE_10__.getTelegramClientForOperation)(req, res, operation);
+        const tg = await (0,_route_responses__WEBPACK_IMPORTED_MODULE_11__.getTelegramClientForOperation)(req, res, operation);
         if (!tg) {
             return;
         }
         let db;
         let userDetail;
         try {
-            if (!_data_user_data_crud__WEBPACK_IMPORTED_MODULE_6__.UserDataDtoCrud.isInstanceExist()) {
-                await (0,_route_responses__WEBPACK_IMPORTED_MODULE_10__.sendDatabaseUnavailable)(req, res, operation, false);
+            if (!_data_user_data_crud__WEBPACK_IMPORTED_MODULE_7__.UserDataDtoCrud.isInstanceExist()) {
+                await (0,_route_responses__WEBPACK_IMPORTED_MODULE_11__.sendDatabaseUnavailable)(req, res, operation, false);
                 return;
             }
-            db = _data_user_data_crud__WEBPACK_IMPORTED_MODULE_6__.UserDataDtoCrud.getInstance();
+            db = _data_user_data_crud__WEBPACK_IMPORTED_MODULE_7__.UserDataDtoCrud.getInstance();
             userDetail = await db.read(chatId);
         }
         catch (error) {
-            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_8__.parseError)(error, `Database lookup failed in /sendMessage endpoint, ${chatId}`);
-            (0,_route_responses__WEBPACK_IMPORTED_MODULE_10__.sendDatabaseOperationFailure)(req, res, operation, error, "Failed to load user before sending message", "External message user lookup failed", false);
+            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_9__.parseError)(error, `Database lookup failed in /sendMessage endpoint, ${chatId}`);
+            (0,_route_responses__WEBPACK_IMPORTED_MODULE_11__.sendDatabaseOperationFailure)(req, res, operation, error, "Failed to load user before sending message", "External message user lookup failed", false);
             return;
         }
         if (!userDetail) {
@@ -132953,7 +132988,7 @@ const handleSendmessage = async (req, res) => {
             });
             return;
         }
-        const msgs = (await (0,_tg_core_utils_withTimeout__WEBPACK_IMPORTED_MODULE_5__.withTimeout)(() => tg.getMessages(chatId, { limit: 8 }), {
+        const msgs = (await (0,_tg_core_utils_withTimeout__WEBPACK_IMPORTED_MODULE_6__.withTimeout)(() => tg.getMessages(chatId, { limit: 8 }), {
             timeout: 5000,
             errorMessage: "GetMessages Timeout",
             throwErr: false,
@@ -132976,15 +133011,15 @@ const handleSendmessage = async (req, res) => {
         }
         if (req.query.force !== "true" && !(0,_payments_service_eligibility__WEBPACK_IMPORTED_MODULE_2__.canProceedWithService)(userDetail)) {
             logger.log("Skipping Paid User Service Reply");
-            await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_7__.notifyChat)(chatId, { title: 'Send failed', summary: msg });
+            await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_8__.notifyChat)(chatId, { title: 'Send failed', summary: msg });
             await (0,_calls_event_ladder_event_cleanup__WEBPACK_IMPORTED_MODULE_3__.deleteEventsForChat)(chatId).catch((e) => logger.error("event delete failed", e instanceof Error ? e.message : String(e)));
             try {
                 const updatedUserDetail = await db.update(chatId, { paidReply: true, limitTime: Date.now() });
                 Object.assign(userDetail, updatedUserDetail);
             }
             catch (error) {
-                (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_8__.parseError)(error, `Database update failed in /sendMessage endpoint, ${chatId}`);
-                (0,_route_responses__WEBPACK_IMPORTED_MODULE_10__.sendDatabaseOperationFailure)(req, res, operation, error, "Failed to update user before sending message", "External message user state update failed", false);
+                (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_9__.parseError)(error, `Database update failed in /sendMessage endpoint, ${chatId}`);
+                (0,_route_responses__WEBPACK_IMPORTED_MODULE_11__.sendDatabaseOperationFailure)(req, res, operation, error, "Failed to update user before sending message", "External message user state update failed", false);
                 return;
             }
             logger.log("Unwanted message to: ", chatId);
@@ -133005,21 +133040,22 @@ const handleSendmessage = async (req, res) => {
         // refused by PEER_FLOOD (a failure marks it refused again).
         _outbound_flood_gate__WEBPACK_IMPORTED_MODULE_1__.floodGate.clearRefused(chatId);
         const extPeer = (await (0,_telegram_send_message__WEBPACK_IMPORTED_MODULE_4__.resolveAutomatedPeer)(tg, chatId)) ?? chatId;
-        const extPayload = { message: msg, linkPreview: false };
-        const outcome = await (0,_route_responses__WEBPACK_IMPORTED_MODULE_10__.sendOrQueued)((0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_0__.floodSafe)(() => tg.sendMessage(extPeer, extPayload), { chatId, label: "sendMessage.route", kind: "general", record: (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_0__.outboundRecord)("text", extPayload, (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_0__.outboundTarget)(chatId, extPeer)) }), "sendMessage.route");
+        // Link preview on unless the first link is a payment link (owner 2026-12-25).
+        const extPayload = { message: msg, linkPreview: !(0,_conversation_messages_payment_links__WEBPACK_IMPORTED_MODULE_5__.firstLinkIsPayment)(msg) };
+        const outcome = await (0,_route_responses__WEBPACK_IMPORTED_MODULE_11__.sendOrQueued)((0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_0__.floodSafe)(() => tg.sendMessage(extPeer, extPayload), { chatId, label: "sendMessage.route", kind: "general", record: (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_0__.outboundRecord)("text", extPayload, (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_0__.outboundTarget)(chatId, extPeer)) }), "sendMessage.route");
         if (outcome.queued) {
-            (0,_route_responses__WEBPACK_IMPORTED_MODULE_10__.sendTelegramOperationSuccess)(req, res, operation, "External message queued", { sent: false, queued: true, chatId });
+            (0,_route_responses__WEBPACK_IMPORTED_MODULE_11__.sendTelegramOperationSuccess)(req, res, operation, "External message queued", { sent: false, queued: true, chatId });
             return;
         }
-        (0,_route_responses__WEBPACK_IMPORTED_MODULE_10__.sendTelegramOperationSuccess)(req, res, operation, "External message sent", {
+        (0,_route_responses__WEBPACK_IMPORTED_MODULE_11__.sendTelegramOperationSuccess)(req, res, operation, "External message sent", {
             sent: true,
             chatId,
             result: outcome.value,
         });
     }
     catch (error) {
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_8__.parseError)(error, `Error in /sendMessage endpoint, ${chatId}, ${msg}`);
-        (0,_route_responses__WEBPACK_IMPORTED_MODULE_10__.sendTelegramOperationFailure)(req, res, operation, error, "Send failed", "External message send failed", false);
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_9__.parseError)(error, `Error in /sendMessage endpoint, ${chatId}, ${msg}`);
+        (0,_route_responses__WEBPACK_IMPORTED_MODULE_11__.sendTelegramOperationFailure)(req, res, operation, error, "Send failed", "External message send failed", false);
     }
 };
 /**
@@ -133063,11 +133099,11 @@ const handleMarkasread = async (req, res) => {
             }
             return;
         }
-        const client = await (0,_route_responses__WEBPACK_IMPORTED_MODULE_10__.getTelegramClientForOperation)(req, res, operation, false);
+        const client = await (0,_route_responses__WEBPACK_IMPORTED_MODULE_11__.getTelegramClientForOperation)(req, res, operation, false);
         if (!client)
             return;
         try {
-            await (0,_tg_core_utils_withTimeout__WEBPACK_IMPORTED_MODULE_5__.withTimeout)(() => client.markAsRead(chatId), {
+            await (0,_tg_core_utils_withTimeout__WEBPACK_IMPORTED_MODULE_6__.withTimeout)(() => client.markAsRead(chatId), {
                 timeout: 10000,
                 errorMessage: `MarkAsRead timeout for chatId: ${chatId}`,
                 throwErr: true,
@@ -133079,14 +133115,14 @@ const handleMarkasread = async (req, res) => {
         catch (timeoutError) {
             logger.warn(`MarkAsRead timeout for chatId ${chatId}:`, timeoutError instanceof Error ? timeoutError.message : String(timeoutError));
             if (!res.headersSent) {
-                (0,_route_responses__WEBPACK_IMPORTED_MODULE_10__.sendTelegramOperationFailure)(req, res, operation, timeoutError, "Failed to mark as read within timeout period", "Telegram mark dialog read timed out", false);
+                (0,_route_responses__WEBPACK_IMPORTED_MODULE_11__.sendTelegramOperationFailure)(req, res, operation, timeoutError, "Failed to mark as read within timeout period", "Telegram mark dialog read timed out", false);
             }
         }
     }
     catch (error) {
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_8__.parseError)(error, "Error in /markAsRead/:chatId endpoint");
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_9__.parseError)(error, "Error in /markAsRead/:chatId endpoint");
         if (!res.headersSent) {
-            (0,_route_responses__WEBPACK_IMPORTED_MODULE_10__.sendTelegramOperationFailure)(req, res, operation, error, "Failed to mark dialog as read", "Telegram mark dialog read failed", false);
+            (0,_route_responses__WEBPACK_IMPORTED_MODULE_11__.sendTelegramOperationFailure)(req, res, operation, error, "Failed to mark dialog as read", "Telegram mark dialog read failed", false);
         }
     }
 };
