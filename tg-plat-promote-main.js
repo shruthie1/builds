@@ -55847,8 +55847,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "3df2c4b3db088e26068b2e4c2ed6cdf63c774301" : 0;
-    const builtAt =  true ? "2026-12-24T19:18:30.979Z" : 0;
+    const sha =  true ? "467f39eb45f262e72384dbc7fec75ed885e716ca" : 0;
+    const builtAt =  true ? "2026-12-25T06:28:48.279Z" : 0;
     return { sha, builtAt };
 }
 
@@ -56391,7 +56391,7 @@ class UserDataDtoCrud {
             await this.closeStaleMongoClient();
         }
         if (!this.client && !this.isConnected) {
-            logger.info('trying to connect to DB......', process.env.mongodburi);
+            logger.info('trying to connect to DB......');
             try {
                 this.client = await mongodb__WEBPACK_IMPORTED_MODULE_0__.MongoClient.connect(process.env.mongodburi, { maxPoolSize: 5 });
                 logger.info('Connected to MongoDB');
