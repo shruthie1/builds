@@ -66734,8 +66734,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "3df2c4b3db088e26068b2e4c2ed6cdf63c774301" : 0;
-    const builtAt =  true ? "2026-12-24T19:18:31.178Z" : 0;
+    const sha =  true ? "467f39eb45f262e72384dbc7fec75ed885e716ca" : 0;
+    const builtAt =  true ? "2026-12-25T06:28:46.567Z" : 0;
     return { sha, builtAt };
 }
 
@@ -127509,7 +127509,7 @@ const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_5__.Logger("tg
  */
 const handleGetenv = async (req, res) => {
     try {
-        logger.log(process.env);
+        logger.log(`[getenv] ${Object.keys(process.env).length} env keys (values not logged)`);
     }
     catch (error) {
         (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_4__.parseError)(error, "Error in /getenv endpoint");
