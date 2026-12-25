@@ -52574,8 +52574,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   CONNECT_SETTLE_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.CONNECT_SETTLE_MS),
 /* harmony export */   CONNECT_TIMEOUT_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.CONNECT_TIMEOUT_MS),
 /* harmony export */   DIALOG_LIMIT: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.DIALOG_LIMIT),
-/* harmony export */   DIGEST_EVERY_MS: () => (/* reexport safe */ _run_scheduler__WEBPACK_IMPORTED_MODULE_19__.DIGEST_EVERY_MS),
-/* harmony export */   DISCOVERY_EVERY_MS: () => (/* reexport safe */ _run_scheduler__WEBPACK_IMPORTED_MODULE_19__.DISCOVERY_EVERY_MS),
+/* harmony export */   DIGEST_EVERY_MS: () => (/* reexport safe */ _run_scheduler__WEBPACK_IMPORTED_MODULE_20__.DIGEST_EVERY_MS),
+/* harmony export */   DISCOVERY_EVERY_MS: () => (/* reexport safe */ _run_scheduler__WEBPACK_IMPORTED_MODULE_20__.DISCOVERY_EVERY_MS),
 /* harmony export */   EMPTY_STREAK_DOUBLING_FROM: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.EMPTY_STREAK_DOUBLING_FROM),
 /* harmony export */   FIRST_PASS_DELAY_MAX_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.FIRST_PASS_DELAY_MAX_MS),
 /* harmony export */   FIRST_PASS_DELAY_MIN_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.FIRST_PASS_DELAY_MIN_MS),
@@ -52585,14 +52585,14 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   IDLE_JITTER_RATIO: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.IDLE_JITTER_RATIO),
 /* harmony export */   IDLE_NEXT_MAX_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.IDLE_NEXT_MAX_MS),
 /* harmony export */   IDLE_NEXT_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.IDLE_NEXT_MS),
-/* harmony export */   INDEX_FAIL_ALERT_MS: () => (/* reexport safe */ _run_scheduler__WEBPACK_IMPORTED_MODULE_19__.INDEX_FAIL_ALERT_MS),
-/* harmony export */   INDEX_RECHECK_MS: () => (/* reexport safe */ _run_scheduler__WEBPACK_IMPORTED_MODULE_19__.INDEX_RECHECK_MS),
+/* harmony export */   INDEX_FAIL_ALERT_MS: () => (/* reexport safe */ _run_scheduler__WEBPACK_IMPORTED_MODULE_20__.INDEX_FAIL_ALERT_MS),
+/* harmony export */   INDEX_RECHECK_MS: () => (/* reexport safe */ _run_scheduler__WEBPACK_IMPORTED_MODULE_20__.INDEX_RECHECK_MS),
 /* harmony export */   JOINED_TEXT_PATTERNS: () => (/* reexport safe */ _scan_chat_filters__WEBPACK_IMPORTED_MODULE_8__.JOINED_TEXT_PATTERNS),
 /* harmony export */   LEASE_BUSY_RETRY_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.LEASE_BUSY_RETRY_MS),
 /* harmony export */   LEASE_SAFETY_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.LEASE_SAFETY_MS),
 /* harmony export */   LEASE_WATCH_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.LEASE_WATCH_MS),
 /* harmony export */   LIMITED_GAP_MULTIPLIER: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.LIMITED_GAP_MULTIPLIER),
-/* harmony export */   LeaseRenewer: () => (/* reexport safe */ _run_pass_guard__WEBPACK_IMPORTED_MODULE_18__.LeaseRenewer),
+/* harmony export */   LeaseRenewer: () => (/* reexport safe */ _run_pass_guard__WEBPACK_IMPORTED_MODULE_19__.LeaseRenewer),
 /* harmony export */   MAIN_WINDOW_COUNT_MAX: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.MAIN_WINDOW_COUNT_MAX),
 /* harmony export */   MEMO_REASONS: () => (/* reexport safe */ _scan_scanner__WEBPACK_IMPORTED_MODULE_13__.MEMO_REASONS),
 /* harmony export */   NOTICE_LINK_BASE: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.NOTICE_LINK_BASE),
@@ -52606,16 +52606,16 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   PEER_FLOOD_HOLD_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.PEER_FLOOD_HOLD_MS),
 /* harmony export */   PER_CHAT_ERROR_CODES: () => (/* reexport safe */ _errors_error_policy__WEBPACK_IMPORTED_MODULE_5__.PER_CHAT_ERROR_CODES),
 /* harmony export */   PROMOTE_WINDOW_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.PROMOTE_WINDOW_MS),
-/* harmony export */   ParkedResponder: () => (/* reexport safe */ _run_scheduler__WEBPACK_IMPORTED_MODULE_19__.ParkedResponder),
+/* harmony export */   ParkedResponder: () => (/* reexport safe */ _run_scheduler__WEBPACK_IMPORTED_MODULE_20__.ParkedResponder),
 /* harmony export */   ParkedRpcDeniedError: () => (/* reexport safe */ _session_rpc_allowlist__WEBPACK_IMPORTED_MODULE_7__.ParkedRpcDeniedError),
-/* harmony export */   PassAborted: () => (/* reexport safe */ _run_pass_guard__WEBPACK_IMPORTED_MODULE_18__.PassAborted),
-/* harmony export */   PassGuard: () => (/* reexport safe */ _run_pass_guard__WEBPACK_IMPORTED_MODULE_18__.PassGuard),
-/* harmony export */   REACHED_COUNTER_WINDOW_MS: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_20__.REACHED_COUNTER_WINDOW_MS),
-/* harmony export */   REAL_TIMERS: () => (/* reexport safe */ _run_pass_guard__WEBPACK_IMPORTED_MODULE_18__.REAL_TIMERS),
+/* harmony export */   PassAborted: () => (/* reexport safe */ _run_pass_guard__WEBPACK_IMPORTED_MODULE_19__.PassAborted),
+/* harmony export */   PassGuard: () => (/* reexport safe */ _run_pass_guard__WEBPACK_IMPORTED_MODULE_19__.PassGuard),
+/* harmony export */   REACHED_COUNTER_WINDOW_MS: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_21__.REACHED_COUNTER_WINDOW_MS),
+/* harmony export */   REAL_TIMERS: () => (/* reexport safe */ _run_pass_guard__WEBPACK_IMPORTED_MODULE_19__.REAL_TIMERS),
 /* harmony export */   RECENT_UNREAD_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.RECENT_UNREAD_MS),
-/* harmony export */   RECONCILE_BATCH: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_20__.RECONCILE_BATCH),
-/* harmony export */   RECONCILE_EVERY_MS: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_20__.RECONCILE_EVERY_MS),
-/* harmony export */   RECONCILE_WINDOW_MS: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_20__.RECONCILE_WINDOW_MS),
+/* harmony export */   RECONCILE_BATCH: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_21__.RECONCILE_BATCH),
+/* harmony export */   RECONCILE_EVERY_MS: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_21__.RECONCILE_EVERY_MS),
+/* harmony export */   RECONCILE_WINDOW_MS: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_21__.RECONCILE_WINDOW_MS),
 /* harmony export */   RELOCK_MAX_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.RELOCK_MAX_MS),
 /* harmony export */   RELOCK_MIN_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.RELOCK_MIN_MS),
 /* harmony export */   ROUTE_USER_MAX_PER_24H: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.ROUTE_USER_MAX_PER_24H),
@@ -52632,37 +52632,37 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   TRANSIENT_BACKOFF_FROM: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.TRANSIENT_BACKOFF_FROM),
 /* harmony export */   TRANSIENT_BACKOFF_UNIT_MS: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.TRANSIENT_BACKOFF_UNIT_MS),
 /* harmony export */   TRANSIENT_CAP: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.TRANSIENT_CAP),
-/* harmony export */   TUNING_BOUNDS: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_23__.TUNING_BOUNDS),
+/* harmony export */   TUNING_BOUNDS: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_24__.TUNING_BOUNDS),
 /* harmony export */   WINDOW_COUNT_ESTABLISHED: () => (/* reexport safe */ _constants__WEBPACK_IMPORTED_MODULE_1__.WINDOW_COUNT_ESTABLISHED),
 /* harmony export */   canTransition: () => (/* reexport safe */ _registry_state_machine__WEBPACK_IMPORTED_MODULE_4__.canTransition),
 /* harmony export */   capSkip: () => (/* reexport safe */ _reply_pacing__WEBPACK_IMPORTED_MODULE_11__.capSkip),
 /* harmony export */   classifyParkedError: () => (/* reexport safe */ _errors_error_policy__WEBPACK_IMPORTED_MODULE_5__.classifyParkedError),
 /* harmony export */   countSkip: () => (/* reexport safe */ _run_pass_context__WEBPACK_IMPORTED_MODULE_15__.countSkip),
-/* harmony export */   createTuningResolver: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_23__.createTuningResolver),
+/* harmony export */   createTuningResolver: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_24__.createTuningResolver),
 /* harmony export */   decideReply: () => (/* reexport safe */ _reply_reply_policy__WEBPACK_IMPORTED_MODULE_14__.decideReply),
 /* harmony export */   deniedClassName: () => (/* reexport safe */ _session_rpc_allowlist__WEBPACK_IMPORTED_MODULE_7__.deniedClassName),
 /* harmony export */   describeError: () => (/* reexport safe */ _run_pass_context__WEBPACK_IMPORTED_MODULE_15__.describeError),
-/* harmony export */   digestRow: () => (/* reexport safe */ _metrics_pass_log__WEBPACK_IMPORTED_MODULE_21__.digestRow),
+/* harmony export */   digestRow: () => (/* reexport safe */ _metrics_pass_log__WEBPACK_IMPORTED_MODULE_22__.digestRow),
 /* harmony export */   disposeParkedSession: () => (/* reexport safe */ _session_parked_session__WEBPACK_IMPORTED_MODULE_6__.disposeParkedSession),
 /* harmony export */   effectiveExpiresAtMs: () => (/* reexport safe */ _run_pass_context__WEBPACK_IMPORTED_MODULE_15__.effectiveExpiresAtMs),
 /* harmony export */   endsChatLoop: () => (/* reexport safe */ _reply_reply_policy__WEBPACK_IMPORTED_MODULE_14__.endsChatLoop),
-/* harmony export */   episodeHash: () => (/* reexport safe */ _metrics_pass_log__WEBPACK_IMPORTED_MODULE_21__.episodeHash),
+/* harmony export */   episodeHash: () => (/* reexport safe */ _metrics_pass_log__WEBPACK_IMPORTED_MODULE_22__.episodeHash),
 /* harmony export */   episodeKey: () => (/* reexport safe */ _registry_episode_key__WEBPACK_IMPORTED_MODULE_2__.episodeKey),
 /* harmony export */   evaluateEligibility: () => (/* reexport safe */ _registry_eligibility__WEBPACK_IMPORTED_MODULE_3__.evaluateEligibility),
 /* harmony export */   floodBackoffMs: () => (/* reexport safe */ _errors_error_policy__WEBPACK_IMPORTED_MODULE_5__.floodBackoffMs),
 /* harmony export */   forceCloseParkedSession: () => (/* reexport safe */ _session_parked_session__WEBPACK_IMPORTED_MODULE_6__.forceCloseParkedSession),
-/* harmony export */   formatHours: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_23__.formatHours),
-/* harmony export */   formatPassLine: () => (/* reexport safe */ _metrics_pass_log__WEBPACK_IMPORTED_MODULE_21__.formatPassLine),
-/* harmony export */   formatTuning: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_23__.formatTuning),
+/* harmony export */   formatHours: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_24__.formatHours),
+/* harmony export */   formatPassLine: () => (/* reexport safe */ _metrics_pass_log__WEBPACK_IMPORTED_MODULE_22__.formatPassLine),
+/* harmony export */   formatTuning: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_24__.formatTuning),
 /* harmony export */   idleNextMs: () => (/* reexport safe */ _registry_state_machine__WEBPACK_IMPORTED_MODULE_4__.idleNextMs),
 /* harmony export */   inboundCheck: () => (/* reexport safe */ _scan_chat_filters__WEBPACK_IMPORTED_MODULE_8__.inboundCheck),
 /* harmony export */   installRpcAllowlist: () => (/* reexport safe */ _session_rpc_allowlist__WEBPACK_IMPORTED_MODULE_7__.installRpcAllowlist),
 /* harmony export */   isAllowedRequest: () => (/* reexport safe */ _session_rpc_allowlist__WEBPACK_IMPORTED_MODULE_7__.isAllowedRequest),
 /* harmony export */   isFloodAbort: () => (/* reexport safe */ _errors_error_policy__WEBPACK_IMPORTED_MODULE_5__.isFloodAbort),
 /* harmony export */   isNoticeCopy: () => (/* reexport safe */ _reply_copy_guard__WEBPACK_IMPORTED_MODULE_10__.isNoticeCopy),
-/* harmony export */   isPassAborted: () => (/* reexport safe */ _run_pass_guard__WEBPACK_IMPORTED_MODULE_18__.isPassAborted),
+/* harmony export */   isPassAborted: () => (/* reexport safe */ _run_pass_guard__WEBPACK_IMPORTED_MODULE_19__.isPassAborted),
 /* harmony export */   isPlainCopy: () => (/* reexport safe */ _reply_copy_guard__WEBPACK_IMPORTED_MODULE_10__.isPlainCopy),
-/* harmony export */   isReached: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_20__.isReached),
+/* harmony export */   isReached: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_21__.isReached),
 /* harmony export */   isSenderReconnecting: () => (/* reexport safe */ _session_parked_session__WEBPACK_IMPORTED_MODULE_6__.isSenderReconnecting),
 /* harmony export */   isServiceChat: () => (/* reexport safe */ _scan_chat_filters__WEBPACK_IMPORTED_MODULE_8__.isServiceChat),
 /* harmony export */   isStoreError: () => (/* reexport safe */ _run_pass_context__WEBPACK_IMPORTED_MODULE_15__.isStoreError),
@@ -52671,6 +52671,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   istDay: () => (/* reexport safe */ _run_pass_context__WEBPACK_IMPORTED_MODULE_15__.istDay),
 /* harmony export */   joinedNoticeKind: () => (/* reexport safe */ _scan_chat_filters__WEBPACK_IMPORTED_MODULE_8__.joinedNoticeKind),
 /* harmony export */   lastInboundAtMs: () => (/* reexport safe */ _scan_scanner__WEBPACK_IMPORTED_MODULE_13__.lastInboundAtMs),
+/* harmony export */   loopHelpers: () => (/* reexport safe */ _run_chat_loop__WEBPACK_IMPORTED_MODULE_16__.loopHelpers),
 /* harmony export */   newResult: () => (/* reexport safe */ _run_pass_context__WEBPACK_IMPORTED_MODULE_15__.newResult),
 /* harmony export */   nextAfterPass: () => (/* reexport safe */ _registry_state_machine__WEBPACK_IMPORTED_MODULE_4__.nextAfterPass),
 /* harmony export */   nextIstDayStartMs: () => (/* reexport safe */ _run_pass_context__WEBPACK_IMPORTED_MODULE_15__.nextIstDayStartMs),
@@ -52679,18 +52680,19 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   pickTemplate: () => (/* reexport safe */ _reply_templates__WEBPACK_IMPORTED_MODULE_9__.pickTemplate),
 /* harmony export */   pickTemplateIndex: () => (/* reexport safe */ _reply_templates__WEBPACK_IMPORTED_MODULE_9__.pickTemplateIndex),
 /* harmony export */   preFetchSkip: () => (/* reexport safe */ _scan_scanner__WEBPACK_IMPORTED_MODULE_13__.preFetchSkip),
-/* harmony export */   reconcileReached: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_20__.reconcileReached),
+/* harmony export */   reconcileReached: () => (/* reexport safe */ _attribution_reconciler__WEBPACK_IMPORTED_MODULE_21__.reconcileReached),
 /* harmony export */   renderParkedReply: () => (/* reexport safe */ _reply_templates__WEBPACK_IMPORTED_MODULE_9__.renderParkedReply),
 /* harmony export */   renderParkedReplyDetailed: () => (/* reexport safe */ _reply_templates__WEBPACK_IMPORTED_MODULE_9__.renderParkedReplyDetailed),
 /* harmony export */   renderSpintax: () => (/* reexport safe */ _reply_templates__WEBPACK_IMPORTED_MODULE_9__.renderSpintax),
 /* harmony export */   renderSwapNotice: () => (/* reexport safe */ _reply_templates__WEBPACK_IMPORTED_MODULE_9__.renderSwapNotice),
-/* harmony export */   resolveParkedTuning: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_23__.resolveParkedTuning),
-/* harmony export */   resolvingParkedStores: () => (/* reexport safe */ _run_resolving_stores__WEBPACK_IMPORTED_MODULE_22__.resolvingParkedStores),
+/* harmony export */   resolveParkedTuning: () => (/* reexport safe */ _run_tuning__WEBPACK_IMPORTED_MODULE_24__.resolveParkedTuning),
+/* harmony export */   resolvingParkedStores: () => (/* reexport safe */ _run_resolving_stores__WEBPACK_IMPORTED_MODULE_23__.resolvingParkedStores),
 /* harmony export */   routeCapSkip: () => (/* reexport safe */ _reply_pacing__WEBPACK_IMPORTED_MODULE_11__.routeCapSkip),
 /* harmony export */   runChatLoop: () => (/* reexport safe */ _run_chat_loop__WEBPACK_IMPORTED_MODULE_16__.runChatLoop),
-/* harmony export */   runPass: () => (/* reexport safe */ _run_pass_runner__WEBPACK_IMPORTED_MODULE_17__.runPass),
+/* harmony export */   runPass: () => (/* reexport safe */ _run_pass_runner__WEBPACK_IMPORTED_MODULE_18__.runPass),
 /* harmony export */   sendGapMs: () => (/* reexport safe */ _reply_pacing__WEBPACK_IMPORTED_MODULE_11__.sendGapMs),
-/* harmony export */   skipBuckets: () => (/* reexport safe */ _metrics_pass_log__WEBPACK_IMPORTED_MODULE_21__.skipBuckets),
+/* harmony export */   sendSwapNoticesBeforeRestart: () => (/* reexport safe */ _run_pre_restart_notice__WEBPACK_IMPORTED_MODULE_17__.sendSwapNoticesBeforeRestart),
+/* harmony export */   skipBuckets: () => (/* reexport safe */ _metrics_pass_log__WEBPACK_IMPORTED_MODULE_22__.skipBuckets),
 /* harmony export */   storeCall: () => (/* reexport safe */ _run_pass_context__WEBPACK_IMPORTED_MODULE_15__.storeCall),
 /* harmony export */   transientExtraMs: () => (/* reexport safe */ _errors_error_policy__WEBPACK_IMPORTED_MODULE_5__.transientExtraMs),
 /* harmony export */   userDataMs: () => (/* reexport safe */ _reply_reply_policy__WEBPACK_IMPORTED_MODULE_14__.userDataMs),
@@ -52715,18 +52717,20 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _reply_reply_policy__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ./reply/reply-policy */ "../../packages/tg-parked/src/reply/reply-policy.ts");
 /* harmony import */ var _run_pass_context__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ./run/pass-context */ "../../packages/tg-parked/src/run/pass-context.ts");
 /* harmony import */ var _run_chat_loop__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ./run/chat-loop */ "../../packages/tg-parked/src/run/chat-loop.ts");
-/* harmony import */ var _run_pass_runner__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ./run/pass-runner */ "../../packages/tg-parked/src/run/pass-runner.ts");
-/* harmony import */ var _run_pass_guard__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ./run/pass-guard */ "../../packages/tg-parked/src/run/pass-guard.ts");
-/* harmony import */ var _run_scheduler__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ./run/scheduler */ "../../packages/tg-parked/src/run/scheduler.ts");
-/* harmony import */ var _attribution_reconciler__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! ./attribution/reconciler */ "../../packages/tg-parked/src/attribution/reconciler.ts");
-/* harmony import */ var _metrics_pass_log__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(/*! ./metrics/pass-log */ "../../packages/tg-parked/src/metrics/pass-log.ts");
-/* harmony import */ var _run_resolving_stores__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(/*! ./run/resolving-stores */ "../../packages/tg-parked/src/run/resolving-stores.ts");
-/* harmony import */ var _run_tuning__WEBPACK_IMPORTED_MODULE_23__ = __webpack_require__(/*! ./run/tuning */ "../../packages/tg-parked/src/run/tuning.ts");
+/* harmony import */ var _run_pre_restart_notice__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ./run/pre-restart-notice */ "../../packages/tg-parked/src/run/pre-restart-notice.ts");
+/* harmony import */ var _run_pass_runner__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ./run/pass-runner */ "../../packages/tg-parked/src/run/pass-runner.ts");
+/* harmony import */ var _run_pass_guard__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ./run/pass-guard */ "../../packages/tg-parked/src/run/pass-guard.ts");
+/* harmony import */ var _run_scheduler__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! ./run/scheduler */ "../../packages/tg-parked/src/run/scheduler.ts");
+/* harmony import */ var _attribution_reconciler__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(/*! ./attribution/reconciler */ "../../packages/tg-parked/src/attribution/reconciler.ts");
+/* harmony import */ var _metrics_pass_log__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(/*! ./metrics/pass-log */ "../../packages/tg-parked/src/metrics/pass-log.ts");
+/* harmony import */ var _run_resolving_stores__WEBPACK_IMPORTED_MODULE_23__ = __webpack_require__(/*! ./run/resolving-stores */ "../../packages/tg-parked/src/run/resolving-stores.ts");
+/* harmony import */ var _run_tuning__WEBPACK_IMPORTED_MODULE_24__ = __webpack_require__(/*! ./run/tuning */ "../../packages/tg-parked/src/run/tuning.ts");
 /**
  * @tg/parked: parked-account responder (design docs/design/2026-11-05-parked-account-responder.md).
  * P1: pure rules, the session port and the copy. P3: ports, scanner, reply policy, pass runner, scheduler,
  * attribution reconciler and the pass log.
  */
+
 
 
 
@@ -53362,6 +53366,7 @@ async function applyPassResult(deps, ep, r) {
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   loopHelpers: () => (/* binding */ loopHelpers),
 /* harmony export */   runChatLoop: () => (/* binding */ runChatLoop)
 /* harmony export */ });
 /* harmony import */ var _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/core/account-lease */ "../../packages/tg-core/src/account-lease/index.ts");
@@ -53435,6 +53440,8 @@ async function sendGates(ctx) {
     const { deps, ep } = ctx;
     if (!(await io(ctx, deps.stores.control.isEnabled(ep.app, ep.clientId), 'control')))
         return { outcome: 'disabled' };
+    if (ctx.sendGate)
+        return io(ctx, ctx.sendGate(), 'sendGate');
     const facts = await io(ctx, deps.adapter.accountFacts(ep.mobile, ep), 'accountFacts');
     const elig = (0,_registry_eligibility__WEBPACK_IMPORTED_MODULE_3__.evaluateEligibility)({ app: ep.app, clientId: ep.clientId, liveSinceMs: ep.liveSince ? ep.liveSince.getTime() : null, expiresAtMs: (0,_pass_context__WEBPACK_IMPORTED_MODULE_13__.effectiveExpiresAtMs)(deps.limits, ep) }, facts, deps.now());
     if (elig.kind === 'stop')
@@ -53587,8 +53594,9 @@ async function runChatLoop(deps, input) {
         return null;
     if (end)
         return end;
-    return (0,_swap_notice__WEBPACK_IMPORTED_MODULE_9__.sendSwapNotices)(ctx, { claimAndSend, guarded, io, rpc });
+    return (0,_swap_notice__WEBPACK_IMPORTED_MODULE_9__.sendSwapNotices)(ctx, loopHelpers);
 }
+const loopHelpers = { claimAndSend, guarded, io, rpc };
 /** The replies to unread inbounds of one pass. 'stop_loop' = no handle or a bad copy ended them (no swap notice). */
 async function replyToUnread(ctx) {
     const { deps, ep, result } = ctx;
@@ -53698,6 +53706,71 @@ function reportLostEpisode(logger, ep, stopReason, connected) {
     if (!ep.lastDefer || connected || !LOST_EPISODE_STOP_REASONS.has(stopReason))
         return;
     logger.error(`[parked] episode lost app=${ep.app} client=${ep.clientId} ep=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_2__.episodeHash)(ep._id)} mobile=${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(ep.mobile)} stop=${stopReason} lastDefer=${ep.lastDefer.reason} passes=${ep.passes ?? 0}`);
+}
+
+
+/***/ },
+
+/***/ "../../packages/tg-parked/src/run/hide-step.ts"
+/*!*****************************************************!*\
+  !*** ../../packages/tg-parked/src/run/hide-step.ts ***!
+  \*****************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   HIDE_MIN_LEFT_MS: () => (/* binding */ HIDE_MIN_LEFT_MS),
+/* harmony export */   hideOldMainOnce: () => (/* binding */ hideOldMainOnce),
+/* harmony export */   resetHiddenEpisodesForTest: () => (/* binding */ resetHiddenEpisodesForTest)
+/* harmony export */ });
+/* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
+/* harmony import */ var _pass_context__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ./pass-context */ "../../packages/tg-parked/src/run/pass-context.ts");
+
+
+/** Episodes whose old main was confirmed hidden in this process (bounded; after a restart one read-only check). */
+const hiddenEpisodes = new Set();
+/** Episode -> end of a flood wait Telegram returned to a hide (no new attempt before it). */
+const floodUntil = new Map();
+const HIDDEN_MAX = 1000;
+/** A full hide is near 12 s (hide-account.ts); with less left on the pass deadline the next pass tries. */
+const HIDE_MIN_LEFT_MS = 30000;
+function resetHiddenEpisodesForTest() {
+    hiddenEpisodes.clear();
+    floodUntil.clear();
+}
+/**
+ * Safety net for the old-main hide (owner 2026-12-25): after a pass's outcome and counters are settled, on its connection,
+ * until it is confirmed once. Never when the account is a main again. Nothing here changes the pass result: a failure,
+ * a flood or an abort is logged and the next pass tries again. A preempt ends it at once (no privacy call after it).
+ */
+async function hideOldMainOnce(deps, ep, client, guard, deadlineAt) {
+    if (!deps.hideOldMain || hiddenEpisodes.has(ep._id))
+        return;
+    const now = deps.now();
+    if (deadlineAt - now < HIDE_MIN_LEFT_MS || (floodUntil.get(ep._id) ?? 0) > now || guard.tripped)
+        return;
+    try {
+        const facts = await guard.race((0,_pass_context__WEBPACK_IMPORTED_MODULE_1__.storeCall)(deps, deps.adapter.accountFacts(ep.mobile, ep), 'accountFacts'));
+        if (facts.mainOfClientIds.length > 0)
+            return;
+        const r = await guard.race(deps.hideOldMain(client, ep.mobile, () => guard.tripped !== null));
+        if (hiddenEpisodes.size >= HIDDEN_MAX) {
+            hiddenEpisodes.clear();
+            floodUntil.clear();
+        }
+        if (r.hidden)
+            hiddenEpisodes.add(ep._id);
+        if (r.waitSeconds)
+            floodUntil.set(ep._id, deps.now() + r.waitSeconds * 1000);
+        if (r.hidden)
+            deps.logger.info(`[parked] old main ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__.maskMobile)(ep.mobile)} hidden`);
+        else
+            deps.logger.warn(`[parked] old main ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__.maskMobile)(ep.mobile)} not hidden this pass: ${r.reason ?? 'unknown'}`);
+    }
+    catch (error) {
+        deps.logger.warn(`[parked] old main hide on ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_0__.maskMobile)(ep.mobile)} ended: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_1__.describeError)(error)}`);
+    }
 }
 
 
@@ -54422,9 +54495,11 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _session_parked_session__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ../session/parked-session */ "../../packages/tg-parked/src/session/parked-session.ts");
 /* harmony import */ var _session_rpc_allowlist__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../session/rpc-allowlist */ "../../packages/tg-parked/src/session/rpc-allowlist.ts");
 /* harmony import */ var _chat_loop__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ./chat-loop */ "../../packages/tg-parked/src/run/chat-loop.ts");
-/* harmony import */ var _pass_context__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ./pass-context */ "../../packages/tg-parked/src/run/pass-context.ts");
-/* harmony import */ var _pass_guard__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ./pass-guard */ "../../packages/tg-parked/src/run/pass-guard.ts");
-/* harmony import */ var _pass_outcomes__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ./pass-outcomes */ "../../packages/tg-parked/src/run/pass-outcomes.ts");
+/* harmony import */ var _hide_step__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ./hide-step */ "../../packages/tg-parked/src/run/hide-step.ts");
+/* harmony import */ var _pass_context__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ./pass-context */ "../../packages/tg-parked/src/run/pass-context.ts");
+/* harmony import */ var _pass_guard__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ./pass-guard */ "../../packages/tg-parked/src/run/pass-guard.ts");
+/* harmony import */ var _pass_outcomes__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ./pass-outcomes */ "../../packages/tg-parked/src/run/pass-outcomes.ts");
+
 
 
 
@@ -54451,7 +54526,7 @@ const CONNECT_CAP_JITTER_MS = 30 * 60000;
 /** Bounded (one string): the last episode a missing persona was logged for (log once per episode). */
 let lastNoPersonaLogged = '';
 function eligibilityView(deps, ep) {
-    return { app: ep.app, clientId: ep.clientId, liveSinceMs: ep.liveSince ? ep.liveSince.getTime() : null, expiresAtMs: (0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.effectiveExpiresAtMs)(deps.limits, ep) };
+    return { app: ep.app, clientId: ep.clientId, liveSinceMs: ep.liveSince ? ep.liveSince.getTime() : null, expiresAtMs: (0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.effectiveExpiresAtMs)(deps.limits, ep) };
 }
 async function connectAndLoop(deps, ep, facts, session, fence, deadlineAt, result, guard, holder, sentToday) {
     let dialogs = null;
@@ -54462,12 +54537,12 @@ async function connectAndLoop(deps, ep, facts, session, fence, deadlineAt, resul
             connectTimeoutMs: Math.min(remainingMs, 60000),
             paramsOverride: { ..._constants__WEBPACK_IMPORTED_MODULE_2__.PARKED_CLIENT_PARAMS },
             beforeConnect: (c) => {
-                (0,_session_rpc_allowlist__WEBPACK_IMPORTED_MODULE_6__.installRpcAllowlist)(c, (denied) => deps.onRpcDenied?.(ep.mobile, denied.className));
+                (0,_session_rpc_allowlist__WEBPACK_IMPORTED_MODULE_6__.installRpcAllowlist)(c, (denied) => deps.onRpcDenied?.(ep.mobile, denied.className), { privacyHide: deps.hideOldMain !== undefined });
                 holder.client = c;
                 // Tripped while the session was being built: never start connect() (GramJS connect ignores destroy).
                 // The throw lands in openParkedSession's catch, which destroys the client.
                 if (guard.tripped)
-                    throw new _pass_guard__WEBPACK_IMPORTED_MODULE_9__.PassAborted(guard.tripped);
+                    throw new _pass_guard__WEBPACK_IMPORTED_MODULE_10__.PassAborted(guard.tripped);
             },
             onConnecting: (connecting) => holder.trackConnect(connecting),
         });
@@ -54496,18 +54571,21 @@ async function connectAndLoop(deps, ep, facts, session, fence, deadlineAt, resul
                 result.floodUntilMs = end.floodUntilMs;
         }
         if (result.outcome === 'ok' && result.replied > 0 && facts.floodCount > 0) {
-            await guard.race((0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.storeCall)(deps, deps.stores.leases.clearFloodCount(ep.mobile), 'clearFloodCount')).catch(() => false);
+            await guard.race((0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.storeCall)(deps, deps.stores.leases.clearFloodCount(ep.mobile), 'clearFloodCount')).catch(() => false);
             result.floodCount = 0;
         }
+        // Last, with the outcome and counters settled: the hide never changes them (hide-step.ts).
+        if (result.outcome === 'ok')
+            await (0,_hide_step__WEBPACK_IMPORTED_MODULE_8__.hideOldMainOnce)(deps, ep, client, guard, deadlineAt);
     }
     catch (error) {
-        if ((0,_pass_guard__WEBPACK_IMPORTED_MODULE_9__.isPassAborted)(error)) {
-            result.outcome = (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.abortOutcome)(error.reason);
+        if ((0,_pass_guard__WEBPACK_IMPORTED_MODULE_10__.isPassAborted)(error)) {
+            result.outcome = (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.abortOutcome)(error.reason);
             result.aborted = error.reason;
             result.error = error.message;
         }
         else {
-            await (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.classifyPassError)(deps, ep, facts, error, result);
+            await (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.classifyPassError)(deps, ep, facts, error, result);
         }
         deps.logger.warn(`[parked] pass on ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(ep.mobile)} ended ${result.outcome}: ${result.error}`);
     }
@@ -54519,34 +54597,34 @@ async function connectAndLoop(deps, ep, facts, session, fence, deadlineAt, resul
                 deps.adapter.recordDailyCounters?.(ep.mobile, { parkedInbound: result.newInbound });
             }
             catch (error) {
-                deps.logger.warn(`[parked] parked_inbound not recorded for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(ep.mobile)}: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.describeError)(error)}`);
+                deps.logger.warn(`[parked] parked_inbound not recorded for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(ep.mobile)}: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.describeError)(error)}`);
             }
         }
         try {
             dialogs?.cleanup();
         }
         catch (error) {
-            deps.logger.warn(`[parked] dialog cleanup failed for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(ep.mobile)}: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.describeError)(error)}`);
+            deps.logger.warn(`[parked] dialog cleanup failed for ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(ep.mobile)}: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.describeError)(error)}`);
         }
         await holder.dispose();
     }
 }
 async function runPass(deps, ep) {
     const startedAt = deps.now();
-    const result = (0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.newResult)(ep, 0);
+    const result = (0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.newResult)(ep, 0);
     const finish = () => {
         result.durationMs = deps.now() - startedAt;
         return result;
     };
-    if (!(await (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.settlePendingFlood)(deps, ep, result, startedAt)))
+    if (!(await (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.settlePendingFlood)(deps, ep, result, startedAt)))
         return finish();
     let facts;
     try {
-        facts = await (0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.storeCall)(deps, deps.adapter.accountFacts(ep.mobile, ep), 'accountFacts');
+        facts = await (0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.storeCall)(deps, deps.adapter.accountFacts(ep.mobile, ep), 'accountFacts');
     }
     catch (error) {
         result.outcome = 'transient';
-        result.error = `facts: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.describeError)(error)}`;
+        result.error = `facts: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.describeError)(error)}`;
         return finish();
     }
     result.floodCount = facts.floodCount;
@@ -54575,19 +54653,19 @@ async function runPass(deps, ep) {
         return finish();
     }
     // Review 4: the cap is per ACCOUNT (accountLeases), so a new episode of the same mobile inherits it.
-    const today = (0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.istDay)(startedAt);
+    const today = (0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.istDay)(startedAt);
     const capReached = () => {
         result.outcome = 'connect_cap';
-        result.waitUntilMs = (0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.nextIstDayStartMs)(startedAt) + Math.round(deps.random() * CONNECT_CAP_JITTER_MS);
+        result.waitUntilMs = (0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.nextIstDayStartMs)(startedAt) + Math.round(deps.random() * CONNECT_CAP_JITTER_MS);
         return finish();
     };
-    const used = Math.max((0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.todayCount)(facts.connectsToday, today), (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.todayCount)(ep.connectsToday, today));
+    const used = Math.max((0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.todayCount)(facts.connectsToday, today), (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.todayCount)(ep.connectsToday, today));
     if (used >= deps.limits.connectsPerDay)
         return capReached();
     let session;
     try {
-        session = await (0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.storeCall)(deps, deps.adapter.readSession(ep.mobile), 'readSession');
-        if (session && (await (0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.storeCall)(deps, deps.stores.leases.isUsersSession(session, ep.mobile), 'isUsersSession'))) {
+        session = await (0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.storeCall)(deps, deps.adapter.readSession(ep.mobile), 'readSession');
+        if (session && (await (0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.storeCall)(deps, deps.stores.leases.isUsersSession(session, ep.mobile), 'isUsersSession'))) {
             result.outcome = 'skipped_ineligible';
             result.stopReason = 'shared_key';
             return finish();
@@ -54595,7 +54673,7 @@ async function runPass(deps, ep) {
     }
     catch (error) {
         result.outcome = 'transient';
-        result.error = `session check: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.describeError)(error)}`;
+        result.error = `session check: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.describeError)(error)}`;
         return finish();
     }
     if (!session) {
@@ -54606,11 +54684,11 @@ async function runPass(deps, ep) {
     // Re-review 2 nit: capped like every other store call. A late success after the cap leaves the lease to its TTL.
     let acquired;
     try {
-        acquired = await (0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.storeCall)(deps, (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_0__.acquireParkedLease)(deps.stores.leases, ep.mobile, { kind: 'parked', owner: deps.owner, app: ep.app, clientId: ep.clientId }, deps.limits.leaseTtlMs), 'acquireParkedLease');
+        acquired = await (0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.storeCall)(deps, (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_0__.acquireParkedLease)(deps.stores.leases, ep.mobile, { kind: 'parked', owner: deps.owner, app: ep.app, clientId: ep.clientId }, deps.limits.leaseTtlMs), 'acquireParkedLease');
     }
     catch (error) {
         result.outcome = 'transient';
-        result.error = `lease: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.describeError)(error)}`;
+        result.error = `lease: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.describeError)(error)}`;
         return finish();
     }
     if (acquired.ok !== true) {
@@ -54624,8 +54702,8 @@ async function runPass(deps, ep) {
     const fence = acquired.fence;
     const acquiredAtMs = deps.now();
     const deadlineAt = acquiredAtMs + deps.limits.passDeadlineMs;
-    const holder = new _pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.ClientHolder(deps, ep.mobile);
-    const guard = new _pass_guard__WEBPACK_IMPORTED_MODULE_9__.PassGuard({
+    const holder = new _pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.ClientHolder(deps, ep.mobile);
+    const guard = new _pass_guard__WEBPACK_IMPORTED_MODULE_10__.PassGuard({
         store: deps.stores.leases,
         mobile: ep.mobile,
         owner: deps.owner,
@@ -54642,18 +54720,18 @@ async function runPass(deps, ep) {
     });
     guard.start();
     // Round 3 (lease tail): renewed until the release, so it cannot expire while a socket may still be open.
-    const renewer = (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.startLeaseRenewer)(deps, ep.mobile, fence, acquiredAtMs);
+    const renewer = (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.startLeaseRenewer)(deps, ep.mobile, fence, acquiredAtMs);
     try {
         // Round 3 (M8): kill switch re-read under the lease, before the CAS and the connect.
-        if (await (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.killSwitchOffUnderLease)(deps, ep, guard, result))
+        if (await (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.killSwitchOffUnderLease)(deps, ep, guard, result))
             return finish();
         // Re-check under the lease, right before connect (the account may have gone live since the first read).
         try {
-            facts = await guard.race((0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.storeCall)(deps, deps.adapter.accountFacts(ep.mobile, ep), 'accountFacts'));
+            facts = await guard.race((0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.storeCall)(deps, deps.adapter.accountFacts(ep.mobile, ep), 'accountFacts'));
         }
         catch (error) {
-            result.outcome = (0,_pass_guard__WEBPACK_IMPORTED_MODULE_9__.isPassAborted)(error) ? (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.abortOutcome)(error.reason) : 'transient';
-            result.error = `facts: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.describeError)(error)}`;
+            result.outcome = (0,_pass_guard__WEBPACK_IMPORTED_MODULE_10__.isPassAborted)(error) ? (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.abortOutcome)(error.reason) : 'transient';
+            result.error = `facts: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.describeError)(error)}`;
             return finish();
         }
         const again = (0,_registry_eligibility__WEBPACK_IMPORTED_MODULE_3__.evaluateEligibility)(eligibilityView(deps, ep), facts, deps.now());
@@ -54671,11 +54749,11 @@ async function runPass(deps, ep) {
         const patch = { passes, lastPassAt: new Date(deps.now()), ...(ep.state === 'pending' ? { state: 'active' } : {}) };
         let casOk = false;
         try {
-            casOk = await guard.race((0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.storeCall)(deps, deps.stores.episodes.transition(ep._id, ep.version, patch, new Date(deps.now())), 'transition'));
+            casOk = await guard.race((0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.storeCall)(deps, deps.stores.episodes.transition(ep._id, ep.version, patch, new Date(deps.now())), 'transition'));
         }
         catch (error) {
-            if ((0,_pass_guard__WEBPACK_IMPORTED_MODULE_9__.isPassAborted)(error)) {
-                result.outcome = (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.abortOutcome)(error.reason);
+            if ((0,_pass_guard__WEBPACK_IMPORTED_MODULE_10__.isPassAborted)(error)) {
+                result.outcome = (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.abortOutcome)(error.reason);
                 result.error = error.message;
                 return finish();
             }
@@ -54690,11 +54768,11 @@ async function runPass(deps, ep) {
         result.passes = passes;
         let counted;
         try {
-            counted = await guard.race((0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.storeCall)(deps, deps.stores.leases.recordConnect(ep.mobile, deps.owner, fence, today, deps.limits.connectsPerDay), 'recordConnect'));
+            counted = await guard.race((0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.storeCall)(deps, deps.stores.leases.recordConnect(ep.mobile, deps.owner, fence, today, deps.limits.connectsPerDay), 'recordConnect'));
         }
         catch (error) {
-            result.outcome = (0,_pass_guard__WEBPACK_IMPORTED_MODULE_9__.isPassAborted)(error) ? (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.abortOutcome)(error.reason) : 'transient';
-            result.error = `connect count: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.describeError)(error)}`;
+            result.outcome = (0,_pass_guard__WEBPACK_IMPORTED_MODULE_10__.isPassAborted)(error) ? (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.abortOutcome)(error.reason) : 'transient';
+            result.error = `connect count: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.describeError)(error)}`;
             return finish();
         }
         if (!counted.ok) {
@@ -54709,7 +54787,7 @@ async function runPass(deps, ep) {
         }
         const connectsToday = { day: today, n: counted.n };
         result.connectsToday = connectsToday;
-        const sentToday = Math.max((0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.todayCount)(ep.repliesToday, today), (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_10__.todayCount)(facts.repliesToday, today));
+        const sentToday = Math.max((0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.todayCount)(ep.repliesToday, today), (0,_pass_outcomes__WEBPACK_IMPORTED_MODULE_11__.todayCount)(facts.repliesToday, today));
         await connectAndLoop(deps, ep, facts, session, fence, deadlineAt, result, guard, holder, sentToday);
     }
     finally {
@@ -54723,10 +54801,44 @@ async function runPass(deps, ep) {
         finally {
             renewer.stop();
         }
-        await (0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.storeCall)(deps, (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_0__.releaseLease)(deps.stores.leases, ep.mobile, deps.owner, fence), 'releaseLease')
-            .catch((error) => deps.logger.warn(`[parked] lease release on ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(ep.mobile)} failed: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_8__.describeError)(error)}; it expires with its TTL`));
+        await (0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.storeCall)(deps, (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_0__.releaseLease)(deps.stores.leases, ep.mobile, deps.owner, fence), 'releaseLease')
+            .catch((error) => deps.logger.warn(`[parked] lease release on ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(ep.mobile)} failed: ${(0,_pass_context__WEBPACK_IMPORTED_MODULE_9__.describeError)(error)}; it expires with its TTL`));
     }
     return finish();
+}
+
+
+/***/ },
+
+/***/ "../../packages/tg-parked/src/run/pre-restart-notice.ts"
+/*!**************************************************************!*\
+  !*** ../../packages/tg-parked/src/run/pre-restart-notice.ts ***!
+  \**************************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   sendSwapNoticesBeforeRestart: () => (/* binding */ sendSwapNoticesBeforeRestart)
+/* harmony export */ });
+/* harmony import */ var _constants__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../constants */ "../../packages/tg-parked/src/constants.ts");
+/* harmony import */ var _chat_loop__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ./chat-loop */ "../../packages/tg-parked/src/run/chat-loop.ts");
+/* harmony import */ var _pass_context__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ./pass-context */ "../../packages/tg-parked/src/run/pass-context.ts");
+/* harmony import */ var _swap_notice__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ./swap-notice */ "../../packages/tg-parked/src/run/swap-notice.ts");
+
+
+
+
+/**
+ * Swap notices from the old main's own live process, after CMS committed the swap and before the restart (owner
+ * 2026-12-25). Same audience, order, text, gaps, refusal rule and parkedChats records (same episode id) as the parked
+ * pass, so the parked responder later sends only to the people left. No parked lease: `sendGate` replaces eligibility
+ * and the lease check before each send. Throws what a parked pass throws (flood, auth, session): the caller restarts.
+ */
+async function sendSwapNoticesBeforeRestart(deps, input) {
+    const ctx = { ...input, deps, sentThisPass: 0 };
+    await (0,_pass_context__WEBPACK_IMPORTED_MODULE_2__.withTimeout)(ctx.dialogs.initialize(_constants__WEBPACK_IMPORTED_MODULE_0__.DIALOG_LIMIT), Math.max(0, input.deadlineAt - deps.now()), 'dialogs.initialize');
+    return (0,_swap_notice__WEBPACK_IMPORTED_MODULE_3__.sendSwapNotices)(ctx, _chat_loop__WEBPACK_IMPORTED_MODULE_1__.loopHelpers);
 }
 
 
@@ -55133,23 +55245,31 @@ async function noticeLoop(ctx, { claimAndSend, guarded, io, rpc }) {
     const decided = paid.length > 0 ? await io(ctx, chats.findDecisions(ep._id, paid), 'findDecisions') : new Map();
     const todo = paid.filter((id) => !decided.has(id));
     const n = { sent: 0, failed: 0, notInDialogs: 0 };
+    const tried = new Set(); // one attempt per person in this run, payer or active writer
     let end = null;
     let i = 0;
     let refused = 0; // PEER_FLOOD refusals: this pass, and in a row
     let inRow = 0;
-    if (todo.length > 0) {
+    if (todo.length > 0 || ctx.activeChats) {
         const main = await (0,_main_copy__WEBPACK_IMPORTED_MODULE_5__.readMain)(ctx, io);
         if (!main) {
             deps.logger.warn(`[parked] no valid main handle for ${ep.clientId}; no swap notice from ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_4__.maskMobile)(ep.mobile)}`);
             return null;
         }
-        const rows = await io(ctx, chats.readUserDataCounts(ep.persona, todo), 'readUserDataCounts');
-        for (; i < todo.length; i += 1) {
+        const rows = todo.length > 0 ? await io(ctx, chats.readUserDataCounts(ep.persona, todo), 'readUserDataCounts') : new Map();
+        for (;;) {
             const gap = ctx.sentThisPass + refused > 0 ? (0,_reply_pacing__WEBPACK_IMPORTED_MODULE_1__.sendGapMs)(deps.random(), ctx.limited) : 0;
             // The pass cap counts every send tried (replies went first); the time left keeps the gap plus the send's RPCs.
             if (ctx.sentThisPass + refused >= ctx.caps.perPass || ctx.deadlineAt - deps.now() < gap + 2 * deps.limits.rpcDeadlineMs)
                 break;
-            const chatId = todo[i];
+            // Before the restart: an active writer who is ready goes before the next payer (asked again at every step).
+            const active = ctx.activeChats ? (await io(ctx, ctx.activeChats(), 'activeChats')).find((id) => !tried.has(id)) : undefined;
+            if (active === undefined && i >= todo.length)
+                break; // the payers are done: never wait for new writers
+            const chatId = active ?? todo[i++];
+            const back = () => { if (active === undefined)
+                i -= 1; }; // a payer not handled stays left
+            tried.add(chatId);
             const entity = await rpc(ctx, ctx.dialogs.getEntity(chatId), 'getEntity').catch((error) => {
                 if (ctx.guard?.tripped)
                     throw error;
@@ -55159,12 +55279,14 @@ async function noticeLoop(ctx, { claimAndSend, guarded, io, rpc }) {
                 n.notInDialogs += 1;
                 continue;
             }
-            const row = rows.get(chatId);
+            const row = active === undefined ? rows.get(chatId) : (await io(ctx, chats.readUserDataCounts(ep.persona, [chatId]), 'readUserDataCounts')).get(chatId);
             if ((0,_reply_reply_policy__WEBPACK_IMPORTED_MODULE_2__.userDataSkip)(row, deps.now()))
                 continue;
             const copy = (0,_main_copy__WEBPACK_IMPORTED_MODULE_5__.renderCopy)(ctx, main.handle, 'swap notice');
-            if (!copy)
+            if (!copy) {
+                back();
                 break;
+            }
             if (gap > 0)
                 await guarded(ctx, Promise.resolve(deps.sleep(gap)));
             const key = { episodeId: ep._id, app: ep.app, mobile: ep.mobile, clientId: ep.clientId, persona: ep.persona, chatId, lastMessageId: 0, lastInboundAt: 0, kind: 'notice' };
@@ -55179,13 +55301,12 @@ async function noticeLoop(ctx, { claimAndSend, guarded, io, rpc }) {
                 n.failed += 1;
                 refused += 1;
                 inRow += 1;
-                if (inRow >= _constants__WEBPACK_IMPORTED_MODULE_0__.NOTICE_REFUSALS_MAX) {
-                    i += 1;
-                    break;
-                } // the people left go at the next normal pass
+                if (inRow >= _constants__WEBPACK_IMPORTED_MODULE_0__.NOTICE_REFUSALS_MAX)
+                    break; // the people left go at the next normal pass
                 continue;
             }
             if (step !== 'next') {
+                back();
                 end = step;
                 break;
             }
@@ -55195,6 +55316,7 @@ async function noticeLoop(ctx, { claimAndSend, guarded, io, rpc }) {
     }
     if (i >= todo.length && !end && inRow < _constants__WEBPACK_IMPORTED_MODULE_0__.NOTICE_REFUSALS_MAX)
         result.noticesDone = true;
+    result.notices = { audience: paid.length, sent: n.sent, failed: n.failed, left: todo.length - i };
     deps.logger.info(`[parked] swap notices app=${ep.app} ep=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_3__.episodeHash)(ep._id)} audience=${paid.length} before=${paid.length - todo.length} sent=${n.sent} failed=${n.failed} notInDialogs=${n.notInDialogs} left=${todo.length - i}${result.noticesDone ? ' done' : ''}`);
     return end;
 }
@@ -55620,8 +55742,8 @@ __webpack_require__.r(__webpack_exports__);
 
 /**
  * RPC allowlist for parked sessions (design I9): read dialogs/history, send a message, mark read, plus the
- * GramJS internals a connect and an entity resolve need. Everything else (profile, privacy, username, 2FA,
- * auth removal, joins, presence, downloads) is refused before it reaches Telegram.
+ * GramJS internals a connect and an entity resolve need (plus, where the hide is wired, the old-main hide calls). Everything
+ * else (profile, username, 2FA, auth removal, joins, presence, downloads) is refused before it reaches Telegram.
  * Wrappers (InvokeWithLayer, InitConnection, ...) are checked through their nested `.query`.
  * Installed by the P3 runner; the P1 scraper shim does not install it (parity).
  */
@@ -55650,6 +55772,19 @@ const PARKED_RPC_ALLOWLIST = new Set([
     'messages.SendMessage',
     'messages.ReadHistory',
 ]);
+/** The old-main hide (owner 2026-12-25, run/hide-step.ts): the five hide keys, DisallowAll (plus the paid-user call list). */
+const HIDE_KEYS = new Set(['InputPrivacyKeyProfilePhoto', 'InputPrivacyKeyStatusTimestamp', 'InputPrivacyKeyForwards', 'InputPrivacyKeyPhoneNumber', 'InputPrivacyKeyPhoneCall']);
+function isHideCall(request) {
+    const r = request;
+    if (!HIDE_KEYS.has(String(r?.key?.className)))
+        return false;
+    if (r?.className === 'account.GetPrivacy')
+        return true;
+    if (r?.className !== 'account.SetPrivacy' || !Array.isArray(r.rules))
+        return false;
+    const names = r.rules.map((rule) => String(rule?.className)).sort().join(',');
+    return names === 'InputPrivacyValueDisallowAll' || names === 'InputPrivacyValueAllowUsers,InputPrivacyValueDisallowAll';
+}
 class ParkedRpcDeniedError extends Error {
     constructor(className) {
         super(`${_errors_error_policy__WEBPACK_IMPORTED_MODULE_0__.PARKED_RPC_DENIED}: ${className}`);
@@ -55663,11 +55798,11 @@ function classNameOf(request) {
     return typeof name === 'string' && name ? name : 'unknown';
 }
 /** The first refused class name in the request chain, or null when every level is allowed. */
-function deniedClassName(request, maxDepth = 5) {
+function deniedClassName(request, maxDepth = 5, opts = {}) {
     let current = request;
     for (let depth = 0; depth <= maxDepth; depth += 1) {
         const name = classNameOf(current);
-        if (!PARKED_RPC_ALLOWLIST.has(name))
+        if (!PARKED_RPC_ALLOWLIST.has(name) && !(opts.privacyHide && isHideCall(current)))
             return name;
         const nested = current.query;
         if (nested === undefined || nested === null)
@@ -55683,10 +55818,10 @@ function isAllowedRequest(request) {
  * Wrap `client.invoke`. A refused request rejects with ParkedRpcDeniedError and is never sent.
  * Returns an uninstall function that restores the original invoke.
  */
-function installRpcAllowlist(client, onDenied) {
+function installRpcAllowlist(client, onDenied, opts = {}) {
     const original = client.invoke;
     const guarded = function (request, ...rest) {
-        const denied = deniedClassName(request);
+        const denied = deniedClassName(request, 5, opts);
         if (denied !== null) {
             const error = new ParkedRpcDeniedError(denied);
             try {
@@ -55718,6 +55853,63 @@ function installRpcAllowlist(client, onDenied) {
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 
+
+
+/***/ },
+
+/***/ "../../packages/tg-persona/src/hide-account.ts"
+/*!*****************************************************!*\
+  !*** ../../packages/tg-persona/src/hide-account.ts ***!
+  \*****************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   HIDDEN_PRIVACY: () => (/* binding */ HIDDEN_PRIVACY),
+/* harmony export */   hideAccount: () => (/* binding */ hideAccount)
+/* harmony export */ });
+/* harmony import */ var telegram__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! telegram */ "telegram");
+/* harmony import */ var telegram__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(telegram__WEBPACK_IMPORTED_MODULE_0__);
+/* harmony import */ var _persona_verifier__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ./persona-verifier */ "../../packages/tg-persona/src/persona-verifier.ts");
+
+
+/**
+ * Hide an old main after a swap (owner 2026-12-25), through the connection that already runs it (never a backup login).
+ * The five rules must contain DisallowAll. Exceptions stay: a PhoneCall rule with AllowUsers (paid users who may call)
+ * plus DisallowAll is correct, exactly as ensurePrivacy judges every rule. Read first, write only what is wrong,
+ * then read back; already hidden = reads only.
+ */
+const HIDDEN_PRIVACY = [
+    { key: new telegram__WEBPACK_IMPORTED_MODULE_0__.Api.InputPrivacyKeyProfilePhoto(), label: 'ProfilePhoto', desired: 'disallow' },
+    { key: new telegram__WEBPACK_IMPORTED_MODULE_0__.Api.InputPrivacyKeyStatusTimestamp(), label: 'LastSeen', desired: 'disallow' },
+    { key: new telegram__WEBPACK_IMPORTED_MODULE_0__.Api.InputPrivacyKeyForwards(), label: 'Forwards', desired: 'disallow' },
+    { key: new telegram__WEBPACK_IMPORTED_MODULE_0__.Api.InputPrivacyKeyPhoneNumber(), label: 'PhoneNumber', desired: 'disallow' },
+    { key: new telegram__WEBPACK_IMPORTED_MODULE_0__.Api.InputPrivacyKeyPhoneCall(), label: 'PhoneCall', desired: 'disallow' },
+];
+/** Gaps that keep a full hide (5 reads, 5 writes, 5 read-backs) near 12 s. */
+const HIDE_GAP_MS = { read: 400, write: 1500 };
+/** Never throws. A flood ends the attempt (reason flood_wait); `stop` true = no further privacy call. */
+async function hideAccount(client, mobile, stop, gapMs = (p) => HIDE_GAP_MS[p]) {
+    const opts = { gapMs, stopOnFlood: true, stop };
+    try {
+        const first = await (0,_persona_verifier__WEBPACK_IMPORTED_MODULE_1__.ensurePrivacy)(client, mobile, HIDDEN_PRIVACY, opts);
+        if (first.updated === 0 && first.allConfirmed)
+            return { hidden: true };
+        if (first.readFailures > 0 || first.writeFailures > 0) {
+            return { hidden: false, reason: `read failures ${first.readFailures}, write failures ${first.writeFailures}` };
+        }
+        const back = await (0,_persona_verifier__WEBPACK_IMPORTED_MODULE_1__.ensurePrivacy)(client, mobile, HIDDEN_PRIVACY, opts);
+        if (back.updated === 0 && back.allConfirmed)
+            return { hidden: true };
+        return { hidden: false, reason: 'not confirmed on read-back' };
+    }
+    catch (error) {
+        if (!(0,_persona_verifier__WEBPACK_IMPORTED_MODULE_1__.isFlood)(error))
+            return { hidden: false, reason: String(error?.errorMessage ?? error?.message ?? error) };
+        return { hidden: false, reason: 'flood_wait', ...(typeof error?.seconds === 'number' ? { waitSeconds: error.seconds } : {}) };
+    }
+}
 
 
 /***/ },
@@ -56027,6 +56219,8 @@ function formatPersonaTimestampShort(value, nowMs = Date.now()) {
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   __resetPersonaFailureBudgetForTests: () => (/* binding */ __resetPersonaFailureBudgetForTests),
+/* harmony export */   ensurePrivacy: () => (/* binding */ ensurePrivacy),
+/* harmony export */   isFlood: () => (/* binding */ isFlood),
 /* harmony export */   verifyAndCorrectPersona: () => (/* binding */ verifyAndCorrectPersona)
 /* harmony export */ });
 /* harmony import */ var telegram__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! telegram */ "telegram");
@@ -56190,13 +56384,16 @@ const FULL_PRIVACY = [
     { key: new telegram__WEBPACK_IMPORTED_MODULE_0__.Api.InputPrivacyKeyPhoneNumber(), label: 'PhoneNumber', desired: 'disallow' },
     { key: new telegram__WEBPACK_IMPORTED_MODULE_0__.Api.InputPrivacyKeyStatusTimestamp(), label: 'LastSeen', desired: 'allow' },
 ];
-async function ensurePrivacy(client, mobile, expectations) {
+const isFlood = (err) => /FLOOD/i.test(String(err?.errorMessage ?? err?.message ?? '')) || typeof err?.seconds === 'number';
+async function ensurePrivacy(client, mobile, expectations, opts = {}) {
     let readFailures = 0;
     let writeFailures = 0;
     // Phase 1: sequential reads with small human-like gaps
     const mismatches = [];
     for (const expectation of expectations) {
         const { key, label, desired } = expectation;
+        if (opts.stop?.())
+            throw new Error('privacy run stopped');
         try {
             const current = await client.invoke(new telegram__WEBPACK_IMPORTED_MODULE_0__.Api.account.GetPrivacy({ key }));
             const hasAllowAll = current.rules.some((r) => r.className === 'PrivacyValueAllowAll');
@@ -56211,10 +56408,12 @@ async function ensurePrivacy(client, mobile, expectations) {
             }
         }
         catch (err) {
+            if (opts.stopOnFlood && isFlood(err))
+                throw err;
             logger.warn(`[Persona] [${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_9__.maskMobile)(mobile)}] ${label}: read failed — ${err.message}`);
             readFailures++;
         }
-        await delay(gaussianRandom(1500, 500, 800, 3000));
+        await delay(opts.gapMs ? opts.gapMs('read') : gaussianRandom(1500, 500, 800, 3000));
     }
     if (mismatches.length === 0) {
         return { updated: 0, readFailures, writeFailures, allConfirmed: readFailures === 0 };
@@ -56222,6 +56421,8 @@ async function ensurePrivacy(client, mobile, expectations) {
     // Phase 2: sequential writes with human-like delays between toggles
     let updated = 0;
     for (const { key, label, desired } of mismatches) {
+        if (opts.stop?.())
+            throw new Error('privacy run stopped');
         try {
             const rules = desired === 'allow'
                 ? [new telegram__WEBPACK_IMPORTED_MODULE_0__.Api.InputPrivacyValueAllowAll()]
@@ -56231,10 +56432,12 @@ async function ensurePrivacy(client, mobile, expectations) {
             updated++;
         }
         catch (err) {
+            if (opts.stopOnFlood && isFlood(err))
+                throw err;
             logger.warn(`[Persona] [${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_9__.maskMobile)(mobile)}] ${label}: write failed — ${err.message}`);
             writeFailures++;
         }
-        await delay(gaussianRandom(5000, 2000, 3000, 10000));
+        await delay(opts.gapMs ? opts.gapMs('write') : gaussianRandom(5000, 2000, 3000, 10000));
     }
     return { updated, readFailures, writeFailures, allConfirmed: readFailures === 0 && writeFailures === 0 };
 }
@@ -65591,14 +65794,16 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _http_routes_details_routes__WEBPACK_IMPORTED_MODULE_39__ = __webpack_require__(/*! ../http/routes/details.routes */ "./src/http/routes/details.routes.ts");
 /* harmony import */ var _http_routes_api_docs_routes__WEBPACK_IMPORTED_MODULE_40__ = __webpack_require__(/*! ../http/routes/api-docs.routes */ "./src/http/routes/api-docs.routes.ts");
 /* harmony import */ var _http_routes_web_chat_routes__WEBPACK_IMPORTED_MODULE_41__ = __webpack_require__(/*! ../http/routes/web-chat.routes */ "./src/http/routes/web-chat.routes.ts");
-/* harmony import */ var swagger_ui_express__WEBPACK_IMPORTED_MODULE_42__ = __webpack_require__(/*! swagger-ui-express */ "swagger-ui-express");
-/* harmony import */ var swagger_ui_express__WEBPACK_IMPORTED_MODULE_42___default = /*#__PURE__*/__webpack_require__.n(swagger_ui_express__WEBPACK_IMPORTED_MODULE_42__);
-/* harmony import */ var _http_swagger_config__WEBPACK_IMPORTED_MODULE_43__ = __webpack_require__(/*! ../http/swagger-config */ "./src/http/swagger-config.ts");
-/* harmony import */ var _tg_analytics__WEBPACK_IMPORTED_MODULE_44__ = __webpack_require__(/*! @tg/analytics */ "../../packages/tg-analytics/src/index.ts");
-/* harmony import */ var _app_notifications__WEBPACK_IMPORTED_MODULE_45__ = __webpack_require__(/*! ./app-notifications */ "./src/bootstrap/app-notifications.ts");
-/* harmony import */ var _process_info__WEBPACK_IMPORTED_MODULE_46__ = __webpack_require__(/*! ./process-info */ "./src/bootstrap/process-info.ts");
-/* harmony import */ var _shutdown_signal__WEBPACK_IMPORTED_MODULE_47__ = __webpack_require__(/*! ./shutdown-signal */ "./src/bootstrap/shutdown-signal.ts");
-/* harmony import */ var _http_express_server_access__WEBPACK_IMPORTED_MODULE_48__ = __webpack_require__(/*! ../http/express-server-access */ "./src/http/express-server-access.ts");
+/* harmony import */ var _telegram_swap_restart_notices__WEBPACK_IMPORTED_MODULE_42__ = __webpack_require__(/*! ../telegram/swap-restart-notices */ "./src/telegram/swap-restart-notices.ts");
+/* harmony import */ var swagger_ui_express__WEBPACK_IMPORTED_MODULE_43__ = __webpack_require__(/*! swagger-ui-express */ "swagger-ui-express");
+/* harmony import */ var swagger_ui_express__WEBPACK_IMPORTED_MODULE_43___default = /*#__PURE__*/__webpack_require__.n(swagger_ui_express__WEBPACK_IMPORTED_MODULE_43__);
+/* harmony import */ var _http_swagger_config__WEBPACK_IMPORTED_MODULE_44__ = __webpack_require__(/*! ../http/swagger-config */ "./src/http/swagger-config.ts");
+/* harmony import */ var _tg_analytics__WEBPACK_IMPORTED_MODULE_45__ = __webpack_require__(/*! @tg/analytics */ "../../packages/tg-analytics/src/index.ts");
+/* harmony import */ var _app_notifications__WEBPACK_IMPORTED_MODULE_46__ = __webpack_require__(/*! ./app-notifications */ "./src/bootstrap/app-notifications.ts");
+/* harmony import */ var _process_info__WEBPACK_IMPORTED_MODULE_47__ = __webpack_require__(/*! ./process-info */ "./src/bootstrap/process-info.ts");
+/* harmony import */ var _shutdown_signal__WEBPACK_IMPORTED_MODULE_48__ = __webpack_require__(/*! ./shutdown-signal */ "./src/bootstrap/shutdown-signal.ts");
+/* harmony import */ var _http_express_server_access__WEBPACK_IMPORTED_MODULE_49__ = __webpack_require__(/*! ../http/express-server-access */ "./src/http/express-server-access.ts");
+
 
 
 
@@ -65649,7 +65854,7 @@ __webpack_require__.r(__webpack_exports__);
 
 
 const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_27__.Logger("tg-aut:app");
-const sendAnalyticsNotice = (title, text, tag) => (0,_app_notifications__WEBPACK_IMPORTED_MODULE_45__.sendAppOperatorNotification)({
+const sendAnalyticsNotice = (title, text, tag) => (0,_app_notifications__WEBPACK_IMPORTED_MODULE_46__.sendAppOperatorNotification)({
     title,
     severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.NotificationSeverity.WARNING,
     fields: [
@@ -65659,8 +65864,8 @@ const sendAnalyticsNotice = (title, text, tag) => (0,_app_notifications__WEBPACK
     ],
     tags: ["analytics", tag],
 }, "Failed to send analytics notification");
-const analyticsLossNotifier = (0,_tg_analytics__WEBPACK_IMPORTED_MODULE_44__.createLossNotifier)((text) => sendAnalyticsNotice("Analytics rows lost", text, "data-loss"));
-const analyticsStallNotifier = (0,_tg_analytics__WEBPACK_IMPORTED_MODULE_44__.createAlertNotifier)((text) => sendAnalyticsNotice("Analytics sink needs attention", text, "stalled"));
+const analyticsLossNotifier = (0,_tg_analytics__WEBPACK_IMPORTED_MODULE_45__.createLossNotifier)((text) => sendAnalyticsNotice("Analytics rows lost", text, "data-loss"));
+const analyticsStallNotifier = (0,_tg_analytics__WEBPACK_IMPORTED_MODULE_45__.createAlertNotifier)((text) => sendAnalyticsNotice("Analytics sink needs attention", text, "stalled"));
 function redactAuthQuery(url) {
     return (url || "").replace(/([?&](?:apiKey|apikey|api_key)=)[^&]*/gi, "$1[redacted]");
 }
@@ -65763,7 +65968,7 @@ class ExpressServer {
         this.port = parseInt(process.env.PORT || "3000", 10);
         this.isRunning = false;
         // Initialize Swagger spec on server start - generates and writes swagger.json file
-        const swaggerJsonPath = (0,_http_swagger_config__WEBPACK_IMPORTED_MODULE_43__.initializeSwaggerSpec)();
+        const swaggerJsonPath = (0,_http_swagger_config__WEBPACK_IMPORTED_MODULE_44__.initializeSwaggerSpec)();
         // Swagger UI configuration - points to the static swagger.json file
         const swaggerUiOptions = {
             customCss: ".swagger-ui .topbar { display: none }",
@@ -65773,14 +65978,14 @@ class ExpressServer {
             },
         };
         // Serve Swagger UI - it will fetch the spec from /swagger.json
-        this.app.use("/apim", (swagger_ui_express__WEBPACK_IMPORTED_MODULE_42___default().serve), swagger_ui_express__WEBPACK_IMPORTED_MODULE_42___default().setup(null, swaggerUiOptions));
+        this.app.use("/apim", (swagger_ui_express__WEBPACK_IMPORTED_MODULE_43___default().serve), swagger_ui_express__WEBPACK_IMPORTED_MODULE_43___default().setup(null, swaggerUiOptions));
         // Shared handler for serving swagger.json with fallback regeneration
         const serveSwaggerJson = (req, res) => {
             try {
-                let filePath = (0,_http_swagger_config__WEBPACK_IMPORTED_MODULE_43__.getSwaggerJsonPath)();
+                let filePath = (0,_http_swagger_config__WEBPACK_IMPORTED_MODULE_44__.getSwaggerJsonPath)();
                 if (!fs__WEBPACK_IMPORTED_MODULE_2___default().existsSync(filePath)) {
                     logger.log("swagger.json not found, regenerating...");
-                    const regeneratedPath = (0,_http_swagger_config__WEBPACK_IMPORTED_MODULE_43__.regenerateSwaggerSpec)();
+                    const regeneratedPath = (0,_http_swagger_config__WEBPACK_IMPORTED_MODULE_44__.regenerateSwaggerSpec)();
                     if (regeneratedPath) {
                         filePath = regeneratedPath;
                     }
@@ -65859,6 +66064,8 @@ class ExpressServer {
         });
         // Authentication middleware
         this.app.use(_http_middlewares_auth_middleware__WEBPACK_IMPORTED_MODULE_24__.authMiddleware);
+        // A committed swap's notices before the restart: CMS calls about the main get 503 (telegram/swap-restart-notices.ts).
+        this.app.use(_telegram_swap_restart_notices__WEBPACK_IMPORTED_MODULE_42__.refuseDuringSwapNotices);
         // CORS
         this.app.use(cors__WEBPACK_IMPORTED_MODULE_1___default()({ exposedHeaders: ["X-Media-Variant", "Content-Range", "Accept-Ranges", "Retry-After"] }));
         // Early flush middleware
@@ -65882,7 +66089,7 @@ class ExpressServer {
                 // Expected chat-viewer answers (UNKNOWN_CHAT, NO_PHOTO, 429, 503 BUSY, ...) are not failures.
                 if ((0,_routes_telegram_viewer_policy__WEBPACK_IMPORTED_MODULE_19__.shouldAlertHttpFailure)(req, res)) {
                     const headerApiKey = (0,_http_middlewares_auth_middleware__WEBPACK_IMPORTED_MODULE_24__.getHeaderValue)(req, "x-api-key");
-                    void (0,_app_notifications__WEBPACK_IMPORTED_MODULE_45__.sendAppNotification)(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.ChannelCategory.HTTP_FAILURES, {
+                    void (0,_app_notifications__WEBPACK_IMPORTED_MODULE_46__.sendAppNotification)(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.ChannelCategory.HTTP_FAILURES, {
                         title: "HTTP failed",
                         severity: res.statusCode >= 500 ? _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.NotificationSeverity.ERROR : _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.NotificationSeverity.WARNING,
                         fields: [
@@ -65944,7 +66151,7 @@ class ExpressServer {
                 stack:  true ? errorStack : 0,
             });
             // Send notification (don't await to avoid blocking response)
-            void (0,_app_notifications__WEBPACK_IMPORTED_MODULE_45__.sendAppOperatorNotification)({
+            void (0,_app_notifications__WEBPACK_IMPORTED_MODULE_46__.sendAppOperatorNotification)({
                 title: "Request failed",
                 severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.NotificationSeverity.ERROR,
                 summary: errorDetails.message,
@@ -66076,7 +66283,7 @@ class ExpressServer {
                 // unreachable Supabase, or an absent `pg` driver all resolve to "analytics disabled" and
                 // BOOT continues untouched. Placed after the Mongo connect so a failure here can never be
                 // confused with a real database problem.
-                void (0,_tg_analytics__WEBPACK_IMPORTED_MODULE_44__.initAnalytics)({
+                void (0,_tg_analytics__WEBPACK_IMPORTED_MODULE_45__.initAnalytics)({
                     connectionString: process.env.ANALYTICS_DB_URL,
                     logger,
                     // Stamped on promotion_send / conversion_event rows (same value as daily_client.namespace).
@@ -66120,7 +66327,7 @@ class ExpressServer {
     async runServer() {
         logger.log(`🌐 SERVER starting | ${process.env.clientId || "unknown-client"} | port ${this.port}`);
         this.server = this.app.listen(this.port, async () => {
-            logger.log(`✅ SERVER ready | ${process.env.clientId || "unknown-client"} | port ${this.port} | pid ${_process_info__WEBPACK_IMPORTED_MODULE_46__.prcessID}`);
+            logger.log(`✅ SERVER ready | ${process.env.clientId || "unknown-client"} | port ${this.port} | pid ${_process_info__WEBPACK_IMPORTED_MODULE_47__.prcessID}`);
         });
         // Set server timeout to prevent hanging connections
         this.server.timeout = 30000; // 30 seconds
@@ -66128,7 +66335,7 @@ class ExpressServer {
         this.server.headersTimeout = 66000; // 66 seconds (must be > keepAliveTimeout)
         this.server.on("error", async (error) => {
             (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_20__.parseError)(error);
-            await (0,_app_notifications__WEBPACK_IMPORTED_MODULE_45__.sendAppOperatorNotification)({
+            await (0,_app_notifications__WEBPACK_IMPORTED_MODULE_46__.sendAppOperatorNotification)({
                 title: "Server error",
                 severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.NotificationSeverity.ERROR,
                 summary: error.message,
@@ -66137,7 +66344,7 @@ class ExpressServer {
         });
         this.server.on("uncaughtException", async (err) => {
             logger.error("------------An uncaught exception occurred:", err);
-            await (0,_app_notifications__WEBPACK_IMPORTED_MODULE_45__.sendAppOperatorNotification)({
+            await (0,_app_notifications__WEBPACK_IMPORTED_MODULE_46__.sendAppOperatorNotification)({
                 title: "Uncaught error",
                 severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.NotificationSeverity.ERROR,
                 summary: err.message,
@@ -66146,13 +66353,13 @@ class ExpressServer {
         });
         this.server.on("close", async () => {
             logger.log("Server close event triggered");
-            await (0,_app_notifications__WEBPACK_IMPORTED_MODULE_45__.sendAppOperatorNotification)({
+            await (0,_app_notifications__WEBPACK_IMPORTED_MODULE_46__.sendAppOperatorNotification)({
                 title: "Server closing",
                 severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.NotificationSeverity.WARNING,
                 tags: ["server", "shutdown"],
             }, "Failed to send server close notification");
             logger.log("SERVER CLOSING");
-            await (0,_shutdown_signal__WEBPACK_IMPORTED_MODULE_47__.shutdown)("Server Close Event");
+            await (0,_shutdown_signal__WEBPACK_IMPORTED_MODULE_48__.shutdown)("Server Close Event");
         });
         this.isRunning = true;
     }
@@ -66169,7 +66376,7 @@ class ExpressServer {
     }
 }
 // Routes reach ExpressServer.getInstance() through http/express-server-access (no import of this module).
-(0,_http_express_server_access__WEBPACK_IMPORTED_MODULE_48__.registerExpressServer)(ExpressServer);
+(0,_http_express_server_access__WEBPACK_IMPORTED_MODULE_49__.registerExpressServer)(ExpressServer);
 
 
 /***/ },
@@ -67015,8 +67222,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "caf83ebda94507b43272f439ce85d0adda393efc" : 0;
-    const builtAt =  true ? "2026-12-25T16:47:20.147Z" : 0;
+    const sha =  true ? "17c118c16e4c554e5522c111f1d45f6929ebe00d" : 0;
+    const builtAt =  true ? "2026-12-25T17:59:31.326Z" : 0;
     return { sha, builtAt };
 }
 
@@ -85193,6 +85400,7 @@ async function getSenderJson(event) {
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   chatsWrittenSince: () => (/* binding */ chatsWrittenSince),
 /* harmony export */   clearMoments: () => (/* binding */ clearMoments),
 /* harmony export */   exportChatMoments: () => (/* binding */ exportChatMoments),
 /* harmony export */   lastMomentAt: () => (/* binding */ lastMomentAt),
@@ -85241,6 +85449,10 @@ function noteMoment(chatId, moment, at = Date.now()) {
 }
 function momentAt(chatId, moment) {
     return chats.get(chatId)?.[moment];
+}
+/** Chats whose user wrote at or after `sinceMs` (the pre-restart swap notices' active writers). */
+function chatsWrittenSince(sinceMs) {
+    return [...chats].filter(([, rec]) => (rec.user ?? 0) >= sinceMs).map(([chatId]) => chatId);
 }
 /** Ms since the moment, or Infinity when it never happened (or was cleared). */
 function msSince(chatId, moment, now = Date.now()) {
@@ -99031,6 +99243,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   isNotablePass: () => (/* binding */ isNotablePass),
 /* harmony export */   notifyDigest: () => (/* binding */ notifyDigest),
 /* harmony export */   parkedAccountsStatus: () => (/* binding */ parkedAccountsStatus),
+/* harmony export */   parkedPassDeps: () => (/* binding */ parkedPassDeps),
 /* harmony export */   startParkedAccounts: () => (/* binding */ startParkedAccounts),
 /* harmony export */   stopParkedAccounts: () => (/* binding */ stopParkedAccounts),
 /* harmony export */   tgAutAdapterDeps: () => (/* binding */ tgAutAdapterDeps),
@@ -99040,25 +99253,27 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */ });
 /* harmony import */ var telegram__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! telegram */ "telegram");
 /* harmony import */ var telegram__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(telegram__WEBPACK_IMPORTED_MODULE_0__);
-/* harmony import */ var telegram_sessions__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! telegram/sessions */ "telegram/sessions");
-/* harmony import */ var telegram_sessions__WEBPACK_IMPORTED_MODULE_1___default = /*#__PURE__*/__webpack_require__.n(telegram_sessions__WEBPACK_IMPORTED_MODULE_1__);
-/* harmony import */ var telegram_Helpers__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! telegram/Helpers */ "telegram/Helpers");
-/* harmony import */ var telegram_Helpers__WEBPACK_IMPORTED_MODULE_2___default = /*#__PURE__*/__webpack_require__.n(telegram_Helpers__WEBPACK_IMPORTED_MODULE_2__);
-/* harmony import */ var _tg_dialogs__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! @tg/dialogs */ "../../packages/tg-dialogs/src/index.ts");
-/* harmony import */ var _tg_core_utils_generateTGConfig__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! @tg/core/utils/generateTGConfig */ "../../packages/tg-core/src/utils/generateTGConfig.ts");
-/* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
-/* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
-/* harmony import */ var _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! @tg/core/utils/TelegramBots.config */ "../../packages/tg-core/src/utils/TelegramBots.config.ts");
-/* harmony import */ var _tg_core_utils_notification_format__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! @tg/core/utils/notification-format */ "../../packages/tg-core/src/utils/notification-format.ts");
-/* harmony import */ var _tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! @tg/core/state/state-redis */ "../../packages/tg-core/src/state/state-redis.ts");
-/* harmony import */ var _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! @tg/core/account-lease */ "../../packages/tg-core/src/account-lease/index.ts");
-/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
-/* harmony import */ var _tg_parked__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! @tg/parked */ "../../packages/tg-parked/src/index.ts");
-/* harmony import */ var _data_db__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../data/db */ "./src/data/db.ts");
-/* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../data/user-data-crud */ "./src/data/user-data-crud.ts");
-/* harmony import */ var _payments_swap_notice_audience__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../payments/swap-notice-audience */ "./src/payments/swap-notice-audience.ts");
-/* harmony import */ var _telegram_client_access__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../telegram/client-access */ "./src/telegram/client-access.ts");
-/* harmony import */ var _adapters_parked__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ../adapters/parked */ "./src/adapters/parked.ts");
+/* harmony import */ var _tg_persona_hide_account__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! @tg/persona/hide-account */ "../../packages/tg-persona/src/hide-account.ts");
+/* harmony import */ var telegram_sessions__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! telegram/sessions */ "telegram/sessions");
+/* harmony import */ var telegram_sessions__WEBPACK_IMPORTED_MODULE_2___default = /*#__PURE__*/__webpack_require__.n(telegram_sessions__WEBPACK_IMPORTED_MODULE_2__);
+/* harmony import */ var telegram_Helpers__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! telegram/Helpers */ "telegram/Helpers");
+/* harmony import */ var telegram_Helpers__WEBPACK_IMPORTED_MODULE_3___default = /*#__PURE__*/__webpack_require__.n(telegram_Helpers__WEBPACK_IMPORTED_MODULE_3__);
+/* harmony import */ var _tg_dialogs__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! @tg/dialogs */ "../../packages/tg-dialogs/src/index.ts");
+/* harmony import */ var _tg_core_utils_generateTGConfig__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @tg/core/utils/generateTGConfig */ "../../packages/tg-core/src/utils/generateTGConfig.ts");
+/* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
+/* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
+/* harmony import */ var _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! @tg/core/utils/TelegramBots.config */ "../../packages/tg-core/src/utils/TelegramBots.config.ts");
+/* harmony import */ var _tg_core_utils_notification_format__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! @tg/core/utils/notification-format */ "../../packages/tg-core/src/utils/notification-format.ts");
+/* harmony import */ var _tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! @tg/core/state/state-redis */ "../../packages/tg-core/src/state/state-redis.ts");
+/* harmony import */ var _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! @tg/core/account-lease */ "../../packages/tg-core/src/account-lease/index.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _tg_parked__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! @tg/parked */ "../../packages/tg-parked/src/index.ts");
+/* harmony import */ var _data_db__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../data/db */ "./src/data/db.ts");
+/* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../data/user-data-crud */ "./src/data/user-data-crud.ts");
+/* harmony import */ var _payments_swap_notice_audience__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../payments/swap-notice-audience */ "./src/payments/swap-notice-audience.ts");
+/* harmony import */ var _telegram_client_access__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ../telegram/client-access */ "./src/telegram/client-access.ts");
+/* harmony import */ var _adapters_parked__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ../adapters/parked */ "./src/adapters/parked.ts");
+
 
 
 
@@ -99100,12 +99315,12 @@ const TGAUT_RELOCK_MS = { minMs: 10 * 60000, maxMs: 15 * 60000 };
  * < 30 min after their message moved to the new main 45% vs 31% after > 2 h. Doubling and the 6 h cap stay.
  */
 const TGAUT_IDLE_BASE_MS = 50 * 60000;
-const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_11__.Logger("tg-aut-parked");
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_12__.Logger("tg-aut-parked");
 /** Process start (ms), for the P4 review S2 check "this process booted after the swap". */
 const PROCESS_BOOT_MS = Date.now() - Math.round(process.uptime() * 1000);
 /** Positive integer from the remote config, else TGAUT_CONNECTS_PER_DAY (12). Read per pass. */
 function connectsPerDay(env = process.env) {
-    const raw = Number((env[_tg_parked__WEBPACK_IMPORTED_MODULE_12__.CONNECTS_PER_DAY_ENV] ?? "").toString().trim());
+    const raw = Number((env[_tg_parked__WEBPACK_IMPORTED_MODULE_13__.CONNECTS_PER_DAY_ENV] ?? "").toString().trim());
     return Number.isInteger(raw) && raw > 0 ? raw : TGAUT_CONNECTS_PER_DAY;
 }
 /**
@@ -99114,12 +99329,12 @@ function connectsPerDay(env = process.env) {
  */
 function tgAutParkedLimits() {
     return {
-        passDeadlineMs: _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_10__.PARKED_PASS_DEADLINE_MS,
-        rpcDeadlineMs: _tg_parked__WEBPACK_IMPORTED_MODULE_12__.RPC_DEADLINE_MS,
-        leaseTtlMs: _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_10__.PARKED_LEASE_TTL_MS,
-        windowMs: _tg_parked__WEBPACK_IMPORTED_MODULE_12__.TGAUT_PRE_SWAP_WINDOW_MS,
+        passDeadlineMs: _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_11__.PARKED_PASS_DEADLINE_MS,
+        rpcDeadlineMs: _tg_parked__WEBPACK_IMPORTED_MODULE_13__.RPC_DEADLINE_MS,
+        leaseTtlMs: _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_11__.PARKED_LEASE_TTL_MS,
+        windowMs: _tg_parked__WEBPACK_IMPORTED_MODULE_13__.TGAUT_PRE_SWAP_WINDOW_MS,
         windowMsFor: (ep, nowMs, windowMs) => tgAutWindowMs(ep, nowMs, windowMs),
-        maxAgeMs: _tg_parked__WEBPACK_IMPORTED_MODULE_12__.PARK_MAX_AGE_MS['tg-aut'],
+        maxAgeMs: _tg_parked__WEBPACK_IMPORTED_MODULE_13__.PARK_MAX_AGE_MS['tg-aut'],
         expiresAtFor: (ep, maxAgeMs) => tgAutExpiresAtMs(ep, maxAgeMs),
         relockMs: TGAUT_RELOCK_MS,
         idleBaseMs: TGAUT_IDLE_BASE_MS,
@@ -99138,25 +99353,25 @@ function tgAutExpiresAtMs(ep, maxAgeMs) {
  * The per-episode scan window: from parkedAt (= clients.swappedAt) − preSwapMs until now. preSwapMs = 48 h by default;
  * P5: the scheduler passes the effective parkedControl `windowHours` (clamped to [1 h, min(episode max age, 48 h)]).
  */
-function tgAutWindowMs(ep, nowMs, preSwapMs = _tg_parked__WEBPACK_IMPORTED_MODULE_12__.TGAUT_PRE_SWAP_WINDOW_MS) {
-    return (0,_tg_parked__WEBPACK_IMPORTED_MODULE_12__.windowSinceParkedMs)(ep.parkedAt.getTime(), nowMs, preSwapMs);
+function tgAutWindowMs(ep, nowMs, preSwapMs = _tg_parked__WEBPACK_IMPORTED_MODULE_13__.TGAUT_PRE_SWAP_WINDOW_MS) {
+    return (0,_tg_parked__WEBPACK_IMPORTED_MODULE_13__.windowSinceParkedMs)(ep.parkedAt.getTime(), nowMs, preSwapMs);
 }
 const sessionDeps = {
     TelegramClient: telegram__WEBPACK_IMPORTED_MODULE_0__.TelegramClient,
-    StringSession: telegram_sessions__WEBPACK_IMPORTED_MODULE_1__.StringSession,
-    generateTGConfig: _tg_core_utils_generateTGConfig__WEBPACK_IMPORTED_MODULE_4__.generateTGConfig,
-    applyDcIpFamily: _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_5__.applyDcIpFamily,
-    closeExportedSenders: _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_5__.closeExportedSenders,
-    sleep: telegram_Helpers__WEBPACK_IMPORTED_MODULE_2__.sleep,
-    reportError: _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_6__.parseError,
+    StringSession: telegram_sessions__WEBPACK_IMPORTED_MODULE_2__.StringSession,
+    generateTGConfig: _tg_core_utils_generateTGConfig__WEBPACK_IMPORTED_MODULE_5__.generateTGConfig,
+    applyDcIpFamily: _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_6__.applyDcIpFamily,
+    closeExportedSenders: _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_6__.closeExportedSenders,
+    sleep: telegram_Helpers__WEBPACK_IMPORTED_MODULE_3__.sleep,
+    reportError: _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_7__.parseError,
     logger,
 };
 /** The @tg/dialogs DialogManager of the PARKED client, seen through the DialogPort (never the live one). */
 function dialogPort(client, mobile) {
-    const manager = _tg_dialogs__WEBPACK_IMPORTED_MODULE_3__.DialogManager.getOrCreate(client, { instanceId: `parked:${mobile}`, instanceName: `parked:${mobile}` });
+    const manager = _tg_dialogs__WEBPACK_IMPORTED_MODULE_4__.DialogManager.getOrCreate(client, { instanceId: `parked:${mobile}`, instanceName: `parked:${mobile}` });
     return {
         initialize: (limit) => manager.initialize(limit),
-        unreadPersonal: () => manager.getUnreadDialogsByType(_tg_dialogs__WEBPACK_IMPORTED_MODULE_3__.DialogType.PERSONAL).map((d) => ({
+        unreadPersonal: () => manager.getUnreadDialogsByType(_tg_dialogs__WEBPACK_IMPORTED_MODULE_4__.DialogType.PERSONAL).map((d) => ({
             id: d.id,
             title: d.title,
             lastMessageId: d.lastMessageId,
@@ -99170,11 +99385,11 @@ function dialogPort(client, mobile) {
 }
 async function notify(notification, category, context) {
     try {
-        const sent = await _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__.BotConfig.getInstance().sendMessage(category, notification);
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_6__.logUnsentNotification)(sent, `${context} notification returned false`, context);
+        const sent = await _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.BotConfig.getInstance().sendMessage(category, notification);
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_7__.logUnsentNotification)(sent, `${context} notification returned false`, context);
     }
     catch (error) {
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_6__.parseError)(error, context, false);
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_7__.parseError)(error, context, false);
     }
 }
 /** Notable rows listed in the hourly digest; the rest are counted on one "More" line. */
@@ -99201,7 +99416,7 @@ function digestHtml(rows, clientId) {
     const notable = rows.filter(isNotablePass);
     if (notable.length === 0)
         return null;
-    const line = (key, value) => `<b>${(0,_tg_core_utils_notification_format__WEBPACK_IMPORTED_MODULE_8__.escapeTelegramHtml)(key)}:</b> ${(0,_tg_core_utils_notification_format__WEBPACK_IMPORTED_MODULE_8__.escapeTelegramHtml)(value)}`;
+    const line = (key, value) => `<b>${(0,_tg_core_utils_notification_format__WEBPACK_IMPORTED_MODULE_9__.escapeTelegramHtml)(key)}:</b> ${(0,_tg_core_utils_notification_format__WEBPACK_IMPORTED_MODULE_9__.escapeTelegramHtml)(value)}`;
     const replied = rows.reduce((n, r) => n + (r.replied || 0), 0);
     const quiet = rows.length - notable.length;
     const shown = notable.slice(0, DIGEST_ROWS_SHOWN);
@@ -99211,7 +99426,7 @@ function digestHtml(rows, clientId) {
         clientId ? [line("Client", clientId)] : [],
         [line("Passes", rows.length), line("Replies", replied), ...(quiet > 0 ? [line("Quiet passes", quiet)] : [])],
         [
-            ...shown.map((r) => line((0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_5__.maskMobile)(r.mobile), [`${r.replied || 0} replied`, `${r.unread || 0} unread`, outcomeWords(r.outcome)].filter(Boolean).join(", "))),
+            ...shown.map((r) => line((0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_6__.maskMobile)(r.mobile), [`${r.replied || 0} replied`, `${r.unread || 0} unread`, outcomeWords(r.outcome)].filter(Boolean).join(", "))),
             ...(more > 0 ? [line("More", `${more} not shown`)] : []),
         ],
     ];
@@ -99229,7 +99444,7 @@ function outcomeCounts(rows) {
  * calls it at most once an hour): `[parked] kind=digest sent=… reason=notable|routine|send_failed …`.
  * `send` and `log` are injectable for tests.
  */
-async function notifyDigest(rows, clientId, send = (html) => _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__.BotConfig.getInstance().sendHtml(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__.ChannelCategory.CLIENT_UPDATES, html, { prefix: false }), log = logger) {
+async function notifyDigest(rows, clientId, send = (html) => _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.BotConfig.getInstance().sendHtml(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.ChannelCategory.CLIENT_UPDATES, html, { prefix: false }), log = logger) {
     const html = digestHtml(rows, clientId);
     const notable = rows.filter(isNotablePass).length;
     const facts = [
@@ -99261,7 +99476,7 @@ async function notifyDigest(rows, clientId, send = (html) => _tg_core_utils_Tele
     return sent;
 }
 function resolveStores() {
-    const repos = (0,_data_db__WEBPACK_IMPORTED_MODULE_13__.getRepositories)();
+    const repos = (0,_data_db__WEBPACK_IMPORTED_MODULE_14__.getRepositories)();
     if (!repos)
         return null;
     return { episodes: repos.parkedAccounts, chats: repos.parkedChats, leases: repos.accountLeases, control: repos.parkedControl };
@@ -99272,21 +99487,21 @@ function tgAutAdapterDeps(clientId) {
     return {
         clientId: () => clientId,
         envPersona,
-        repos: () => (0,_data_db__WEBPACK_IMPORTED_MODULE_13__.getRepositories)(),
-        processReady: () => (0,_telegram_client_access__WEBPACK_IMPORTED_MODULE_16__.isTelegramManagerRegistered)(),
+        repos: () => (0,_data_db__WEBPACK_IMPORTED_MODULE_14__.getRepositories)(),
+        processReady: () => (0,_telegram_client_access__WEBPACK_IMPORTED_MODULE_17__.isTelegramManagerRegistered)(),
         currentMain: () => (process.env.mobile || "").trim(),
         bootTimeMs: () => PROCESS_BOOT_MS,
         // Swap contact notice: this process's persona only (the read is scoped to it); another persona's episode gets none.
         swapNoticeChats: async (persona, nowMs) => {
             if (!persona || persona !== envPersona())
                 return [];
-            const rows = await _data_user_data_crud__WEBPACK_IMPORTED_MODULE_14__.UserDataDtoCrud.getInstance().listPayerRows(_payments_swap_notice_audience__WEBPACK_IMPORTED_MODULE_15__.SWAP_NOTICE_PAYERS_MAX);
-            return (0,_payments_swap_notice_audience__WEBPACK_IMPORTED_MODULE_15__.swapNoticeAudience)(rows, nowMs);
+            const rows = await _data_user_data_crud__WEBPACK_IMPORTED_MODULE_15__.UserDataDtoCrud.getInstance().listPayerRows(_payments_swap_notice_audience__WEBPACK_IMPORTED_MODULE_16__.SWAP_NOTICE_PAYERS_MAX);
+            return (0,_payments_swap_notice_audience__WEBPACK_IMPORTED_MODULE_16__.swapNoticeAudience)(rows, nowMs);
         },
-        loadAccountState: (mobile, now) => (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_9__.loadAccountRestartState)(mobile, now),
-        onPermanentError: (mobile, code, message) => notify({ title: "Parked old main: permanent error", severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__.NotificationSeverity.WARNING, summary: `${clientId} ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_5__.maskMobile)(mobile)} ${code}: ${message}`, tags: ["parked", "tg-aut"] }, _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__.ChannelCategory.ACCOUNT_NOTIFICATIONS, "Parked permanent error"),
+        loadAccountState: (mobile, now) => (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_10__.loadAccountRestartState)(mobile, now),
+        onPermanentError: (mobile, code, message) => notify({ title: "Parked old main: permanent error", severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.NotificationSeverity.WARNING, summary: `${clientId} ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_6__.maskMobile)(mobile)} ${code}: ${message}`, tags: ["parked", "tg-aut"] }, _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.ChannelCategory.ACCOUNT_NOTIFICATIONS, "Parked permanent error"),
         notifyDigest: async (rows) => { await notifyDigest(rows, clientId); },
-        alert: (title, text) => notify({ title, severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__.NotificationSeverity.WARNING, summary: text, tags: ["parked", "rpc-denied"] }, _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__.ChannelCategory.ACCOUNT_NOTIFICATIONS, "Parked responder alert"),
+        alert: (title, text) => notify({ title, severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.NotificationSeverity.WARNING, summary: text, tags: ["parked", "rpc-denied"] }, _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.ChannelCategory.ACCOUNT_NOTIFICATIONS, "Parked responder alert"),
         logger,
         now: () => Date.now(),
         random: () => Math.random(),
@@ -99295,9 +99510,9 @@ function tgAutAdapterDeps(clientId) {
 function buildResponder() {
     const clientId = (process.env.clientId || "").trim();
     const deps = tgAutAdapterDeps(clientId);
-    const gate = (0,_adapters_parked__WEBPACK_IMPORTED_MODULE_17__.createLiveBuildGate)({
+    const gate = (0,_adapters_parked__WEBPACK_IMPORTED_MODULE_18__.createLiveBuildGate)({
         read: async (persona) => {
-            const repos = (0,_data_db__WEBPACK_IMPORTED_MODULE_13__.getRepositories)();
+            const repos = (0,_data_db__WEBPACK_IMPORTED_MODULE_14__.getRepositories)();
             if (!repos)
                 throw new Error("no Mongo connection");
             return repos.parkedAccounts.liveLeaseCoverage("tg-aut", persona);
@@ -99305,23 +99520,25 @@ function buildResponder() {
         now: () => Date.now(),
         logger,
     });
-    const adapter = (0,_adapters_parked__WEBPACK_IMPORTED_MODULE_17__.createTgAutParkedAdapter)(deps, gate);
-    const responder = new _tg_parked__WEBPACK_IMPORTED_MODULE_12__.ParkedResponder({
-        pass: {
-            adapter,
-            stores: (0,_tg_parked__WEBPACK_IMPORTED_MODULE_12__.resolvingParkedStores)(resolveStores),
-            session: sessionDeps,
-            dialogs: dialogPort,
-            api: telegram__WEBPACK_IMPORTED_MODULE_0__.Api,
-            logger,
-            owner: (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_10__.processLeaseOwner)(),
-            now: () => Date.now(),
-            random: () => Math.random(),
-            sleep: (ms) => (0,telegram_Helpers__WEBPACK_IMPORTED_MODULE_2__.sleep)(ms),
-            limits: tgAutParkedLimits(),
-        },
-    });
+    const responder = new _tg_parked__WEBPACK_IMPORTED_MODULE_13__.ParkedResponder({ pass: parkedPassDeps((0,_adapters_parked__WEBPACK_IMPORTED_MODULE_18__.createTgAutParkedAdapter)(deps, gate)) });
     return { responder, gate };
+}
+/** The pass deps of the parked responder; the pre-restart swap notices reuse them (telegram/swap-restart-notices.ts). */
+function parkedPassDeps(adapter) {
+    return {
+        adapter,
+        stores: (0,_tg_parked__WEBPACK_IMPORTED_MODULE_13__.resolvingParkedStores)(resolveStores),
+        session: sessionDeps,
+        dialogs: dialogPort,
+        api: telegram__WEBPACK_IMPORTED_MODULE_0__.Api,
+        logger,
+        owner: (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_11__.processLeaseOwner)(),
+        now: () => Date.now(),
+        random: () => Math.random(),
+        sleep: (ms) => (0,telegram_Helpers__WEBPACK_IMPORTED_MODULE_3__.sleep)(ms),
+        limits: tgAutParkedLimits(),
+        hideOldMain: (client, mobile, stop) => (0,_tg_persona_hide_account__WEBPACK_IMPORTED_MODULE_1__.hideAccount)(client, mobile, stop),
+    };
 }
 let instance = null;
 /** JobManager.startJobs: idempotent. Never throws (the live process must not be affected). */
@@ -99332,14 +99549,14 @@ function startParkedAccounts() {
         instance.responder.start();
     }
     catch (error) {
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_6__.parseError)(error, "Parked responder start failed", false);
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_7__.parseError)(error, "Parked responder start failed", false);
     }
 }
 /** JobManager.stopJobs: signals the running pass to end at its next step; does not wait (shutdown is bounded). */
 function stopParkedAccounts() {
     if (!instance)
         return;
-    void instance.responder.stop().catch((error) => (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_6__.parseError)(error, "Parked responder stop failed", false));
+    void instance.responder.stop().catch((error) => (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_7__.parseError)(error, "Parked responder stop failed", false));
 }
 function parkedAccountsStatus() {
     return instance ? { ...instance.responder.status(), liveBuildGate: instance.gate.status() } : null;
@@ -121296,6 +121513,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   getReplierDiagnostics: () => (/* binding */ getReplierDiagnostics),
 /* harmony export */   getReplierState: () => (/* binding */ getReplierState),
 /* harmony export */   handleFloodErrors: () => (/* binding */ handleFloodErrors),
+/* harmony export */   hasQueuedReply: () => (/* binding */ hasQueuedReply),
 /* harmony export */   localMsgStats: () => (/* binding */ localMsgStats),
 /* harmony export */   pushToReplies: () => (/* binding */ pushToReplies),
 /* harmony export */   queueReply: () => (/* binding */ queueReply),
@@ -121345,6 +121563,10 @@ function getReplierInstance() {
         logger.log("Replier instance created");
     }
     return replierInstance;
+}
+/** A reply of this chat is still queued (false before the replier exists). */
+function hasQueuedReply(chatId) {
+    return replierInstance?.hasQueued(chatId) ?? false;
 }
 /**
  * Push reply to queue (backward compatible)
@@ -122066,6 +122288,8 @@ async function sendReplierNotification(category, notification, context) {
  */
 class Replier {
     constructor(config, rateLimitConfig) {
+        /** chatId -> items taken off the queue and still being processed (bounded by the one-at-a-time loop). */
+        this.inProgress = new Map();
         this.isRunning = false;
         this.lastReplied = Date.now();
         this.lastProcessed = Date.now();
@@ -122261,7 +122485,7 @@ class Replier {
                     const isMsgLimitReached = (msgStats.totalCount > 3200 || msgStats.userCount > 300);
                     const canSend = this.rateLimiter.canSendMessage();
                     if (canSend) {
-                        await (0,_tg_core_utils_withTimeout__WEBPACK_IMPORTED_MODULE_10__.withTimeout)(() => (0,_reply_processor__WEBPACK_IMPORTED_MODULE_21__.processSingleReply)(client, replyObj, isMsgLimitReached, this.sleepTime, () => { this.lastProcessed = Date.now(); }, (item) => { this.queueManager.pushItem(item); }, (error) => { this.handleFloodErrors(error); }, () => { this.updateQueues(); }), { timeout: 60000, errorMessage: `${PROCESS_TIMEOUT_PREFIX}: ${replyObj.chatId}` });
+                        await (0,_tg_core_utils_withTimeout__WEBPACK_IMPORTED_MODULE_10__.withTimeout)(() => this.trackInProgress(replyObj.chatId, (0,_reply_processor__WEBPACK_IMPORTED_MODULE_21__.processSingleReply)(client, replyObj, isMsgLimitReached, this.sleepTime, () => { this.lastProcessed = Date.now(); }, (item) => { this.queueManager.pushItem(item); }, (error) => { this.handleFloodErrors(error); }, () => { this.updateQueues(); })), { timeout: 60000, errorMessage: `${PROCESS_TIMEOUT_PREFIX}: ${replyObj.chatId}` });
                     }
                     else {
                         this.queueManager.unshift(replyObj);
@@ -122424,6 +122648,20 @@ class Replier {
     /**
      * Get local message stats
      */
+    /** A reply of this chat is still queued, or taken off the queue and not finished (typing, sending, retry wait). */
+    hasQueued(chatId) {
+        return (this.inProgress.get(chatId) ?? 0) > 0 || this.queueManager.getQueue().some((item) => item.chatId === chatId);
+    }
+    /** Counts the item as in progress until processSingleReply itself settles (it outlives the 60 s cap). */
+    trackInProgress(chatId, run) {
+        this.inProgress.set(chatId, (this.inProgress.get(chatId) ?? 0) + 1);
+        const done = () => { const n = (this.inProgress.get(chatId) ?? 1) - 1; if (n > 0)
+            this.inProgress.set(chatId, n);
+        else
+            this.inProgress.delete(chatId); };
+        run.then(done, done);
+        return run;
+    }
     getLocalMsgStats() {
         const queues = this.rateLimiter.getQueues();
         return {
@@ -127501,6 +127739,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _system_redis_handlers__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ./system/redis-handlers */ "./src/routes/system/redis-handlers.ts");
 /* harmony import */ var _system_reaction_handlers__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ./system/reaction-handlers */ "./src/routes/system/reaction-handlers.ts");
 /* harmony import */ var _system_parked_handlers__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ./system/parked-handlers */ "./src/routes/system/parked-handlers.ts");
+/* harmony import */ var _telegram_old_main_hide__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../telegram/old-main-hide */ "./src/telegram/old-main-hide.ts");
+
 
 
 
@@ -127516,6 +127756,7 @@ __webpack_require__.r(__webpack_exports__);
 // Route table. Registration order is Express match order; handlers live in ./system/.
 const router = (0,express__WEBPACK_IMPORTED_MODULE_0__.Router)();
 router.get("/exit", _system_process_handlers__WEBPACK_IMPORTED_MODULE_2__.handleExit);
+router.post("/privacy/hide", _telegram_old_main_hide__WEBPACK_IMPORTED_MODULE_12__.handlePrivacyHide);
 router.get("/refreshupis", _http_middlewares_leader_middleware__WEBPACK_IMPORTED_MODULE_1__.leaderOnlyMiddleware, _system_upi_handlers__WEBPACK_IMPORTED_MODULE_3__.handleRefreshupis);
 router.get("/upiids", _http_middlewares_leader_middleware__WEBPACK_IMPORTED_MODULE_1__.leaderOnlyMiddleware, _system_upi_handlers__WEBPACK_IMPORTED_MODULE_3__.handleUpiids);
 router.get("/downloadprofilepic/:index", _http_middlewares_leader_middleware__WEBPACK_IMPORTED_MODULE_1__.leaderOnlyMiddleware, _system_file_handlers__WEBPACK_IMPORTED_MODULE_4__.handleDownloadprofilepic);
@@ -128758,6 +128999,7 @@ const handleParkedStatus = async (req, res) => {
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   exitDeps: () => (/* binding */ exitDeps),
 /* harmony export */   handleDsudostop: () => (/* binding */ handleDsudostop),
 /* harmony export */   handleExec: () => (/* binding */ handleExec),
 /* harmony export */   handleExit: () => (/* binding */ handleExit),
@@ -128771,6 +129013,22 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
 /* harmony import */ var _bootstrap_process_info__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ../../bootstrap/process-info */ "./src/bootstrap/process-info.ts");
 /* harmony import */ var _route_responses__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ./route-responses */ "./src/routes/system/route-responses.ts");
+/* harmony import */ var _data_db__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../../data/db */ "./src/data/db.ts");
+/* harmony import */ var _telegram_client_access__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ../../telegram/client-access */ "./src/telegram/client-access.ts");
+/* harmony import */ var _telegram_setup_client__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ../../telegram/setup-client */ "./src/telegram/setup-client.ts");
+/* harmony import */ var _telegram_swap_restart_notices__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ../../telegram/swap-restart-notices */ "./src/telegram/swap-restart-notices.ts");
+/* harmony import */ var _telegram_swap_writer_probes__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ../../telegram/swap-writer-probes */ "./src/telegram/swap-writer-probes.ts");
+/* harmony import */ var _jobs_job_manager__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ../../jobs/job-manager */ "./src/jobs/job-manager.ts");
+/* harmony import */ var _jobs_parked_accounts__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../../jobs/parked-accounts */ "./src/jobs/parked-accounts.ts");
+/* harmony import */ var _adapters_parked__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../../adapters/parked */ "./src/adapters/parked.ts");
+
+
+
+
+
+
+
+
 
 
 
@@ -128799,11 +129057,40 @@ const handleExit = async (req, res) => {
     logger.warn("[System] Received request for exit; responding and starting forced shutdown flow");
     res.status(200).send("EXITTING SERVICE");
     setTimeout(() => {
-        (0,_bootstrap_shutdown_signal__WEBPACK_IMPORTED_MODULE_1__.shutdown)("Exit Request").catch((error) => {
+        // After a committed swap: the swap notices first (at most 5 min), then the restart. A second /exit restarts at once.
+        const before = (0,_telegram_swap_restart_notices__WEBPACK_IMPORTED_MODULE_9__.swapNoticesRunning)() ? Promise.resolve() : (0,_telegram_swap_restart_notices__WEBPACK_IMPORTED_MODULE_9__.swapNoticesBeforeRestart)(exitDeps.get());
+        void before.then(() => (0,_bootstrap_shutdown_signal__WEBPACK_IMPORTED_MODULE_1__.shutdown)("Exit Request")).catch((error) => {
             logger.error("[System] /exit shutdown flow failed before process exit:", error);
             process.exit(1);
         });
     }, 0).unref();
+};
+/** The live wiring of the pre-restart swap notices (tests replace `get`). */
+const exitDeps = {
+    get: () => {
+        const clientId = (process.env.clientId || "").trim();
+        return {
+            clientId,
+            ownMobile: (process.env.mobile || "").trim(),
+            readRow: async () => {
+                const repos = (0,_data_db__WEBPACK_IMPORTED_MODULE_6__.getRepositories)();
+                if (!repos)
+                    throw new Error("no Mongo connection");
+                return repos.parkedAccounts.readClientSwap(clientId);
+            },
+            client: () => (_telegram_client_access__WEBPACK_IMPORTED_MODULE_7__.TelegramManager.instanceExist() ? _telegram_client_access__WEBPACK_IMPORTED_MODULE_7__.TelegramManager.getInstance().client : null),
+            pass: () => ({ ...(0,_jobs_parked_accounts__WEBPACK_IMPORTED_MODULE_12__.parkedPassDeps)((0,_adapters_parked__WEBPACK_IMPORTED_MODULE_13__.createTgAutParkedAdapter)((0,_jobs_parked_accounts__WEBPACK_IMPORTED_MODULE_12__.tgAutAdapterDeps)(clientId))), isStopping: () => false }),
+            stopWork: () => {
+                (0,_telegram_setup_client__WEBPACK_IMPORTED_MODULE_8__.holdSetupClientForRestart)();
+                void (0,_jobs_job_manager__WEBPACK_IMPORTED_MODULE_11__.stopJobs)().catch((error) => logger.warn("[System] stopJobs failed before the swap notices", error));
+                const promotor = _telegram_client_access__WEBPACK_IMPORTED_MODULE_7__.TelegramManager.instanceExist() ? _telegram_client_access__WEBPACK_IMPORTED_MODULE_7__.TelegramManager.getInstance().promotorInstance : null;
+                void Promise.resolve(promotor?.stopPromotions()).catch((error) => logger.warn("[System] stopPromotions failed", error));
+            },
+            waitForShow: () => (0,_telegram_setup_client__WEBPACK_IMPORTED_MODULE_8__.waitForLiveShowBeforeSwap)("restart after the swap notices"),
+            writers: _telegram_swap_writer_probes__WEBPACK_IMPORTED_MODULE_10__.liveWriterProbes,
+            now: () => Date.now(),
+        };
+    },
 };
 /**
  * @swagger
@@ -133332,6 +133619,8 @@ function shouldAlertHttpFailure(req, res) {
     const status = res.statusCode;
     if (status < 400)
         return false;
+    if (res.locals?.expectedFailure === true)
+        return false; // a route that logs its own refusal (POST /privacy/hide)
     // On 'finish' a sub-router may have rewritten req.url/req.path; originalUrl is the request as received.
     if (!isViewerPath(req.method, withoutQuery(req.originalUrl || req.url || req.path || "")))
         return true;
@@ -136996,6 +137285,129 @@ function patchOutgoingMask(client) {
 
 /***/ },
 
+/***/ "./src/telegram/old-main-hide.ts"
+/*!***************************************!*\
+  !*** ./src/telegram/old-main-hide.ts ***!
+  \***************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   HIDE_ROUTE_DEADLINE_MS: () => (/* binding */ HIDE_ROUTE_DEADLINE_MS),
+/* harmony export */   handlePrivacyHide: () => (/* binding */ handlePrivacyHide),
+/* harmony export */   hideRouteDeps: () => (/* binding */ hideRouteDeps),
+/* harmony export */   oldMainHidden: () => (/* binding */ oldMainHidden),
+/* harmony export */   resetOldMainHideForTest: () => (/* binding */ resetOldMainHideForTest)
+/* harmony export */ });
+/* harmony import */ var _tg_core_account_lease_mobile__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/core/account-lease/mobile */ "../../packages/tg-core/src/account-lease/mobile.ts");
+/* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _tg_persona_hide_account__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! @tg/persona/hide-account */ "../../packages/tg-persona/src/hide-account.ts");
+/* harmony import */ var _data_db__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ../data/db */ "./src/data/db.ts");
+/* harmony import */ var _client_access__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ./client-access */ "./src/telegram/client-access.ts");
+
+
+
+
+
+
+/**
+ * POST /privacy/hide {mobile} (owner 2026-12-25): CMS calls it after it wrote the new main to `clients` and before
+ * /exit, so the old main is hidden (ProfilePhoto, LastSeen, Forwards, PhoneNumber, PhoneCall: DisallowAll, exceptions
+ * kept) through this process's own connection. 409 when the mobile is not this process's, or the clients row still
+ * names it as the main. Idempotent: a call while one runs shares it. After a hide starts, the persona check never runs
+ * again in this process (it would set ProfilePhoto and LastSeen back to Everybody).
+ */
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_2__.Logger("tg-aut:privacy-hide");
+/** Under requestTimeoutMiddleware's 30 s: the answer is ours, the hide goes on and the next call reads it. */
+const HIDE_ROUTE_DEADLINE_MS = 28000;
+let hiddenHere = false;
+let inFlight = null;
+/** True once a hide of this process's account started: the persona check stays off until the restart. */
+function oldMainHidden() {
+    return hiddenHere;
+}
+function resetOldMainHideForTest() {
+    hiddenHere = false;
+    inFlight = null;
+}
+const hideRouteDeps = {
+    get: () => ({
+        ownMobile: () => process.env.mobile || "",
+        readMainMobile: async () => {
+            const repos = (0,_data_db__WEBPACK_IMPORTED_MODULE_4__.getRepositories)();
+            if (!repos)
+                throw new Error("no Mongo connection");
+            return (await repos.parkedAccounts.readClientSwap((process.env.clientId || "").trim()))?.mobile ?? null;
+        },
+        client: () => (_client_access__WEBPACK_IMPORTED_MODULE_5__.TelegramManager.instanceExist() ? _client_access__WEBPACK_IMPORTED_MODULE_5__.TelegramManager.getInstance().client : null),
+        hide: (client, mobile) => (0,_tg_persona_hide_account__WEBPACK_IMPORTED_MODULE_3__.hideAccount)(client, mobile),
+    }),
+};
+/** Every answer is JSON with a boolean `hidden` (CMS tells this build from an older one or an nginx error by it). */
+async function handlePrivacyHide(req, res) {
+    try {
+        await hide(req, res);
+    }
+    catch (error) {
+        if (!res.headersSent)
+            refuse(res, 502, `hide failed: ${error?.message ?? error}`);
+    }
+}
+/** A 409 / 502 answer: one warning line, no HTTP_FAILURES alert (CMS reads the JSON and retries on its next pass). */
+function refuse(res, status, reason) {
+    logger.warn(`[privacy-hide] ${status} ${reason}`);
+    res.locals.expectedFailure = true;
+    res.status(status).json({ hidden: false, reason });
+}
+async function hide(req, res) {
+    const d = hideRouteDeps.get();
+    const own = (0,_tg_core_account_lease_mobile__WEBPACK_IMPORTED_MODULE_0__.canonicalMobile)(d.ownMobile());
+    const asked = (0,_tg_core_account_lease_mobile__WEBPACK_IMPORTED_MODULE_0__.canonicalMobile)(String(req.body?.mobile ?? ""));
+    if (!own || asked !== own) {
+        refuse(res, 409, "not this process's mobile");
+        return;
+    }
+    let main;
+    try {
+        main = await d.readMainMobile();
+    }
+    catch (error) {
+        refuse(res, 502, `clients row read failed: ${error?.message ?? error}`);
+        return;
+    }
+    if (!main || main === own) {
+        if (main)
+            refuse(res, 409, "still the current main");
+        else
+            refuse(res, 502, "no clients row");
+        return;
+    }
+    const client = d.client();
+    if (!client) {
+        refuse(res, 502, "no live Telegram client");
+        return;
+    }
+    hiddenHere = true;
+    const run = inFlight ?? (inFlight = d.hide(client, own)
+        .catch((error) => ({ hidden: false, reason: String(error?.message ?? error) }))
+        .finally(() => { inFlight = null; }));
+    let timer;
+    const late = new Promise((resolve) => {
+        timer = setTimeout(() => resolve({ hidden: false, reason: "timeout (still running)" }), HIDE_ROUTE_DEADLINE_MS);
+        timer.unref?.();
+    });
+    const result = await Promise.race([run, late]).finally(() => clearTimeout(timer));
+    if (!result.hidden)
+        return refuse(res, 502, result.reason ?? "unknown");
+    logger.info(`[privacy-hide] ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(own)} hidden`);
+    res.status(200).json({ hidden: true });
+}
+
+
+/***/ },
+
 /***/ "./src/telegram/permanent-failure/fingerprint.ts"
 /*!*******************************************************!*\
   !*** ./src/telegram/permanent-failure/fingerprint.ts ***!
@@ -137718,6 +138130,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   SETUP_CLIENT_POST_SWAP_MS: () => (/* binding */ SETUP_CLIENT_POST_SWAP_MS),
 /* harmony export */   SWAP_SHOW_POLL_MS: () => (/* binding */ SWAP_SHOW_POLL_MS),
 /* harmony export */   SWAP_SHOW_WAIT_MS: () => (/* binding */ SWAP_SHOW_WAIT_MS),
+/* harmony export */   holdSetupClientForRestart: () => (/* binding */ holdSetupClientForRestart),
 /* harmony export */   requestClientSetup: () => (/* binding */ requestClientSetup),
 /* harmony export */   resetSetupClientBackoff: () => (/* binding */ resetSetupClientBackoff),
 /* harmony export */   setLiveShowProbe: () => (/* binding */ setLiveShowProbe),
@@ -137814,6 +138227,11 @@ let degradedHoldUntil = 0;
 const SWAP_SHOW_WAIT_MS = 10 * 60 * 1000;
 const SWAP_SHOW_POLL_MS = 5 * 1000;
 let liveShowProbe = () => false;
+let restartPending = false;
+/** The swap is committed and this process restarts after its swap notices: no new setupClient request, of any kind. */
+function holdSetupClientForRestart() {
+    restartPending = true;
+}
 let swapShowWait = null;
 /** The live in-house call state (CallManager.hasActiveInHouseCalls), registered by the call manager. */
 function setLiveShowProbe(probe) {
@@ -137858,6 +138276,7 @@ function defaultSleep(ms) {
     return new Promise((resolve) => { const t = setTimeout(resolve, ms); t.unref?.(); });
 }
 function resetSetupClientBackoff() {
+    restartPending = false;
     swapShowWait = null;
     swapSuppressedUntil = 0;
     flatSuppressedUntil = 0;
@@ -137942,6 +138361,9 @@ function setupClientSuppressed(options = {}, now = Date.now()) {
  * moreCandidatesPending) so a no_candidate pool is not re-asked every health cycle.
  */
 async function requestClientSetup(url, request, expectedClientId, options = {}) {
+    if (restartPending) {
+        return { status: 'cooldown', swapped: false, clientId: expectedClientId ?? '', message: 'restart pending after a committed main swap; no setupClient request', suppressedLocally: true };
+    }
     const bypass = options.bypassBackoff === true;
     const flatRetry = options.flatNoCandidateRetry === true;
     const startedAt = Date.now();
@@ -138148,6 +138570,198 @@ function swapDaysForCurrentSpamState(now = Date.now()) {
 
 /***/ },
 
+/***/ "./src/telegram/swap-restart-notices.ts"
+/*!**********************************************!*\
+  !*** ./src/telegram/swap-restart-notices.ts ***!
+  \**********************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   SWAP_NOTICE_REFUSED_ROUTES: () => (/* binding */ SWAP_NOTICE_REFUSED_ROUTES),
+/* harmony export */   SWAP_NOTICE_WINDOW_MS: () => (/* binding */ SWAP_NOTICE_WINDOW_MS),
+/* harmony export */   SWAP_NOTICE_WRITERS_BEFORE_MS: () => (/* binding */ SWAP_NOTICE_WRITERS_BEFORE_MS),
+/* harmony export */   readyWriters: () => (/* binding */ readyWriters),
+/* harmony export */   refuseDuringSwapNotices: () => (/* binding */ refuseDuringSwapNotices),
+/* harmony export */   setSwapNoticesRunningForTest: () => (/* binding */ setSwapNoticesRunningForTest),
+/* harmony export */   swapNoticesBeforeRestart: () => (/* binding */ swapNoticesBeforeRestart),
+/* harmony export */   swapNoticesRunning: () => (/* binding */ swapNoticesRunning)
+/* harmony export */ });
+/* harmony import */ var _tg_core_account_lease_mobile__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/core/account-lease/mobile */ "../../packages/tg-core/src/account-lease/mobile.ts");
+/* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _tg_parked__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! @tg/parked */ "../../packages/tg-parked/src/index.ts");
+
+
+
+
+/**
+ * Swap notices before the swap restart (owner 2026-12-25). CMS commits the new main to `clients`, then calls /exit.
+ * When the live clients row names another mobile, this process (still connected on the old main, still holding its
+ * live lease) sends the parked swap notice to the same audience in the same order for at most SWAP_NOTICE_WINDOW_MS,
+ * through the parked loop (@tg/parked sendSwapNoticesBeforeRestart) and its parkedChats records under the episode id
+ * CMS opens, so the parked responder later sends only to the people left. Then the existing live-show wait, then the
+ * restart. Any other /exit, a failed row read or nobody left: restart at once. Flood, auth, session or a lost lease:
+ * restart at once. Inbound replies, payments and calls go on; jobs, promotions and setupClient stop (stopWork).
+ */
+const SWAP_NOTICE_WINDOW_MS = 5 * 60000;
+/** Active writers: wrote this long before the /exit, or during the window (owner 2026-12-25), paid or not. */
+const SWAP_NOTICE_WRITERS_BEFORE_MS = 2 * 60000;
+/** CMS calls whose answer would be about the old main, answered 503 (as when the process is down) while this runs. */
+const SWAP_NOTICE_REFUSED_ROUTES = new Set(["/channelinfo", "/joinchannel", "/leavechannel", "/leavechannels", "/markasread"]);
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_2__.Logger("tg-aut:swap-notice");
+/** Writers since `sinceMs` ready now: reply out, no call ringing or live, no open payment step. Exclusions: the loop's userDataSkip. */
+function readyWriters(p, sinceMs, now) {
+    if (p.callLive())
+        return [];
+    return p.writtenSince(sinceMs).filter((chatId) => p.replyOut(chatId) && !p.payStepOpen(chatId, now));
+}
+let running = false; // never reset: the process restarts after this
+/** True from a committed-swap /exit until the restart: a second /exit restarts at once, refused routes answer 503. */
+function swapNoticesRunning() {
+    return running;
+}
+function setSwapNoticesRunningForTest(value) {
+    running = value;
+}
+/** Express middleware: refuses SWAP_NOTICE_REFUSED_ROUTES (GET) while the swap notices run. */
+function refuseDuringSwapNotices(req, res, next) {
+    if (running && req.method === "GET" && SWAP_NOTICE_REFUSED_ROUTES.has(req.path)) {
+        res.status(503).send("restart pending after a main swap");
+        return;
+    }
+    next();
+}
+/** Resolves when the process may restart. Never throws. */
+async function swapNoticesBeforeRestart(d) {
+    const startedAt = d.now();
+    let row;
+    try {
+        row = await d.readRow();
+    }
+    catch (error) {
+        logger.warn(`[swap-notice] clients row read failed; restarting now: ${(0,_tg_parked__WEBPACK_IMPORTED_MODULE_3__.describeError)(error)}`);
+        return;
+    }
+    const own = (0,_tg_core_account_lease_mobile__WEBPACK_IMPORTED_MODULE_0__.canonicalMobile)(d.ownMobile);
+    if (!own || !row?.mobile || row.mobile === own || !row.swappedAtMs)
+        return;
+    running = true;
+    const result = { r: null };
+    let ended = "not_started";
+    let dialogs = null;
+    try {
+        d.stopWork();
+        const client = d.client();
+        if (!client)
+            throw new Error("no live Telegram client");
+        const pass = d.pass();
+        const parkedAt = new Date(row.swappedAtMs);
+        const ep = {
+            _id: (0,_tg_parked__WEBPACK_IMPORTED_MODULE_3__.episodeKey)("tg-aut", own, parkedAt), app: "tg-aut", mobile: own, clientId: d.clientId, persona: row.persona,
+            liveSince: null, parkedAt, expiresAt: new Date(parkedAt.getTime() + _tg_parked__WEBPACK_IMPORTED_MODULE_3__.PARK_MAX_AGE_MS["tg-aut"]), state: "active",
+            nextRunAt: parkedAt, passes: 0, connectsToday: { day: "", n: 0 }, transientCount: 0, emptyStreak: 0,
+            repliesTotal: 0, repliesToday: { day: "", n: 0 }, version: 0,
+        };
+        const adapter = { ...pass.adapter, mainAccount: () => mainOf(d, own) };
+        const deps = { ...pass, adapter, isStopping: () => false };
+        const deadlineAt = startedAt + SWAP_NOTICE_WINDOW_MS;
+        const limited = (await (0,_tg_parked__WEBPACK_IMPORTED_MODULE_3__.storeCall)(deps, adapter.accountFacts(own, ep), "accountFacts")).limited;
+        logger.info(`[swap-notice] start client=${d.clientId} old=${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(own)} new=${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(row.mobile)}: notices for at most ${SWAP_NOTICE_WINDOW_MS / 60000} min, then restart`);
+        result.r = (0,_tg_parked__WEBPACK_IMPORTED_MODULE_3__.newResult)(ep, 0);
+        const port = deps.dialogs(client, own);
+        dialogs = port;
+        // A writer newer than the loaded dialogs: the live session already knows the user (no RPC).
+        const getEntity = async (id) => (await port.getEntity(id)) ?? client.getInputEntity(id).catch(() => undefined);
+        const end = await (0,_tg_parked__WEBPACK_IMPORTED_MODULE_3__.sendSwapNoticesBeforeRestart)(deps, {
+            ep, client, dialogs: { ...port, getEntity }, fence: 0, deadlineAt, caps: (0,_tg_parked__WEBPACK_IMPORTED_MODULE_3__.parkedCaps)(limited), limited, sentToday: 0, result: result.r,
+            sendGate: () => sendGate(adapter, ep, deadlineAt, d.now),
+            activeChats: async () => readyWriters(d.writers, startedAt - SWAP_NOTICE_WRITERS_BEFORE_MS, d.now()),
+        });
+        ended = end?.outcome ?? "ok";
+    }
+    catch (error) {
+        ended = `error ${(0,_tg_parked__WEBPACK_IMPORTED_MODULE_3__.describeError)(error)}`;
+    }
+    finally {
+        try {
+            dialogs?.cleanup?.();
+        }
+        catch { /* best effort */ }
+        const n = result.r?.notices;
+        logger.info(`[swap-notice] summary client=${d.clientId} audience=${n?.audience ?? 0} sent=${n?.sent ?? 0} failed=${n?.failed ?? 0} left=${n?.left ?? 0} seconds=${Math.round((d.now() - startedAt) / 1000)} ended=${ended}`);
+        await d.waitForShow().catch(() => undefined);
+    }
+}
+/** The new main from a fresh read; no handle once the row names this process's mobile again. */
+async function mainOf(d, own) {
+    const row = await d.readRow();
+    if (!row?.mobile || row.mobile === own)
+        return { handle: null, mobile: null };
+    return { handle: row.username.trim().replace(/^@+/, "") || null, mobile: row.mobile };
+}
+/** Before each send: the window, our live lease on the old main, not a main again, no flood wait. */
+async function sendGate(adapter, ep, deadlineAt, now) {
+    if (now() >= deadlineAt)
+        return { outcome: "deadline" };
+    const facts = await adapter.accountFacts(ep.mobile, ep);
+    if (!facts.liveLeaseHeld)
+        return { outcome: "lease_busy" };
+    if (facts.mainOfClientIds.length > 0)
+        return { outcome: "skipped_ineligible", stopReason: "became_main" };
+    if (facts.floodUntilMs !== null && facts.floodUntilMs > now())
+        return { outcome: "flood_wait", floodUntilMs: facts.floodUntilMs };
+    return null;
+}
+
+
+/***/ },
+
+/***/ "./src/telegram/swap-writer-probes.ts"
+/*!********************************************!*\
+  !*** ./src/telegram/swap-writer-probes.ts ***!
+  \********************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   OPEN_PAY_ASK_MS: () => (/* binding */ OPEN_PAY_ASK_MS),
+/* harmony export */   liveWriterProbes: () => (/* binding */ liveWriterProbes)
+/* harmony export */ });
+/* harmony import */ var _conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../conversation/state/chat-moments */ "./src/conversation/state/chat-moments.ts");
+/* harmony import */ var _payments_payment_chat_guard__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../payments/payment-chat-guard */ "./src/payments/payment-chat-guard.ts");
+/* harmony import */ var _payments_pay_ask_guard__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../payments/pay-ask-guard */ "./src/payments/pay-ask-guard.ts");
+/* harmony import */ var _replier__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ../replier */ "./src/replier/index.ts");
+/* harmony import */ var _client_access__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ./client-access */ "./src/telegram/client-access.ts");
+
+
+
+
+
+/** A pay ask (menu, price list, QR) this recent, sent last, is an open payment step: no swap notice into it. */
+const OPEN_PAY_ASK_MS = 5 * 60000;
+/** The live probes of the pre-restart notices' active writers (swap-restart-notices.ts readyWriters). */
+const liveWriterProbes = {
+    writtenSince: (sinceMs) => (0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_0__.chatsWrittenSince)(sinceMs),
+    // The normal reply went out: something went after the user's last message, and nothing of the chat is queued.
+    replyOut: (chatId) => ((0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_0__.momentAt)(chatId, "replied") ?? 0) >= ((0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_0__.momentAt)(chatId, "user") ?? Infinity) && !(0,_replier__WEBPACK_IMPORTED_MODULE_3__.hasQueuedReply)(chatId),
+    callLive: () => {
+        if (!_client_access__WEBPACK_IMPORTED_MODULE_4__.TelegramManager.instanceExist())
+            return false;
+        const calls = _client_access__WEBPACK_IMPORTED_MODULE_4__.TelegramManager.getInstance().callManager;
+        return !!calls && (calls.isCallActive() || calls.hasActiveInHouseCalls());
+    },
+    // A pay ask (QR, price) is open while it is the last thing sent (chat-voice notes both at one `at`), not after a later
+    // reply: every new chat's promo picture is a pay ask too, and the greeting after it closes it.
+    payStepOpen: (chatId, now) => (0,_payments_payment_chat_guard__WEBPACK_IMPORTED_MODULE_1__.paymentPhotoBeingChecked)(chatId, now) || (0,_payments_pay_ask_guard__WEBPACK_IMPORTED_MODULE_2__.awaitingProof)(chatId, now)
+        || ((0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_0__.msSince)(chatId, "pitch", now) < OPEN_PAY_ASK_MS && ((0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_0__.momentAt)(chatId, "pitch") ?? 0) >= ((0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_0__.momentAt)(chatId, "replied") ?? 0)),
+};
+
+
+/***/ },
+
 /***/ "./src/telegram/telegram-manager.ts"
 /*!******************************************!*\
   !*** ./src/telegram/telegram-manager.ts ***!
@@ -138196,10 +138810,12 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _tg_core_telegram_utils_isPermanentError__WEBPACK_IMPORTED_MODULE_29__ = __webpack_require__(/*! @tg/core/telegram-utils/isPermanentError */ "../../packages/tg-core/src/telegram-utils/isPermanentError.ts");
 /* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_30__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
 /* harmony import */ var _tg_persona_persona_verifier__WEBPACK_IMPORTED_MODULE_31__ = __webpack_require__(/*! @tg/persona/persona-verifier */ "../../packages/tg-persona/src/persona-verifier.ts");
-/* harmony import */ var _tg_persona_persona_timestamps__WEBPACK_IMPORTED_MODULE_32__ = __webpack_require__(/*! @tg/persona/persona-timestamps */ "../../packages/tg-persona/src/persona-timestamps.ts");
-/* harmony import */ var _config_runtime_config__WEBPACK_IMPORTED_MODULE_33__ = __webpack_require__(/*! ../config/runtime-config */ "./src/config/runtime-config.ts");
-/* harmony import */ var _tg_core_utils_apiKey__WEBPACK_IMPORTED_MODULE_34__ = __webpack_require__(/*! @tg/core/utils/apiKey */ "../../packages/tg-core/src/utils/apiKey.ts");
-/* harmony import */ var _shared_deadline__WEBPACK_IMPORTED_MODULE_35__ = __webpack_require__(/*! ../shared/deadline */ "./src/shared/deadline.ts");
+/* harmony import */ var _swap_restart_notices__WEBPACK_IMPORTED_MODULE_32__ = __webpack_require__(/*! ./swap-restart-notices */ "./src/telegram/swap-restart-notices.ts");
+/* harmony import */ var _old_main_hide__WEBPACK_IMPORTED_MODULE_33__ = __webpack_require__(/*! ./old-main-hide */ "./src/telegram/old-main-hide.ts");
+/* harmony import */ var _tg_persona_persona_timestamps__WEBPACK_IMPORTED_MODULE_34__ = __webpack_require__(/*! @tg/persona/persona-timestamps */ "../../packages/tg-persona/src/persona-timestamps.ts");
+/* harmony import */ var _config_runtime_config__WEBPACK_IMPORTED_MODULE_35__ = __webpack_require__(/*! ../config/runtime-config */ "./src/config/runtime-config.ts");
+/* harmony import */ var _tg_core_utils_apiKey__WEBPACK_IMPORTED_MODULE_36__ = __webpack_require__(/*! @tg/core/utils/apiKey */ "../../packages/tg-core/src/utils/apiKey.ts");
+/* harmony import */ var _shared_deadline__WEBPACK_IMPORTED_MODULE_37__ = __webpack_require__(/*! ../shared/deadline */ "./src/shared/deadline.ts");
 var _a;
 
 
@@ -138210,6 +138826,8 @@ var _a;
 
 
  // Added for handling undefined builders
+
+
 
 
 
@@ -138324,13 +138942,13 @@ async function triggerBufferProfilePhotoRefresh(client, mobile, clientId, profil
         logger.debug(`[Persona] Skipping CMS profile pic refresh for ${mobile}: assigned profile pic URLs are missing or too small`);
         return;
     }
-    logger.debug(`🧍 PERSONA photo-refresh gate | ${mobile} | photos ${(0,_tg_persona_persona_timestamps__WEBPACK_IMPORTED_MODULE_32__.formatPersonaTimestampShort)(profilePicsUpdatedAt)} | assigned ${assignedPhotoCount} | pool ${poolPhotoCount}`);
+    logger.debug(`🧍 PERSONA photo-refresh gate | ${mobile} | photos ${(0,_tg_persona_persona_timestamps__WEBPACK_IMPORTED_MODULE_34__.formatPersonaTimestampShort)(profilePicsUpdatedAt)} | assigned ${assignedPhotoCount} | pool ${poolPhotoCount}`);
     const currentPhotoCount = await getCurrentProfilePhotoCount(client, mobile);
     if (currentPhotoCount >= 2) {
         logger.debug(`🧍 PERSONA photo-refresh skip | ${mobile} | telegram photos ${currentPhotoCount}`);
         return;
     }
-    const tgCmsBase = (0,_config_runtime_config__WEBPACK_IMPORTED_MODULE_33__.getRuntimeConfigBaseOrNull)();
+    const tgCmsBase = (0,_config_runtime_config__WEBPACK_IMPORTED_MODULE_35__.getRuntimeConfigBaseOrNull)();
     if (!tgCmsBase) {
         logger.warn(`[Persona] Cannot trigger CMS profile pic refresh for ${mobile}: no CMS base URL configured`);
         return;
@@ -138340,7 +138958,7 @@ async function triggerBufferProfilePhotoRefresh(client, mobile, clientId, profil
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
-            'x-api-key': (0,_tg_core_utils_apiKey__WEBPACK_IMPORTED_MODULE_34__.getApiKey)(),
+            'x-api-key': (0,_tg_core_utils_apiKey__WEBPACK_IMPORTED_MODULE_36__.getApiKey)(),
         },
         data: {},
         timeout: 15000,
@@ -138424,7 +139042,7 @@ class TelegramManager {
                     .finally(() => { _a.pendingConnect = null; });
             }
             try {
-                await (0,_shared_deadline__WEBPACK_IMPORTED_MODULE_35__.settleWithin)(_a.pendingConnect, _a.CONNECT_DEADLINE_MS, `[${mobile}] Telegram connect`);
+                await (0,_shared_deadline__WEBPACK_IMPORTED_MODULE_37__.settleWithin)(_a.pendingConnect, _a.CONNECT_DEADLINE_MS, `[${mobile}] Telegram connect`);
             }
             catch (error) {
                 logger.error(`[${mobile}] Failed to reconnect:`, error);
@@ -138866,6 +139484,11 @@ class TelegramManager {
                 // Persona verification and photo fallback run in background so startup is not blocked
                 void (async () => {
                     try {
+                        // CMS hides the old main (photo, last seen) during the swap notices before the restart: never undo it.
+                        if ((0,_swap_restart_notices__WEBPACK_IMPORTED_MODULE_32__.swapNoticesRunning)() || (0,_old_main_hide__WEBPACK_IMPORTED_MODULE_33__.oldMainHidden)()) {
+                            logger.info(`🧍 PERSONA skipped | ${this.clientId} | old main after a swap (hidden or restart pending)`);
+                            return;
+                        }
                         logger.info(`🧍 PERSONA start | ${this.clientId} | ${this.mobile}`);
                         const pool = await db.getBufferPersonaPool(this.clientId);
                         if (pool && (pool.firstNames.length > 0 || pool.lastNames.length > 0 || pool.bios.length > 0 || pool.profilePics.length > 0)) {
@@ -138873,7 +139496,7 @@ class TelegramManager {
                             const activeMobile = me?.phone || this.mobile;
                             const bufferDoc = await db.getBufferClientDoc(activeMobile);
                             if (bufferDoc) {
-                                logger.debug(`🧍 PERSONA buffer-doc | ${this.clientId} | ${bufferDoc.mobile} | first ${!!bufferDoc.assignedFirstName} | last ${!!bufferDoc.assignedLastName} | bio ${!!bufferDoc.assignedBio} | pics ${bufferDoc.assignedProfilePics?.length || 0} | nameBio ${(0,_tg_persona_persona_timestamps__WEBPACK_IMPORTED_MODULE_32__.formatPersonaTimestampShort)(bufferDoc.nameBioUpdatedAt)} | privacy ${(0,_tg_persona_persona_timestamps__WEBPACK_IMPORTED_MODULE_32__.formatPersonaTimestampShort)(bufferDoc.privacyUpdatedAt)} | photos ${(0,_tg_persona_persona_timestamps__WEBPACK_IMPORTED_MODULE_32__.formatPersonaTimestampShort)(bufferDoc.profilePicsUpdatedAt)}`);
+                                logger.debug(`🧍 PERSONA buffer-doc | ${this.clientId} | ${bufferDoc.mobile} | first ${!!bufferDoc.assignedFirstName} | last ${!!bufferDoc.assignedLastName} | bio ${!!bufferDoc.assignedBio} | pics ${bufferDoc.assignedProfilePics?.length || 0} | nameBio ${(0,_tg_persona_persona_timestamps__WEBPACK_IMPORTED_MODULE_34__.formatPersonaTimestampShort)(bufferDoc.nameBioUpdatedAt)} | privacy ${(0,_tg_persona_persona_timestamps__WEBPACK_IMPORTED_MODULE_34__.formatPersonaTimestampShort)(bufferDoc.privacyUpdatedAt)} | photos ${(0,_tg_persona_persona_timestamps__WEBPACK_IMPORTED_MODULE_34__.formatPersonaTimestampShort)(bufferDoc.profilePicsUpdatedAt)}`);
                                 const result = await (0,_tg_persona_persona_verifier__WEBPACK_IMPORTED_MODULE_31__.verifyAndCorrectPersona)(this.client, bufferDoc.mobile, pool, {
                                     mobile: bufferDoc.mobile,
                                     assignedFirstName: bufferDoc.assignedFirstName || null,
