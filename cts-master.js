@@ -56284,6 +56284,13 @@ function rotateAfterCursor(docs, cursor) {
 }
 exports.HEAL_DEFAULT_LIMIT = 50;
 const LOGIN_LIST_TIMEOUT_MS = 10_000;
+function loginListErrorName(error) {
+    const e = error;
+    if (typeof e?.message === 'string' && e.message.startsWith('login list timeout'))
+        return 'timeout';
+    const name = typeof e?.errorMessage === 'string' && e.errorMessage ? e.errorMessage : typeof e?.name === 'string' && e.name ? e.name : 'unknown';
+    return name.replace(/\s+/g, '_').replace(/\d{6,}/g, (r) => `****${r.slice(-4)}`).slice(0, 60);
+}
 exports.RECONNECT_DUE_MS = 6 * 24 * 60 * 60 * 1000;
 exports.RECONNECT_MAX_PER_RUN = 7;
 function reconnectQuota(population, due, cap = exports.RECONNECT_MAX_PER_RUN, windowHours = 1) {
@@ -60126,7 +60133,7 @@ class BaseClientService {
         const distinct = live.filter((u) => u.session?.trim() && !(0, session_retire_guard_1.sameSessionKey)(u.session, pool));
         let row;
         if (distinct.length) {
-            if (!(await this.onlyPoolLoginListed(client)))
+            if (!(await this.onlyPoolLoginListed(client, mobile)))
                 return 'none_needed';
             if (opts.budget && opts.budget.left <= 0)
                 return 'deferred';
@@ -60155,13 +60162,14 @@ class BaseClientService {
             this.logger.log(`users-session kind=backup_repaired mobile=${(0, monitor_util_1.maskMobile)(mobile)}`);
         return written ? 'repaired' : 'write_failed';
     }
-    async onlyPoolLoginListed(client) {
+    async onlyPoolLoginListed(client, mobile) {
         try {
             const res = await (0, withTimeout_1.withTimeout)(() => client.invoke(new telegram_1.Api.account.GetAuthorizations()), { timeout: LOGIN_LIST_TIMEOUT_MS, errorMessage: 'login list timeout' });
             const list = res?.authorizations;
             return Array.isArray(list) && list.length === 1 && list[0]?.current === true;
         }
-        catch {
+        catch (error) {
+            this.logger.warn(`users-session kind=login_list_failed mobile=${(0, monitor_util_1.maskMobile)(mobile)} error=${loginListErrorName(error)}`);
             return false;
         }
     }
@@ -66054,8 +66062,8 @@ async function readArchive(file) {
     const raw = (0, zlib_1.gunzipSync)(await fs_1.promises.readFile(file));
     return { docs: decodeArchive(raw), sha256: sha256Of(raw) };
 }
-function archiveFileName(now) {
-    return `userData-${new Date(now).toISOString().replace(/[:.]/g, '-')}-${process.pid}.ejson.gz`;
+function archiveFileName(now, part) {
+    return `userData-${new Date(now).toISOString().replace(/[:.]/g, '-')}-${process.pid}${part ? `-p${part}` : ''}.ejson.gz`;
 }
 exports.statfsFreeSpace = {
     async freeBytes(dir) {
@@ -66063,7 +66071,7 @@ exports.statfsFreeSpace = {
         return Number(s.bavail) * Number(s.bsize);
     },
 };
-async function writeVerifiedArchive(dir, docs, now, minFreeBytes, space = exports.statfsFreeSpace, onOpen) {
+async function writeVerifiedArchive(dir, docs, now, minFreeBytes, space = exports.statfsFreeSpace, onOpen, part) {
     await fs_1.promises.mkdir(dir, { recursive: true, mode: 0o700 });
     const raw = encodeArchive(docs);
     const sha256 = sha256Of(raw);
@@ -66072,9 +66080,9 @@ async function writeVerifiedArchive(dir, docs, now, minFreeBytes, space = export
     if (!(free - gz.length >= minFreeBytes)) {
         throw new Error(`archive refused: ${free} bytes free, archive ${gz.length} bytes, minimum free ${minFreeBytes}`);
     }
-    const file = path.join(dir, archiveFileName(now));
+    const file = path.join(dir, archiveFileName(now, part));
     const handle = await fs_1.promises.open(file, 'wx', 0o600);
-    onOpen?.(file);
+    onOpen?.(file, sha256);
     try {
         await handle.writeFile(gz);
         await handle.sync();
@@ -66514,7 +66522,7 @@ var __param = (this && this.__param) || function (paramIndex, decorator) {
 };
 var UserDataRetentionService_1;
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.UserDataRetentionService = exports.DECISION_PROJECTION = exports.EVENTS_COLLECTION = exports.TRANSACTIONS_COLLECTION = exports.PAYMENT_PROOF_LEDGER_COLLECTION = exports.RETENTION_ARCHIVE_DIR = exports.RETENTION_MIN_FREE_BYTES = exports.RETENTION_CHECK_CHATS = exports.RETENTION_BATCH_PAUSE_MS = exports.RETENTION_BATCH_ROWS = exports.RETENTION_NIGHTLY_CAP = exports.RETENTION_IDLE_MS = void 0;
+exports.UserDataRetentionService = exports.DECISION_PROJECTION = exports.EVENTS_COLLECTION = exports.TRANSACTIONS_COLLECTION = exports.PAYMENT_PROOF_LEDGER_COLLECTION = exports.RETENTION_ARCHIVE_DIR = exports.RETENTION_MIN_FREE_BYTES = exports.RETENTION_CHECK_CHATS = exports.RETENTION_ARCHIVE_ROWS = exports.RETENTION_BATCH_PAUSE_MS = exports.RETENTION_BATCH_ROWS = exports.RETENTION_NIGHTLY_CAP = exports.RETENTION_IDLE_MS = void 0;
 exports.idleCutoff = idleCutoff;
 exports.removableRowFilter = removableRowFilter;
 exports.plainValue = plainValue;
@@ -66535,6 +66543,7 @@ exports.RETENTION_IDLE_MS = 30 * 24 * 60 * 60 * 1000;
 exports.RETENTION_NIGHTLY_CAP = 10_000;
 exports.RETENTION_BATCH_ROWS = 200;
 exports.RETENTION_BATCH_PAUSE_MS = 3_000;
+exports.RETENTION_ARCHIVE_ROWS = 1_000;
 exports.RETENTION_CHECK_CHATS = 200;
 exports.RETENTION_MIN_FREE_BYTES = 512 * 1024 * 1024;
 exports.RETENTION_ARCHIVE_DIR = path.join(os.homedir(), 'tg-archives', 'userdata-retention');
@@ -66641,8 +66650,25 @@ function personMarker(raw, now) {
 function formatRetentionSummary(s) {
     const kept = Object.entries(s.kept).map(([k, n]) => `kept_${k}=${n}`).join(' ');
     return `userdata-retention kind=summary scanned=${s.scanned} chats=${s.chats}${kept ? ` ${kept}` : ''} archived=${s.archived} `
-        + `deleted=${s.deleted} race_kept=${s.raceKept} rows_kept_active=${s.rowsKept} cap_reached=${s.capReached} file=${s.file ?? '-'} `
+        + `deleted=${s.deleted} race_kept=${s.raceKept} rows_kept_active=${s.rowsKept} cap_reached=${s.capReached} file=${s.file ?? '-'} files=${s.files} `
         + `bytes=${s.archiveBytes} sha256=${s.sha256 ? s.sha256.slice(0, 16) : '-'} ms=${s.ms}${s.error ? ` error=${s.error}` : ''}`;
+}
+function archiveParts(chosen) {
+    const parts = [];
+    let current = new Map();
+    let rows = 0;
+    for (const [chatId, c] of chosen) {
+        if (current.size && rows + c.ids.length > exports.RETENTION_ARCHIVE_ROWS) {
+            parts.push(current);
+            current = new Map();
+            rows = 0;
+        }
+        current.set(chatId, c);
+        rows += c.ids.length;
+    }
+    if (current.size)
+        parts.push(current);
+    return parts;
 }
 let UserDataRetentionService = UserDataRetentionService_1 = class UserDataRetentionService {
     constructor(userDataModel, pg) {
@@ -66665,15 +66691,20 @@ let UserDataRetentionService = UserDataRetentionService_1 = class UserDataRetent
         const started = Date.now();
         const s = {
             scanned: 0, chats: 0, kept: {}, archived: 0, deleted: 0, raceKept: 0, rowsKept: 0, capReached: false,
-            file: null, sha256: null, archiveBytes: 0, ms: 0,
+            file: null, files: 0, sha256: null, archiveBytes: 0, ms: 0,
         };
         try {
             await this.preflight();
             const chosen = await this.choose(now, s);
             if (chosen.size === 0)
                 return s;
-            const archived = await this.archive(chosen, now, s);
-            await this.deleteBatches(archived, now, s);
+            const parts = archiveParts(chosen);
+            for (let p = 0; p < parts.length; p++) {
+                if (p > 0)
+                    await this.pause(exports.RETENTION_BATCH_PAUSE_MS);
+                const archived = await this.archive(parts[p], now, s, p + 1);
+                await this.deleteBatches(archived, now, s);
+            }
             return s;
         }
         catch (error) {
@@ -66822,7 +66853,7 @@ let UserDataRetentionService = UserDataRetentionService_1 = class UserDataRetent
         mark(events, 'payment_event');
         return out;
     }
-    async archive(chosen, now, s) {
+    async archive(chosen, now, s, part) {
         const byId = new Map();
         const rawIds = [...chosen.values()].flatMap((c) => c.raw);
         for (let i = 0; i < rawIds.length; i += 500) {
@@ -66849,11 +66880,12 @@ let UserDataRetentionService = UserDataRetentionService_1 = class UserDataRetent
         const all = [...archived.values()].flat();
         if (all.length === 0)
             return archived;
-        const result = await (0, user_data_archive_1.writeVerifiedArchive)(this.archiveDir, all, now, exports.RETENTION_MIN_FREE_BYTES, this.space, (file) => this.logger.log(`userdata-retention kind=archive_open file=${path.basename(file)}`));
-        s.archived = result.count;
-        s.file = path.basename(result.file);
-        s.sha256 = result.sha256;
-        s.archiveBytes = result.bytes;
+        const result = await (0, user_data_archive_1.writeVerifiedArchive)(this.archiveDir, all, now, exports.RETENTION_MIN_FREE_BYTES, this.space, (file, sha256) => this.logger.log(`userdata-retention kind=archive_open file=${path.basename(file)} sha256=${sha256.slice(0, 16)}`), part);
+        s.archived += result.count;
+        s.files++;
+        s.file ??= path.basename(result.file);
+        s.sha256 ??= result.sha256;
+        s.archiveBytes += result.bytes;
         return archived;
     }
     async deleteBatches(archived, now, s) {
@@ -72688,9 +72720,10 @@ let ScheduledJobsService = ScheduledJobsService_1 = class ScheduledJobsService {
                 .sort({ completedAt: -1 })
                 .limit(1)
                 .next();
+            const retentionKilled = await this.checkKilledRetention(runs, previous?.retentionKilled ?? null);
             const { problems, suppressed, historyAlerts } = await this.analyticsHealth.runWithState(Date.now(), previous?.historyAlerts ?? {});
             await this.finishRun(runs, jobId, token, 'complete', {
-                $set: { completedAt: new Date(), problems, suppressed, historyAlerts },
+                $set: { completedAt: new Date(), problems, suppressed, historyAlerts, retentionKilled },
                 $unset: { leaseOwner: '', leaseExpiresAt: '' },
             });
         }
@@ -72698,6 +72731,35 @@ let ScheduledJobsService = ScheduledJobsService_1 = class ScheduledJobsService {
             await this.finishRun(runs, jobId, token, 'fail', this.failureUpdate(error));
             throw error;
         }
+    }
+    async checkKilledRetention(runs, alreadyAlerted, now = new Date()) {
+        let row;
+        try {
+            row = await runs
+                .find({ _id: { $regex: /^user-data-retention:/, $lt: `user-data-retention:${this.istDateKey(now)}` } })
+                .sort({ _id: -1 })
+                .limit(1)
+                .next();
+        }
+        catch (error) {
+            this.logger.warn(`userdata-retention kind=killed_check_failed error=${error?.message ?? error}`);
+            return null;
+        }
+        const lease = row?.leaseExpiresAt ? new Date(row.leaseExpiresAt).getTime() : 0;
+        const killed = row && row.startedAt && !row.completedAt && !row.failedAt && lease < now.getTime();
+        if (!killed)
+            return null;
+        const id = String(row._id);
+        if (id === alreadyAlerted)
+            return id;
+        const startedAt = new Date(row.startedAt).toISOString();
+        this.logger.error(`userdata-retention kind=killed job=${id} started=${startedAt} owner=${row.leaseOwner ?? '-'}`);
+        const sent = await (0, bot_notice_1.sendBotNotice)('notif', {
+            severity: 'error',
+            title: 'userData clean-up did not finish',
+            summary: `${id} started ${startedAt} and never completed or failed (process killed?). Check the ums log and the archive folder.`,
+        }).catch(() => ({ sent: false }));
+        return sent?.sent === true ? id : alreadyAlerted;
     }
     async runDailyPromoteReset() {
         const db = this.requireDatabase('daily promoteStats reset');
