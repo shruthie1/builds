@@ -43696,6 +43696,7 @@ exports.buildReactions = buildReactions;
 exports.yesterdayTotals = yesterdayTotals;
 exports.restrictedChannelsPipeline = restrictedChannelsPipeline;
 exports.readRestrictedChannels = readRestrictedChannels;
+exports.reactionsSummary = reactionsSummary;
 const monitor_family_1 = __webpack_require__(/*! ./monitor-family */ "./src/components/monitor/monitor-family.ts");
 const monitor_time_1 = __webpack_require__(/*! ./monitor-time */ "./src/components/monitor/monitor-time.ts");
 const monitor_util_1 = __webpack_require__(/*! ./monitor-util */ "./src/components/monitor/monitor-util.ts");
@@ -44016,6 +44017,13 @@ function readRestrictedChannels(rows) {
         total: (0, monitor_util_1.num)(r.total?.[0]?.n),
         byDay: (r.byDay ?? []).filter((d) => d._id).map((d) => ({ day: String(d._id), n: (0, monitor_util_1.num)(d.n) })),
     };
+}
+function reactionsSummary(body) {
+    const { daily: _daily, families, ...rest } = body;
+    const fams = families
+        ? Object.fromEntries(Object.entries(families).map(([f, v]) => [f, v ? { totals: v.totals ?? null, previous: v.previous ?? null } : null]))
+        : null;
+    return { ...rest, families: fams, summary: true };
 }
 
 
@@ -45304,10 +45312,11 @@ let MonitorController = class MonitorController {
         const c = parseOptionalClientId(client);
         return r ? this.service.promotionsRange(r, c) : this.service.promotions(parseWindow(window), c);
     }
-    reactions(window, client, from, to) {
+    async reactions(window, client, from, to, summary) {
         const r = parseRange(from, to, Date.now());
         const c = parseOptionalClientId(client);
-        return r ? this.service.reactionsRange(r, c) : this.service.reactions(parseReactWindow(window), c);
+        const body = await (r ? this.service.reactionsRange(r, c) : this.service.reactions(parseReactWindow(window), c));
+        return summary === '1' || summary === 'true' ? (0, monitor_reactions_1.reactionsSummary)(body) : body;
     }
     funnel(period, client, from, to) {
         const r = parseRange(from, to, Date.now());
@@ -45421,13 +45430,15 @@ __decorate([
     (0, swagger_1.ApiQuery)({ name: 'client', required: false }),
     (0, swagger_1.ApiQuery)({ name: 'from', required: false, description: 'IST YYYY-MM-DD; with to, replaces the legacy param (max 31 days)' }),
     (0, swagger_1.ApiQuery)({ name: 'to', required: false, description: 'IST YYYY-MM-DD inclusive (default = from)' }),
+    (0, swagger_1.ApiQuery)({ name: 'summary', required: false, description: "'1' (2026-12-26, additive): no families.*.clients, families.*.mobiles or daily; adds summary: true" }),
     __param(0, (0, common_1.Query)('window')),
     __param(1, (0, common_1.Query)('client')),
     __param(2, (0, common_1.Query)('from')),
     __param(3, (0, common_1.Query)('to')),
+    __param(4, (0, common_1.Query)('summary')),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [String, String, String, String]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:paramtypes", [String, String, String, String, String]),
+    __metadata("design:returntype", Promise)
 ], MonitorController.prototype, "reactions", null);
 __decorate([
     (0, common_1.Get)('funnel'),
@@ -49050,6 +49061,7 @@ __decorate([
             '(source, when, why, evidence); refused = uncredited proofs that look genuine. Response { view, entries, counts, ' +
             'truncated }; only client applies.',
     }),
+    (0, swagger_1.ApiQuery)({ name: 'count', required: false, description: "view=check only (2026-12-26, additive): '1' returns { view, count, day, counts, truncated } without entries. count = entries whose newest screenshot is from today IST (the tg-chats nav badge)" }),
     (0, swagger_1.ApiQuery)({ name: 'includeReviewed', required: false, description: "view only: '1' also returns stamped entries (entry.stamp set) and marked chats with no proof left; counts never include them" }),
     __param(0, (0, common_1.Query)()),
     __metadata("design:type", Function),
@@ -49702,6 +49714,10 @@ let PaymentProofsService = PaymentProofsService_1 = class PaymentProofsService {
         const mine = { check: w.views.check.filter(ofClient), muted: w.views.muted.filter(ofClient), refused: w.views.refused.filter(ofClient) };
         const open = { check: visible(mine.check), muted: visible(mine.muted), refused: visible(mine.refused) };
         const filtered = all ? mine : open;
+        const counts = { check: open.check.length, muted: open.muted.length, refused: open.refused.length };
+        if (view === 'check' && (q.count === '1' || q.count === 'true')) {
+            return { view, count: (0, payment_proofs_views_1.checkTodayCount)(filtered.check, now), day: (0, payment_proofs_classify_1.istDay)(now), counts, truncated: w.truncated };
+        }
         const hosts = await this.clientHostMap(now);
         const withHost = (c) => ({ ...c, clientHost: hosts.get(c.clientId) ?? null });
         const entries = view === 'check'
@@ -49712,7 +49728,7 @@ let PaymentProofsService = PaymentProofsService_1 = class PaymentProofsService {
         return {
             view,
             entries,
-            counts: { check: open.check.length, muted: open.muted.length, refused: open.refused.length },
+            counts,
             truncated: w.truncated,
         };
     }
@@ -49780,6 +49796,7 @@ Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.ASK_UNANSWERED_MS = exports.REVIEW_VIEWS = void 0;
 exports.isRealFakeReason = isRealFakeReason;
 exports.isHiddenEntry = isHiddenEntry;
+exports.checkTodayCount = checkTodayCount;
 exports.proofCard = proofCard;
 exports.buildViews = buildViews;
 const payment_proofs_classify_1 = __webpack_require__(/*! ./payment-proofs.classify */ "./src/components/payment-proofs/payment-proofs.classify.ts");
@@ -49792,6 +49809,14 @@ function isRealFakeReason(code) {
 }
 function isHiddenEntry(e) {
     return e.stamp !== null || e.noProofs === true;
+}
+function checkTodayCount(entries, now) {
+    const today = (0, payment_proofs_classify_1.istDay)(now);
+    return entries.filter((e) => {
+        const latest = e.history.reduce((a, c) => (c.createdAt && (!a || c.createdAt > a) ? c.createdAt : a), null);
+        const t = latest ? Date.parse(latest) : NaN;
+        return Number.isFinite(t) && (0, payment_proofs_classify_1.istDay)(t) >= today;
+    }).length;
 }
 exports.REVIEW_VIEWS = ['check', 'muted', 'refused'];
 const MIN_MS = 60_000;
