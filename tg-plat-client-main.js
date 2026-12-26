@@ -67233,8 +67233,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "4cd63814045288714dc732cc118a873c76f6b779" : 0;
-    const builtAt =  true ? "2026-12-25T18:32:21.103Z" : 0;
+    const sha =  true ? "8ff9e534a4d0358c24d2d085c9a4c670aa7fc382" : 0;
+    const builtAt =  true ? "2026-12-26T04:36:37.093Z" : 0;
     return { sha, builtAt };
 }
 
@@ -77810,7 +77810,10 @@ async function handlePaymentClaimWhileAsked(event, text, chatId) {
     if (!(0,_payments_payment_chat_guard__WEBPACK_IMPORTED_MODULE_9__.claimPaymentAskRepeat)(chatId)) {
         return false;
     }
-    (0,_patterns_pattern_followup__WEBPACK_IMPORTED_MODULE_13__.holdPaymentClaimReply)(event, { chatId }, (0,_messages_call_messages__WEBPACK_IMPORTED_MODULE_12__.pickVariation)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_11__.PAYMENT_ASK_REPEAT_MESSAGES, chatId, "paymentAskRepeat"), "inbound.paymentClaimWhileAsked");
+    // An ask opened by NO_UTR_VELOCITY (its stored reasons) is repeated as "the UTR is missing"; every other ask as before.
+    const noUtr = await hasOpenPaymentRequest(chatId, "no-utr");
+    const reply = noUtr ? (0,_messages_call_messages__WEBPACK_IMPORTED_MODULE_12__.pickVariation)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_11__.NO_UTR_ASK_MESSAGES, chatId, "paymentAskRepeatNoUtr") : (0,_messages_call_messages__WEBPACK_IMPORTED_MODULE_12__.pickVariation)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_11__.PAYMENT_ASK_REPEAT_MESSAGES, chatId, "paymentAskRepeat");
+    (0,_patterns_pattern_followup__WEBPACK_IMPORTED_MODULE_13__.holdPaymentClaimReply)(event, { chatId }, reply, "inbound.paymentClaimWhileAsked");
     return true;
 }
 /**
@@ -115583,7 +115586,9 @@ class ProofGate {
         const rows = await withTimeout(store.openAsks(chatId, new Date(now - _decide__WEBPACK_IMPORTED_MODULE_3__.ASK_ANSWER_WINDOW_MS)), this.deps.timeoutMs, null, `openAsks(${chatId})`);
         return (rows ?? []).some((r) => (kind === 'gate-blocked' ? (0,_decide__WEBPACK_IMPORTED_MODULE_3__.gateBlockAnswerable)(r, now)
             : kind === 'impossible-reference' ? (0,_decide__WEBPACK_IMPORTED_MODULE_3__.impossibleReferenceAskOpen)(r, now)
-                : kind === 'fraud' ? (0,_decide__WEBPACK_IMPORTED_MODULE_3__.fraudAskAnswerable)(r, now) : (0,_decide__WEBPACK_IMPORTED_MODULE_3__.askAnswerable)(r, now, kind)));
+                : kind === 'fraud' ? (0,_decide__WEBPACK_IMPORTED_MODULE_3__.fraudAskAnswerable)(r, now)
+                    : kind === 'no-utr' ? (0,_decide__WEBPACK_IMPORTED_MODULE_3__.askAnswerable)(r, now, 'old_time') && (r.ask?.reasons ?? []).includes(_history__WEBPACK_IMPORTED_MODULE_8__.NO_UTR_VELOCITY)
+                        : (0,_decide__WEBPACK_IMPORTED_MODULE_3__.askAnswerable)(r, now, kind)));
     }
     /**
      * The fraud deadline, read from Mongo on a touch (any persona): this user's open fake warnings (24 h), the first
@@ -116068,6 +116073,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   FRAUD_WARNING_MESSAGES: () => (/* binding */ FRAUD_WARNING_MESSAGES),
 /* harmony export */   FRAUD_WARNING_OPEN_MESSAGES: () => (/* binding */ FRAUD_WARNING_OPEN_MESSAGES),
 /* harmony export */   NOT_MY_PAYMENT_MESSAGE: () => (/* binding */ NOT_MY_PAYMENT_MESSAGE),
+/* harmony export */   NO_UTR_ASK_MESSAGES: () => (/* binding */ NO_UTR_ASK_MESSAGES),
+/* harmony export */   NO_UTR_REPEAT_MESSAGES: () => (/* binding */ NO_UTR_REPEAT_MESSAGES),
 /* harmony export */   OLD_TIME_ASK_MESSAGES: () => (/* binding */ OLD_TIME_ASK_MESSAGES),
 /* harmony export */   PAYMENT_ASK_REPEAT_MESSAGES: () => (/* binding */ PAYMENT_ASK_REPEAT_MESSAGES),
 /* harmony export */   STORE_HOLD_MESSAGES: () => (/* binding */ STORE_HOLD_MESSAGES),
@@ -116134,6 +116141,22 @@ const PAYMENT_ASK_REPEAT_MESSAGES = [
     "Arre wait baby, I still can't see it yaar\n\nJust send the payment details page from History\n\nThen we start 😘",
     "Haan haan I know baby\n\nBut I need the History page na\n\nTap the payment in your app and send me that screenshot",
 ];
+/**
+ * ASK_FAMILY.noUtr: the NO_UTR_VELOCITY hold (no UTR read, ₹300 or more). Owner 2026-12-26: tell the user the UTR is
+ * missing, two short paragraphs, bold keywords (GramJS default markdown). Also the reply to a typed "I paid" while this
+ * ask is open (existing-user-handler).
+ */
+const NO_UTR_ASK_MESSAGES = [
+    "Got your screenshot baby 😘\nBut **UTR / UPI Ref No** is missing\n\nOpen **History** and tap this payment\nSend me that page",
+    "Thanks baby, got it 😘\nBut I can't see the **UTR / UPI Ref No**\n\nOpen **History** and tap this payment\nSend me that page",
+    "Screenshot came baby 💕\nBut the **UTR / UPI Ref No** is not there\n\nOpen **History** and tap this payment\nSend me that page",
+];
+/** ASK_FAMILY.noUtrAgain: the same screenshot again while a NO_UTR_VELOCITY ask is open (DETAILS_PAGE_AWAITED). */
+const NO_UTR_REPEAT_MESSAGES = [
+    "**UTR / UPI Ref No** is still missing baby 🙈\nDon't send the **same screenshot**\n\nOpen **History** and tap this payment\nSend the page with the **UTR**",
+    "Still no **UTR / UPI Ref No** baby 🙈\nThis is the **same screenshot** again\n\nOpen **History** and tap this payment\nSend the page with the **UTR**",
+    "I still can't see the **UTR / UPI Ref No** 🥺\nNot the **same screenshot** baby\n\nOpen **History** and tap this payment\nSend the page with the **UTR**",
+];
 /** ASK_FAMILY.noTime: no time read or confirmed; also the re-send ask with nothing to tell it apart (same amount credited in 48 h). */
 const DETAILS_PAGE_ASK_MESSAGES = [
     "Baby I can't see the time on this one 🤔\n\nOpen your payment app History, tap the payment and send me that page..",
@@ -116165,13 +116188,16 @@ const TRANSACTION_LIST_ASK_MESSAGES = [
  * from History); the wording differs only where the user needs to know why: `old` (the payment looks old or its
  * reference is impossible), `noTime` (no payment time could be read or confirmed), `copy` (neutral: R2, STATUS_UNKNOWN,
  * SAME_MINUTE_OTHER_AMOUNT, PRINTED_BEFORE_CALL_NO_UTR), `again` (nothing shows yet; the generic hold, and the repeat of
- * an open ask). outcome.ts HOLD_WORDING maps each stored hold to its member.
+ * an open ask), `noUtr` / `noUtrAgain` (NO_UTR_VELOCITY: the UTR is missing; its first ask, then the same screenshot
+ * again). outcome.ts HOLD_WORDING maps each stored hold to its member.
  */
 const ASK_FAMILY = {
     old: OLD_TIME_ASK_MESSAGES,
     noTime: DETAILS_PAGE_ASK_MESSAGES,
     copy: COPY_ASK_MESSAGES,
     again: PAYMENT_ASK_REPEAT_MESSAGES,
+    noUtr: NO_UTR_ASK_MESSAGES,
+    noUtrAgain: NO_UTR_REPEAT_MESSAGES,
 };
 /** The proof store was unreachable: the picture is held for a re-check (never credited without it). */
 const STORE_HOLD_MESSAGES = [
@@ -116236,7 +116262,7 @@ const HOLD_WORDING = {
     MODEL_DOUBT: 'old',
     FAKE_STREAK: 'again',
     CHAT_PROVEN_FAKE: 'again',
-    [_history__WEBPACK_IMPORTED_MODULE_1__.NO_UTR_VELOCITY]: 'again',
+    [_history__WEBPACK_IMPORTED_MODULE_1__.NO_UTR_VELOCITY]: 'noUtr',
     [_history__WEBPACK_IMPORTED_MODULE_1__.NAME_ONLY_HIGH_AMOUNT]: 'copy',
     [STATUS_UNKNOWN]: 'copy',
     [_history__WEBPACK_IMPORTED_MODULE_1__.SAME_MINUTE_OTHER_AMOUNT]: 'copy',
@@ -116247,6 +116273,12 @@ const HOLD_WORDING = {
     [_history__WEBPACK_IMPORTED_MODULE_1__.PRINTED_BEFORE_CALL_NO_UTR]: 'copy',
 };
 const holdWording = (reasons) => reasons.map((r) => HOLD_WORDING[r]).find(Boolean) ?? 'again';
+/** The same screenshot re-sent while the ask is open: told like its own ask, except NO_UTR_VELOCITY's "still missing". */
+const REPEAT_WORDING = { noUtr: 'noUtrAgain' };
+const repeatWording = (reasons) => {
+    const first = holdWording(reasons);
+    return REPEAT_WORDING[first] ?? first;
+};
 function ask(wording, open, note, reasons) {
     return { kind: 'ask', wording, open, note, reasons, ops: reasons.map((r) => OPS_SUMMARY[r]).find(Boolean) ?? reasons.join(', ') };
 }
@@ -116270,7 +116302,7 @@ function decideGate(e) {
         return { kind: 'fake', reasons: [h.reason] };
     if (h.kind === 'needs-real-page') {
         return h.ask === 'old_time'
-            ? ask(holdWording(h.reasons), null, 'old_time', ['NO_REAL_REFERENCE', 'DETAILS_PAGE_AWAITED'])
+            ? ask(repeatWording(h.reasons), null, 'old_time', ['NO_REAL_REFERENCE', 'DETAILS_PAGE_AWAITED'])
             : ask('warned', null, 'fraud_ask', ['NO_REAL_REFERENCE', 'FAKE_WARNING_OPEN']);
     }
     // A confirming screenshot runs the same credit rules as any other (an old receipt after a warning is still old).
