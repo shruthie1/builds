@@ -47851,6 +47851,8 @@ __webpack_require__.r(__webpack_exports__);
  * parked old main sends each persona payer it has a chat with (adapter.paidChats order) one message with the new main's
  * handle, through the reply's gates, claim and sender. A notice must never delay or cost a reply: it uses no reply cap,
  * never moves the next pass, and stops while time is left. One attempt per person per switch; never first contact.
+ * Audience (owner 2026-12-26): exactly the payers with a personal chat in this account's loaded dialogs, filtered once
+ * before the loop. A user known only from a group or an entity cache is not a chat. Dialogs not loaded: nobody.
  */
 async function sendSwapNotices(ctx, helpers) {
     try {
@@ -47871,8 +47873,16 @@ async function noticeLoop(ctx, { claimAndSend, guarded, io, rpc }) {
         return null;
     const chats = deps.stores.chats;
     const paid = await io(ctx, deps.adapter.paidChats(ep, deps.now()), 'paidChats');
-    const decided = paid.length > 0 ? await io(ctx, chats.findDecisions(ep._id, paid), 'findDecisions') : new Map();
-    const todo = paid.filter((id) => !decided.has(id));
+    const personal = ctx.dialogs.personalChatIds();
+    if (!personal) {
+        // Dialogs not loaded: nobody can be checked, so nobody is sent and the audience stays open for the next pass.
+        deps.logger.warn(`[parked] swap notices app=${ep.app} ep=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_3__.episodeHash)(ep._id)} payers=${paid.length}: dialogs not loaded, none sent`);
+        result.notices = { payers: paid.length, audience: 0, sent: 0, failed: 0, left: 0 };
+        return null;
+    }
+    const withChat = paid.filter((id) => personal.has(String(id))); // keeps the order: owed first, then latest payment
+    const decided = withChat.length > 0 ? await io(ctx, chats.findDecisions(ep._id, withChat), 'findDecisions') : new Map();
+    const todo = withChat.filter((id) => !decided.has(id));
     const n = { sent: 0, failed: 0, notInDialogs: 0 };
     const tried = new Set(); // one attempt per person in this run, payer or active writer
     let end = null;
@@ -47945,8 +47955,8 @@ async function noticeLoop(ctx, { claimAndSend, guarded, io, rpc }) {
     }
     if (i >= todo.length && !end && inRow < _constants__WEBPACK_IMPORTED_MODULE_0__.NOTICE_REFUSALS_MAX)
         result.noticesDone = true;
-    result.notices = { audience: paid.length, sent: n.sent, failed: n.failed, left: todo.length - i };
-    deps.logger.info(`[parked] swap notices app=${ep.app} ep=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_3__.episodeHash)(ep._id)} audience=${paid.length} before=${paid.length - todo.length} sent=${n.sent} failed=${n.failed} notInDialogs=${n.notInDialogs} left=${todo.length - i}${result.noticesDone ? ' done' : ''}`);
+    result.notices = { payers: paid.length, audience: withChat.length, sent: n.sent, failed: n.failed, left: todo.length - i };
+    deps.logger.info(`[parked] swap notices app=${ep.app} ep=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_3__.episodeHash)(ep._id)} payers=${paid.length} withChat=${withChat.length} before=${withChat.length - todo.length} sent=${n.sent} failed=${n.failed} refusedPeerFlood=${refused} notInDialogs=${n.notInDialogs} left=${todo.length - i}${result.noticesDone ? ' done' : ''}`);
     return end;
 }
 
@@ -55500,6 +55510,7 @@ function dialogPort(client, mobile) {
     const manager = _tg_dialogs__WEBPACK_IMPORTED_MODULE_3__.DialogManager.getOrCreate(client, { instanceId: `parked:${mobile}`, instanceName: `parked:${mobile}` });
     return {
         initialize: (limit) => manager.initialize(limit),
+        personalChatIds: () => (manager.isReady() ? new Set(manager.getDialogsByType(_tg_dialogs__WEBPACK_IMPORTED_MODULE_3__.DialogType.PERSONAL).map((d) => String(d.id))) : null),
         unreadPersonal: () => manager.getUnreadDialogsByType(_tg_dialogs__WEBPACK_IMPORTED_MODULE_3__.DialogType.PERSONAL).map((d) => ({
             id: d.id,
             title: d.title,
@@ -56243,8 +56254,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "4cd63814045288714dc732cc118a873c76f6b779" : 0;
-    const builtAt =  true ? "2026-12-25T18:32:19.365Z" : 0;
+    const sha =  true ? "6332be71f3a90128bc16bd05431289f5d5284e99" : 0;
+    const builtAt =  true ? "2026-12-26T05:18:35.426Z" : 0;
     return { sha, builtAt };
 }
 
