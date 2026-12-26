@@ -25181,6 +25181,46 @@ function isSendOutcomeUnknown(error) {
 
 /***/ },
 
+/***/ "../../packages/tg-core/src/telegram-utils/late-rpc-error-patch.ts"
+/*!*************************************************************************!*\
+  !*** ../../packages/tg-core/src/telegram-utils/late-rpc-error-patch.ts ***!
+  \*************************************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   installLateRpcErrorPatch: () => (/* binding */ installLateRpcErrorPatch)
+/* harmony export */ });
+/* harmony import */ var telegram_network_MTProtoSender__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! telegram/network/MTProtoSender */ "telegram/network/MTProtoSender");
+/* harmony import */ var telegram_network_MTProtoSender__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(telegram_network_MTProtoSender__WEBPACK_IMPORTED_MODULE_0__);
+/* harmony import */ var _utils_logger__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+
+
+const PATCHED = Symbol.for("tg-core.lateRpcErrorPatch");
+const logger = new _utils_logger__WEBPACK_IMPORTED_MODULE_1__.Logger("tg-rpc");
+function installLateRpcErrorPatch(log = (line) => logger.info(line), senderClass = telegram_network_MTProtoSender__WEBPACK_IMPORTED_MODULE_0__.MTProtoSender) {
+    const proto = senderClass.prototype;
+    if (proto[PATCHED])
+        return false;
+    const original = proto._handleRPCResult;
+    if (typeof original !== "function")
+        throw new Error("MTProtoSender._handleRPCResult not found");
+    const patched = function (message) {
+        const result = message?.obj;
+        if (result?.error && !this._pendingState.get(result.reqMsgId)) {
+            log(`late error reply ignored: ${result.error.errorCode ?? "?"} ${result.error.errorMessage ?? "?"}`);
+            return;
+        }
+        return original.call(this, message);
+    };
+    proto._handleRPCResult = patched;
+    proto[PATCHED] = true;
+    return true;
+}
+
+
+/***/ },
+
 /***/ "../../packages/tg-core/src/telegram-utils/sendMessageWithTimout.ts"
 /*!**************************************************************************!*\
   !*** ../../packages/tg-core/src/telegram-utils/sendMessageWithTimout.ts ***!
@@ -56254,8 +56294,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "195e6d4897d2f6b95a50b520e82d1a130f081073" : 0;
-    const builtAt =  true ? "2026-12-26T06:28:00.261Z" : 0;
+    const sha =  true ? "89d591f323871992769fb03ff9dd352a81182d37" : 0;
+    const builtAt =  true ? "2026-12-26T07:12:21.698Z" : 0;
     return { sha, builtAt };
 }
 
@@ -66569,6 +66609,16 @@ module.exports = require("telegram/extensions/Logger");
 
 /***/ },
 
+/***/ "telegram/network/MTProtoSender"
+/*!*************************************************!*\
+  !*** external "telegram/network/MTProtoSender" ***!
+  \*************************************************/
+(module) {
+
+module.exports = require("telegram/network/MTProtoSender");
+
+/***/ },
+
 /***/ "telegram/sessions"
 /*!************************************!*\
   !*** external "telegram/sessions" ***!
@@ -66848,10 +66898,12 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var url__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! url */ "url");
 /* harmony import */ var url__WEBPACK_IMPORTED_MODULE_3___default = /*#__PURE__*/__webpack_require__.n(url__WEBPACK_IMPORTED_MODULE_3__);
 /* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
-/* harmony import */ var _tg_core_utils_apiKey__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @tg/core/utils/apiKey */ "../../packages/tg-core/src/utils/apiKey.ts");
-/* harmony import */ var _tg_core_utils_client_channel__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! @tg/core/utils/client-channel */ "../../packages/tg-core/src/utils/client-channel.ts");
-/* harmony import */ var _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! @tg/core/utils/TelegramBots.config */ "../../packages/tg-core/src/utils/TelegramBots.config.ts");
-/* harmony import */ var _tg_core_utils_runtime_config__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! @tg/core/utils/runtime-config */ "../../packages/tg-core/src/utils/runtime-config.ts");
+/* harmony import */ var _tg_core_telegram_utils_late_rpc_error_patch__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @tg/core/telegram-utils/late-rpc-error-patch */ "../../packages/tg-core/src/telegram-utils/late-rpc-error-patch.ts");
+/* harmony import */ var _tg_core_utils_apiKey__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! @tg/core/utils/apiKey */ "../../packages/tg-core/src/utils/apiKey.ts");
+/* harmony import */ var _tg_core_utils_client_channel__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! @tg/core/utils/client-channel */ "../../packages/tg-core/src/utils/client-channel.ts");
+/* harmony import */ var _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! @tg/core/utils/TelegramBots.config */ "../../packages/tg-core/src/utils/TelegramBots.config.ts");
+/* harmony import */ var _tg_core_utils_runtime_config__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! @tg/core/utils/runtime-config */ "../../packages/tg-core/src/utils/runtime-config.ts");
+
 
 
 
@@ -66864,6 +66916,8 @@ __webpack_require__.r(__webpack_exports__);
 const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_4__.Logger("index");
 // GramJS logs expected RPC refusals (CHANNEL_INVALID, ...) via console.error: route those to warn.
 _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_4__.Logger.downgradeExpectedConsoleErrors();
+// A late Telegram error reply must not drop the rest of its container (GramJS 2.26.22): before any client connects.
+(0,_tg_core_telegram_utils_late_rpc_error_patch__WEBPACK_IMPORTED_MODULE_5__.installLateRpcErrorPatch)();
 dotenv__WEBPACK_IMPORTED_MODULE_0___default().config();
 const __filename = (0,url__WEBPACK_IMPORTED_MODULE_3__.fileURLToPath)("file:///home/runner/work/tg-plat/tg-plat/apps/promote-clients/src/main.ts");
 const __dirname = path__WEBPACK_IMPORTED_MODULE_2___default().dirname(__filename);
@@ -66954,7 +67008,7 @@ const modifyPackageJson = (action, packageName, version, dev = false) => {
 // modifyPackageJson('change', 'telegram', '2.18.26');
 // modifyPackageJson('add', 'cors', '^2.8.5');
 function getRuntimeConfigBase() {
-    const [base] = (0,_tg_core_utils_runtime_config__WEBPACK_IMPORTED_MODULE_8__.runtimeConfigBases)();
+    const [base] = (0,_tg_core_utils_runtime_config__WEBPACK_IMPORTED_MODULE_9__.runtimeConfigBases)();
     if (!base) {
         throw new Error('Missing runtime config base. Set RUNTIME_CONFIG_BASE, tgcms, cms or tgmanager.');
     }
@@ -66974,13 +67028,13 @@ function runtimeConfigOptions() {
     return {
         service: SERVICE_NAME,
         clientId: process.env.clientId,
-        apiKey: (0,_tg_core_utils_apiKey__WEBPACK_IMPORTED_MODULE_5__.getApiKey)(),
+        apiKey: (0,_tg_core_utils_apiKey__WEBPACK_IMPORTED_MODULE_6__.getApiKey)(),
         log: (message) => logger.warn(`[runtime-config] ${message}`),
     };
 }
 async function alertOperators(notice) {
     try {
-        await _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__.BotConfig.getInstance().sendMessage(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_7__.ChannelCategory.CLIENT_UPDATES, notice);
+        await _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.BotConfig.getInstance().sendMessage(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.ChannelCategory.CLIENT_UPDATES, notice);
     }
     catch (error) {
         logger.error('Failed to send runtime-config alert:', error);
@@ -66993,21 +67047,21 @@ async function alertOperators(notice) {
  */
 async function setEnv() {
     const options = runtimeConfigOptions();
-    const result = await (0,_tg_core_utils_runtime_config__WEBPACK_IMPORTED_MODULE_8__.loadRuntimeConfig)(options);
-    (0,_tg_core_utils_runtime_config__WEBPACK_IMPORTED_MODULE_8__.applyRuntimeConfig)(result.config);
+    const result = await (0,_tg_core_utils_runtime_config__WEBPACK_IMPORTED_MODULE_9__.loadRuntimeConfig)(options);
+    (0,_tg_core_utils_runtime_config__WEBPACK_IMPORTED_MODULE_9__.applyRuntimeConfig)(result.config);
     // The client's channel (CMS clientChannels): once, before any message text is built. Never blocks boot.
-    await (0,_tg_core_utils_client_channel__WEBPACK_IMPORTED_MODULE_6__.loadClientChannel)({
+    await (0,_tg_core_utils_client_channel__WEBPACK_IMPORTED_MODULE_7__.loadClientChannel)({
         clientId: process.env.clientId,
         apiKey: options.apiKey,
         log: (message) => logger.info(`[client-channel] ${message}`),
     });
     logger.info(`Runtime config applied from ${result.source}${result.base ? ` (${result.base})` : ''}; ${Object.keys(result.config).length} keys`);
     logger.info("Env Mobile : ", process.env.mobile);
-    for (const notice of (0,_tg_core_utils_runtime_config__WEBPACK_IMPORTED_MODULE_8__.runtimeConfigBootNotices)(result, SERVICE_NAME))
+    for (const notice of (0,_tg_core_utils_runtime_config__WEBPACK_IMPORTED_MODULE_9__.runtimeConfigBootNotices)(result, SERVICE_NAME))
         void alertOperators(notice);
     if (result.source === 'cache') {
-        (0,_tg_core_utils_runtime_config__WEBPACK_IMPORTED_MODULE_8__.startRuntimeConfigRefresh)(options, () => {
-            void alertOperators((0,_tg_core_utils_runtime_config__WEBPACK_IMPORTED_MODULE_8__.runtimeConfigRefreshedNotice)(SERVICE_NAME));
+        (0,_tg_core_utils_runtime_config__WEBPACK_IMPORTED_MODULE_9__.startRuntimeConfigRefresh)(options, () => {
+            void alertOperators((0,_tg_core_utils_runtime_config__WEBPACK_IMPORTED_MODULE_9__.runtimeConfigRefreshedNotice)(SERVICE_NAME));
         });
     }
     await Promise.resolve(/*! import() */).then(__webpack_require__.bind(__webpack_require__, /*! ./bootstrap/express */ "./src/bootstrap/express.ts"));
