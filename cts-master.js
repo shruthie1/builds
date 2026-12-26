@@ -14052,6 +14052,7 @@ function getErrorMessage(error) {
     }
     return String(error);
 }
+const isFloodError = (err) => /FLOOD/i.test(getErrorMessage(err)) || typeof err?.seconds === 'number';
 async function ensurePrivacy(ctx, expectations) {
     let readFailures = 0;
     let writeFailures = 0;
@@ -14073,6 +14074,8 @@ async function ensurePrivacy(ctx, expectations) {
             }
         }
         catch (err) {
+            if (isFloodError(err))
+                throw err;
             const errorMessage = getErrorMessage(err);
             ctx.logger.warn(ctx.phoneNumber, `Privacy ${label}: read failed — ${errorMessage}`);
             failureReasons.push(`${label} read: ${errorMessage}`);
@@ -14094,6 +14097,8 @@ async function ensurePrivacy(ctx, expectations) {
             updated++;
         }
         catch (err) {
+            if (isFloodError(err))
+                throw err;
             const errorMessage = getErrorMessage(err);
             ctx.logger.warn(ctx.phoneNumber, `Privacy ${label}: write failed — ${errorMessage}`);
             failureReasons.push(`${label} write: ${errorMessage}`);
@@ -14111,7 +14116,16 @@ const ACTIVE_PRIVACY = [
     { key: new telegram_1.Api.InputPrivacyKeyStatusTimestamp(), label: 'LastSeen', desired: 'allow' },
 ];
 async function updatePrivacy(ctx) {
-    const result = await ensurePrivacy(ctx, ACTIVE_PRIVACY);
+    let result;
+    try {
+        result = await ensurePrivacy(ctx, ACTIVE_PRIVACY);
+    }
+    catch (err) {
+        if (!isFloodError(err))
+            throw err;
+        ctx.logger.warn(ctx.phoneNumber, `Privacy activate stopped on flood wait: ${getErrorMessage(err)}`);
+        return;
+    }
     if (!result.allConfirmed) {
         ctx.logger.warn(ctx.phoneNumber, `Privacy activate incomplete: ${result.readFailures} read failure(s), ${result.writeFailures} write failure(s)`);
     }
@@ -24371,6 +24385,7 @@ let BufferClientService = BufferClientService_1 = class BufferClientService exte
                 inUse: true,
                 status: 'active',
                 lastUsed: now,
+                privacyHide: null,
             },
         }, { returnDocument: 'after', ...(session ? { session } : {}) })
             .exec();
@@ -25337,6 +25352,10 @@ __decorate([
     __metadata("design:type", Date)
 ], UpdateBufferClientDto.prototype, "privacyUpdatedAt", void 0);
 __decorate([
+    (0, swagger_1.ApiPropertyOptional)({ description: 'Old-main privacy hide still owed after a swap (shared/old-main-hide.ts). Null when nothing is owed.' }),
+    __metadata("design:type", Object)
+], UpdateBufferClientDto.prototype, "privacyHide", void 0);
+__decorate([
     (0, swagger_1.ApiPropertyOptional)({ description: 'Timestamp when the final profile photo was uploaded.' }),
     __metadata("design:type", Date)
 ], UpdateBufferClientDto.prototype, "profilePicsUpdatedAt", void 0);
@@ -25577,6 +25596,11 @@ __decorate([
     (0, mongoose_1.Prop)({ required: false, type: Date }),
     __metadata("design:type", Date)
 ], BufferClient.prototype, "authTtlCheckedAt", void 0);
+__decorate([
+    (0, swagger_1.ApiPropertyOptional)({ description: 'Old-main privacy hide still owed after a swap (shared/old-main-hide.ts): state pending|failed, attempts, nextAt, lastError. Null when nothing is owed.' }),
+    (0, mongoose_1.Prop)({ required: false, type: Object, default: null }),
+    __metadata("design:type", Object)
+], BufferClient.prototype, "privacyHide", void 0);
 __decorate([
     (0, swagger_1.ApiPropertyOptional)({ description: 'Last successful connect by a join turn or a health/reconnect check (weekly reconnect order).' }),
     (0, mongoose_1.Prop)({ required: false, type: Date }),
@@ -29080,6 +29104,7 @@ const os = __importStar(__webpack_require__(/*! os */ "os"));
 const crypto_1 = __webpack_require__(/*! crypto */ "crypto");
 const tl_1 = __webpack_require__(/*! telegram/tl */ "telegram/tl");
 const isPermanentError_1 = __importDefault(__webpack_require__(/*! ../../utils/isPermanentError */ "./src/utils/isPermanentError.ts"));
+const old_main_hide_1 = __webpack_require__(/*! ../shared/old-main-hide */ "./src/components/shared/old-main-hide.ts");
 const isForeign2faError_1 = __webpack_require__(/*! ../../utils/isForeign2faError */ "./src/utils/isForeign2faError.ts");
 const Telegram_service_1 = __webpack_require__(/*! ../Telegram/Telegram.service */ "./src/components/Telegram/Telegram.service.ts");
 const homoglyph_normalizer_1 = __webpack_require__(/*! ../../utils/homoglyph-normalizer */ "./src/utils/homoglyph-normalizer.ts");
@@ -30144,7 +30169,8 @@ let ClientService = ClientService_1 = class ClientService {
             this.logger.debug(`[${clientId}] Marked replacement buffer doc as the sole active/in-use primary`, { newMobile: (0, monitor_util_1.maskMobile)(newMobile) });
             this.logger.debug(`[${clientId}] Skipping delayed profile refresh — tg-aut handles on startup`);
             await this.prepareNewMainForLive(clientId, newMobile);
-            const hidByTgAut = formalities && await this.oldMainHidItself(existingClient, existingMobile);
+            const hide = formalities ? await this.hideOldMain(existingClient, existingMobile) : null;
+            const hideStored = hide ? await this.storeOldMainHideState(existingMobile, hide, false) : true;
             try {
                 if (existingClient.deployKey) {
                     this.logger.info(`[${clientId}] Triggering deploy restart after cutover`, { deployKeyPresent: true });
@@ -30163,9 +30189,11 @@ let ClientService = ClientService_1 = class ClientService {
                 formalities,
                 days,
             });
-            await this.handleReplacedClient(existingClient, existingMobile, formalities && !hidByTgAut, returnOldToPool, days, reason, {
+            await this.handleReplacedClient(existingClient, existingMobile, returnOldToPool, days, reason, {
                 swappedAt: committedClient?.swappedAt ? new Date(committedClient.swappedAt) : null,
                 persona: existingClient.dbcoll || '',
+                hide,
+                hideStored,
             });
             this.logger.info(`[${clientId}] Client session cutover finished`, { existingMobile: (0, monitor_util_1.maskMobile)(existingMobile), newMobile: (0, monitor_util_1.maskMobile)(newMobile) });
             await this.notify({ severity: 'success', title: 'Swap complete', fields: [{ label: 'Client ID', value: clientId }, { label: 'Old mobile', value: existingMobile }, { label: 'New mobile', value: newMobile }] });
@@ -30191,13 +30219,20 @@ let ClientService = ClientService_1 = class ClientService {
             this.logger.debug(`[${clientId}] Cleared active setup state`, { newMobile: (0, monitor_util_1.maskMobile)(newMobile) });
         }
     }
-    async oldMainHidItself(client, oldMobile) {
+    async hideOldMain(client, oldMobile) {
         const response = await (0, fetchWithTimeout_1.fetchWithTimeout)(`${client.repl}/privacy/hide`, {
             method: 'POST', data: { mobile: oldMobile }, timeout: OLD_MAIN_HIDE_TIMEOUT_MS, validateStatus: () => true,
         }, 0);
-        const hidden = response?.data?.hidden === true;
-        this.logger.info(`[${client.clientId}] Old-main self hide mobile=${(0, monitor_util_1.maskMobile)(oldMobile)}: ${hidden ? 'hidden by tg-aut' : `path=users-session (status ${response?.status ?? 'none'})`}`);
-        return hidden;
+        const body = response?.data;
+        const outcome = body?.hidden === true
+            ? { hidden: true }
+            : {
+                hidden: false,
+                reason: typeof body?.reason === 'string' && body.reason ? body.reason : `status ${response?.status ?? 'none'}`,
+                ...(typeof body?.waitSeconds === 'number' && body.waitSeconds > 0 ? { waitSeconds: body.waitSeconds } : {}),
+            };
+        this.logger.info(`[${client.clientId}] Old-main self hide mobile=${(0, monitor_util_1.maskMobile)(oldMobile)}: ${outcome.hidden ? 'hidden by tg-aut' : `not hidden (${outcome.reason})`}`);
+        return outcome;
     }
     async prepareNewMainForLive(clientId, newMobile) {
         try {
@@ -30260,7 +30295,34 @@ let ClientService = ClientService_1 = class ClientService {
         this.performPostUpdateTasks(updatedClient);
         return updatedClient;
     }
-    async handleReplacedClient(existingClient, existingMobile, formalities, returnOldToPool, days, reason, swap) {
+    async storeOldMainHideState(mobile, hide, afterPoolReturn) {
+        if (!hide.hidden && this.isOldMainHidePermanent(hide))
+            return true;
+        try {
+            await this.bufferClientService.update(mobile, { privacyHide: hide.hidden ? null : (0, old_main_hide_1.privacyHideAfterFailure)(1, hide.reason ?? 'unknown', Date.now(), hide.waitSeconds) });
+            return true;
+        }
+        catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            this.logger.warn(`old-main-hide kind=state_write_failed mobile=${(0, monitor_util_1.maskMobile)(mobile)} afterPoolReturn=${afterPoolReturn}: ${message}`);
+            if (hide.hidden)
+                return true;
+            if (!afterPoolReturn && error instanceof common_1.NotFoundException)
+                return false;
+            await this.notify({ severity: 'warning', title: 'Old main not hidden', summary: 'Hide failed and its retry could not be stored', fields: [{ label: 'Mobile', value: mobile }], details: `${hide.reason ?? ''}; ${message}`.substring(0, 300), detailsTitle: 'Error' }).catch(() => undefined);
+            return true;
+        }
+    }
+    isOldMainHidePermanent(hide) {
+        return (0, isPermanentError_1.default)({ message: hide.reason ?? '' }) && !(0, session_retire_guard_1.isDuplicateKeyCollision)(hide.reason);
+    }
+    async alertOldMainHideUnretried(mobile, hide, why) {
+        if (!hide || hide.hidden)
+            return;
+        this.logger.warn(`old-main-hide kind=unretried mobile=${(0, monitor_util_1.maskMobile)(mobile)} why=${why} reason=${hide.reason ?? 'unknown'}`);
+        await this.notify({ severity: 'warning', title: 'Old main not hidden', summary: `No retry while inactive: ${why}`, fields: [{ label: 'Mobile', value: mobile }], details: hide.reason?.substring(0, 300), detailsTitle: 'Hide answer' }).catch(() => undefined);
+    }
+    async handleReplacedClient(existingClient, existingMobile, returnOldToPool, days, reason, swap) {
         const roleOpId = this.cutoverRoleEventOpId(existingClient.clientId, swap?.swappedAt);
         try {
             if ((0, session_retire_guard_1.isDuplicateKeyCollision)(reason) && !returnOldToPool) {
@@ -30295,6 +30357,10 @@ let ClientService = ClientService_1 = class ClientService {
                 await this.retireReplacedMobile(existingMobile, reason, roleOpId, this.replacedMainEvidence(reason, existingClient.session));
                 return;
             }
+            else if (swap?.hide && !swap.hide.hidden && this.isOldMainHidePermanent(swap.hide)) {
+                await this.retireReplacedMobile(existingMobile, `Old-main hide: ${swap.hide.reason}`, roleOpId, this.replacedMainEvidence(swap.hide.reason, existingClient.session));
+                return;
+            }
             const usersDocs = ((await this.usersService.findByMobileAnyStatus(existingMobile)) ?? []);
             let existingClientUser = usersDocs.find((u) => u?.expired !== true) ?? usersDocs[0];
             if (!existingClientUser) {
@@ -30311,31 +30377,15 @@ let ClientService = ClientService_1 = class ClientService {
                     reason: reasonMessage, opId: roleOpId, details: { permanent: false },
                 });
                 await this.notify({ severity: 'warning', title: 'Pool return', summary: 'No users doc and no tgId: buffer inactive (not expired)', fields: [{ label: 'Mobile', value: existingMobile }] });
+                await this.alertOldMainHideUnretried(existingMobile, swap?.hide, 'no users doc (inactive)');
                 return;
-            }
-            if (formalities) {
-                try {
-                    await this.handleFormalities(existingMobile);
-                }
-                catch (error) {
-                    const message = (0, parseError_1.parseError)(error, `Formalities failed for ${(0, monitor_util_1.maskMobile)(existingMobile)}`, false).message;
-                    if ((0, session_retire_guard_1.isAccountWideReason)(message) || (0, isForeign2faError_1.isForeign2faError)(error))
-                        throw error;
-                    if ((0, session_retire_guard_1.isSessionScopedReason)(message)) {
-                        try {
-                            await this.usersService.expireAccount(existingMobile, `Formalities: ${message}`);
-                        }
-                        catch { }
-                    }
-                    this.logger.warn(`Formalities failed for ${(0, monitor_util_1.maskMobile)(existingMobile)}; old main is not retired for it: ${message.split('\n')[0].slice(0, 160)}`);
-                    await this.notify({ severity: 'warning', title: 'Formalities failed', summary: 'Old main still returned', fields: [{ label: 'Mobile', value: existingMobile }], details: message.substring(0, 300), detailsTitle: 'Error message' });
-                }
-            }
-            else {
-                this.logger.log('Formalities skipped');
             }
             if (returnOldToPool) {
                 const returnedActive = await this.returnOldClientToBufferPool(existingClient, existingClientUser, existingMobile, days, reason, roleOpId);
+                if (swap?.hide && swap.hideStored === false)
+                    await this.storeOldMainHideState(existingMobile, swap.hide, true);
+                if (!returnedActive)
+                    await this.alertOldMainHideUnretried(existingMobile, swap?.hide, 'not returned to the active pool');
                 if (returnedActive && swap?.swappedAt) {
                     void this.openParkedSwapEpisode(existingClient.clientId, existingMobile, swap.swappedAt, swap.persona, reason, days)
                         .catch((error) => this.logger.warn(`[${existingClient.clientId}] Parked swap episode hook rejected; the swap is unaffected`, {
@@ -30356,6 +30406,7 @@ let ClientService = ClientService_1 = class ClientService {
                 });
                 this.logger.log('Replaced-client pool return skipped');
                 await this.notify({ title: 'Return skipped', summary: 'Account is inactivated', fields: [{ label: 'Mobile', value: existingMobile }] });
+                await this.alertOldMainHideUnretried(existingMobile, swap?.hide, 'pool return not requested (inactive)');
             }
         }
         catch (e) {
@@ -30513,16 +30564,6 @@ let ClientService = ClientService_1 = class ClientService {
         }
         catch {
             return false;
-        }
-    }
-    async handleFormalities(mobile) {
-        try {
-            await this.telegramService.updatePrivacyforDeletedAccount(mobile);
-            this.logger.log('Formalities finished');
-            await this.notify({ severity: 'success', title: 'Formalities done', summary: 'Privacy updated', fields: [{ label: 'Mobile', value: mobile }] });
-        }
-        finally {
-            await connection_manager_1.connectionManager.unregisterClient(mobile);
         }
     }
     resolveReturnAvailableDate(bufferClient, days) {
@@ -56328,6 +56369,7 @@ const cms_pool_lease_1 = __webpack_require__(/*! ./cms-pool-lease */ "./src/comp
 const auth_operations_1 = __webpack_require__(/*! ../Telegram/manager/auth-operations */ "./src/components/Telegram/manager/auth-operations.ts");
 const telegram_logger_1 = __webpack_require__(/*! ../Telegram/utils/telegram-logger */ "./src/components/Telegram/utils/telegram-logger.ts");
 const auth_ttl_1 = __webpack_require__(/*! ./auth-ttl */ "./src/components/shared/auth-ttl.ts");
+const old_main_hide_1 = __webpack_require__(/*! ./old-main-hide */ "./src/components/shared/old-main-hide.ts");
 const channel_supply_1 = __webpack_require__(/*! ./channel-supply */ "./src/components/shared/channel-supply.ts");
 exports.NEW_LOGIN_SESSION = 'cms:new-login';
 const FOREIGN_2FA_REASON = 'foreign_2fa: Foreign 2FA password, not ours. Account unrecoverable if session dies';
@@ -57979,10 +58021,12 @@ class BaseClientService {
         const excluded = Array.from(new Set(excludedMobiles));
         const base = this.reconnectPopulationFilter(excluded);
         const population = await this.model.countDocuments(base);
-        const docs = await this.model.find({ ...base, ...this.reconnectDueFilter(Date.now()) }, { mobile: 1, lastConnectedAt: 1, lastChecked: 1, organicActivityAt: 1 });
+        const now = Date.now();
+        const docs = await this.model.find({ ...base, ...this.reconnectDueFilter(now) }, { mobile: 1, lastConnectedAt: 1, lastChecked: 1, organicActivityAt: 1, privacyHide: 1 });
         const ts = (value) => client_helper_utils_1.ClientHelperUtils.getTimestamp(value) || 0;
         const lastConnect = (doc) => Math.max(ts(doc.lastConnectedAt), ts(doc.lastChecked), ts(doc.organicActivityAt));
-        return { population, due: [...docs].sort((x, y) => lastConnect(x) - lastConnect(y)) };
+        const hideFirst = (doc) => ((0, old_main_hide_1.privacyHideDue)(doc, now) ? 0 : 1);
+        return { population, due: [...docs].sort((x, y) => hideFirst(x) - hideFirst(y) || lastConnect(x) - lastConnect(y)) };
     }
     reconnectPopulationFilter(excluded) {
         return {
@@ -57994,7 +58038,7 @@ class BaseClientService {
     reconnectDueFilter(now) {
         const cut = new Date(now - exports.RECONNECT_DUE_MS);
         const olderThanCut = (field) => ({ $or: [{ [field]: null }, { [field]: { $lt: cut } }] });
-        return {
+        const weekly = {
             $and: [
                 olderThanCut('lastConnectedAt'),
                 olderThanCut('lastChecked'),
@@ -58002,6 +58046,7 @@ class BaseClientService {
                 { $or: [{ lastHealthCheckAttemptAt: null }, { lastHealthCheckAttemptAt: { $lt: new Date(now - this.HEALTH_CHECK_RETRY_AFTER_MS) } }] },
             ],
         };
+        return { $or: [weekly, (0, old_main_hide_1.privacyHideDueFilter)(now)] };
     }
     async isReconnectStillDue(mobile, excludedMobiles) {
         const excluded = Array.from(new Set(excludedMobiles));
@@ -58130,6 +58175,9 @@ class BaseClientService {
         let poolSession;
         let skipUnregister = false;
         let lease = null;
+        let hideClaim = null;
+        let hideSettled = false;
+        let retired = false;
         try {
             await this.update(mobile, { lastHealthCheckAttemptAt: new Date() });
             const poolDoc = await this.findOne(mobile, false);
@@ -58148,6 +58196,8 @@ class BaseClientService {
                     return { passed: false, performed: false, reason: `busy:cms_lease_${lease.reason}` };
                 }
                 lease.lease?.onLost(() => connection_manager_1.connectionManager.unregisterClient(mobile));
+                if ((0, old_main_hide_1.privacyHideDue)(poolDoc, Date.now()))
+                    hideClaim = await this.claimOldMainHide(mobile, poolDoc.privacyHide);
             }
             else if (opts.poolSessionOnly) {
                 skipUnregister = true;
@@ -58167,6 +58217,10 @@ class BaseClientService {
                 organicActivityAt: new Date(),
             });
             this.logger.debug(`Health check passed for ${(0, monitor_util_1.maskMobile)(mobile)}`);
+            if (hideClaim && telegramClient) {
+                await this.runOldMainHide(mobile, hideClaim, telegramClient);
+                hideSettled = true;
+            }
             if (poolSession && telegramClient && !(0, auth_ttl_1.authTtlFresh)(poolDoc))
                 await this.storeAuthTtl(mobile, await (0, auth_ttl_1.applyAuthTtl)(telegramClient, mobile, this.logger));
             if (poolSession && telegramClient?.client)
@@ -58183,6 +58237,7 @@ class BaseClientService {
             const errorDetails = this.handleError(error, 'Health check failed', mobile);
             this.logger.warn(`Health check failed for ${(0, monitor_util_1.maskMobile)(mobile)}: ${errorDetails.message}`);
             const permanent = (0, isPermanentError_1.default)(errorDetails) && !(0, session_retire_guard_1.isDuplicateKeyCollision)(String(errorDetails.message ?? ''));
+            retired = permanent;
             if (permanent) {
                 const reason = await this.buildPermanentAccountReason(`Health check failed: ${errorDetails.message}`, telegramClient);
                 await this.deactivateClient(mobile, reason, { permanent: true, ...(poolSession ? { evidence: { failedSession: poolSession } } : {}) });
@@ -58194,7 +58249,45 @@ class BaseClientService {
             if (!skipUnregister)
                 await connection_manager_1.connectionManager.unregisterClient(mobile);
             await this.endPoolLease(lease?.lease, !connection_manager_1.connectionManager.takeTeardownFailure?.(mobile), mobile);
+            if (hideClaim?.state === 'failed' && !hideSettled && !retired)
+                await this.oldMainHideGaveUp(mobile, hideClaim);
         }
+    }
+    async claimOldMainHide(mobile, prev) {
+        const claim = (0, old_main_hide_1.privacyHideAfterFailure)((Number(prev.attempts) || 1) + 1, 'attempt started, no result', Date.now());
+        try {
+            await this.update(mobile, { privacyHide: claim });
+            return claim;
+        }
+        catch (error) {
+            this.logger.warn(`old-main-hide kind=claim_failed mobile=${(0, monitor_util_1.maskMobile)(mobile)}: ${error instanceof Error ? error.message : String(error)}`);
+            return null;
+        }
+    }
+    async runOldMainHide(mobile, claim, telegramClient) {
+        try {
+            await telegramClient.updatePrivacyforDeletedAccount();
+        }
+        catch (error) {
+            const details = (0, parseError_1.parseError)(error, `oldMainHide:${(0, monitor_util_1.maskMobile)(mobile)}`, false);
+            if ((0, isPermanentError_1.default)(details) && !(0, session_retire_guard_1.isDuplicateKeyCollision)(String(details.message ?? '')))
+                throw error;
+            const seconds = error?.seconds;
+            const next = (0, old_main_hide_1.privacyHideAfterFailure)(claim.attempts, String(details.message ?? 'unknown'), Date.now(), typeof seconds === 'number' ? seconds : undefined);
+            await this.update(mobile, { privacyHide: next });
+            this.logger.warn(`old-main-hide kind=${next.state === 'failed' ? 'gave_up' : 'retry_wait'} mobile=${(0, monitor_util_1.maskMobile)(mobile)} attempt=${claim.attempts}/${old_main_hide_1.PRIVACY_HIDE_MAX_ATTEMPTS} reason=${next.lastError}`);
+            if (next.state === 'failed')
+                await this.oldMainHideGaveUp(mobile, next);
+            return;
+        }
+        await this.update(mobile, { privacyHide: null });
+        this.logger.log(`old-main-hide kind=hidden mobile=${(0, monitor_util_1.maskMobile)(mobile)} attempt=${claim.attempts}`);
+    }
+    async oldMainHideGaveUp(mobile, state) {
+        await this.sendAccountNotice({
+            severity: 'warning', title: 'Old main not hidden', summary: `Privacy hide gave up after ${old_main_hide_1.PRIVACY_HIDE_MAX_ATTEMPTS} attempts`,
+            fields: [{ label: 'Mobile', value: mobile }], details: state.lastError, detailsTitle: 'Last error',
+        }).catch(() => false);
     }
     async storeAuthTtl(mobile, fields) {
         try {
@@ -61297,6 +61390,45 @@ function mobilesEqual(a, b) {
     catch {
         return false;
     }
+}
+
+
+/***/ },
+
+/***/ "./src/components/shared/old-main-hide.ts"
+/*!************************************************!*\
+  !*** ./src/components/shared/old-main-hide.ts ***!
+  \************************************************/
+(__unused_webpack_module, exports) {
+
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.PRIVACY_HIDE_BASE_DELAY_MS = exports.PRIVACY_HIDE_MAX_ATTEMPTS = void 0;
+exports.privacyHideAfterFailure = privacyHideAfterFailure;
+exports.privacyHideDueFilter = privacyHideDueFilter;
+exports.privacyHideDue = privacyHideDue;
+exports.PRIVACY_HIDE_MAX_ATTEMPTS = 6;
+exports.PRIVACY_HIDE_BASE_DELAY_MS = 60 * 60 * 1000;
+function privacyHideAfterFailure(attempts, error, now, waitSeconds) {
+    const capped = Math.max(1, Math.floor(attempts));
+    const backoff = exports.PRIVACY_HIDE_BASE_DELAY_MS * 2 ** (capped - 1);
+    const flood = typeof waitSeconds === 'number' && Number.isFinite(waitSeconds) && waitSeconds > 0 ? waitSeconds * 1000 : 0;
+    return {
+        state: capped >= exports.PRIVACY_HIDE_MAX_ATTEMPTS ? 'failed' : 'pending',
+        attempts: capped,
+        nextAt: new Date(now + Math.max(backoff, flood)),
+        lastError: String(error ?? '').split('\n')[0].replace(/\d{7,}/g, '#').slice(0, 200),
+    };
+}
+function privacyHideDueFilter(now) {
+    return { 'privacyHide.state': 'pending', 'privacyHide.nextAt': { $lte: new Date(now) } };
+}
+function privacyHideDue(doc, now) {
+    const s = doc?.privacyHide;
+    if (!s || s.state !== 'pending')
+        return false;
+    const at = new Date(s.nextAt).getTime();
+    return Number.isFinite(at) && at <= now;
 }
 
 
@@ -70812,167 +70944,175 @@ exports.WebChatService = WebChatService = __decorate([
 
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.MIN_GAP_AFTER_ACTIVITY_MS = exports.MAX_DAILY_PUSHES = exports.WAKING_MINUTE_END = exports.WAKING_MINUTE_START = void 0;
+exports.MIN_GAP_AFTER_ACTIVITY_MS = exports.MAX_DAILY_PUSHES = exports.WAKING_MINUTE_END = exports.WAKING_MINUTE_START = exports.MESSAGES_BY_LANG = void 0;
+exports.reminderPersonaName = reminderPersonaName;
 exports.resolveLanguageFromRegion = resolveLanguageFromRegion;
 exports.getLocalTimeParts = getLocalTimeParts;
 exports.isSubscriptionDue = isSubscriptionDue;
 exports.pickIndianReminderMessage = pickIndianReminderMessage;
-const MESSAGES_BY_LANG = {
+exports.MESSAGES_BY_LANG = {
     en: {
         morning: [
-            'Good morning… woke up? 😊',
-            'Just woke up, are you free? 🙈',
-            'Going to shower now… come online 💬',
-            'Morning baby, are you alone? 😊',
+            "Good morning, it's {name}. Just woke up and thought of you. Free to talk for a bit?",
+            "{name} here. Morning! Open my chat and say hi before your day gets busy.",
+            "It's {name}. Having my morning coffee and missing our chat. Come online?",
+            "Hi, {name} here. Are you free this morning? I'd love to hear from you.",
         ],
         afternoon: [
-            'Are you free right now? 😊',
-            'I am alone in my room… u there? 🙈',
-            'Hey, bored alone… come chat 💬',
-            'Are you alone? Free to talk? 😊',
+            "Hi, it's {name}. Are you free right now? Tell me how your day is going.",
+            "{name} here. My afternoon is slow and I'd like some company. Come chat with me?",
+            "It's {name}. Taking a break? Send me a hi and let's talk for a while.",
+            "{name} here. Free to talk now? I'm in our chat, waiting for your message.",
         ],
         evening: [
-            'I am in my room… are you free? 🙈',
-            'Just got back, are you alone? 💬',
-            'Hey baby, free now? Come online 😊',
-            'Alone at home… waiting for u 💬',
+            "Hi, it's {name}. Free this evening? Come and talk to me for a bit.",
+            "{name} here. I just got back and want to talk. Are you free now?",
+            "It's {name}. Come online tonight. I'd like to see you on a video call.",
+            "{name} here. Thinking of you this evening. Open our chat and say hi.",
         ],
         night: [
-            'Are you alone? Come online 🙈',
-            'In bedroom… still awake? 💬',
-            'Can’t sleep, are you free? 😊',
-            'Alone in room… msg me fast 💬',
+            "{name} here. Still awake? Come talk to me before you sleep.",
+            "It's {name}. I can't sleep yet. Are you free to chat for a while?",
+            "Hi, it's {name}. Up late? Open my chat and send me a message.",
+            "{name} here. Before you sleep, come and say goodnight to me.",
         ],
     },
     hi: {
         morning: [
-            'Good morning… uth gaye kya? 😊',
-            'Heyy, chai ho gayi? Online aao na ☕',
-            'Morning! Free ho abhi? Msg karo na 💬',
-            'Oye, good morning! Aaj baat karein? 🙈',
+            "{name} here. Good morning… uth gaye kya? Msg karo na.",
+            "It's {name}. Heyy, chai ho gayi? Online aao na, baat karte hain.",
+            "{name} here. Morning! Free ho abhi? Msg karo na.",
+            "It's {name}. Good morning! Aaj thodi baat karein?",
         ],
         afternoon: [
-            'Heyy, free ho abhi? 😊',
-            'Oye, had lunch? Come online na',
-            'Hii ji, kya chal raha hai aaj? 🙈',
-            'Heyy yaar, thodi baatein karte hain?',
-            'Arre hello! Online aao na 💬',
+            "{name} here. Heyy, free ho abhi? Thodi baat karte hain.",
+            "It's {name}. Lunch ho gaya? Online aao na.",
+            "{name} here. Hii ji, kya chal raha hai aaj? Batao na.",
+            "It's {name}. Heyy yaar, thodi baatein karte hain?",
+            "{name} here. Arre hello! Online aao na, wait kar rahi hoon.",
         ],
         evening: [
-            'Heyy, busy ho kya? 🥺',
-            'Oye… u there? Bored hu',
-            'Aaj baat nahi karni kya? 🙈',
-            'Free ho abhi? Msg karo na 💬',
-            'Oye hoye, bhool gaye kya? 😜',
+            "{name} here. Heyy, busy ho kya? Free ho toh msg karo.",
+            "It's {name}. Oye… u there? Bored hoon, baat karo na.",
+            "{name} here. Aaj baat nahi karni kya? Online aao na.",
+            "It's {name}. Free ho abhi? Msg karo na.",
+            "{name} here. Bhool gaye kya? Ek hi bol do na.",
         ],
         night: [
-            'Still awake? Msg karo na 💬',
-            'Oye… neend nahi aa rahi, online ho?',
-            'Heyy, free ho abhi? Come chat na 🙈',
-            'Waiting for your msg… u there? 😊',
+            "{name} here. Still awake? Msg karo na.",
+            "It's {name}. Neend nahi aa rahi, online ho?",
+            "{name} here. Heyy, free ho abhi? Come chat na.",
+            "It's {name}. Sone se pehle ek msg karo na.",
         ],
     },
     te: {
         morning: [
-            'Good morning ra… lechava? 😊',
-            'Heyy, coffee ayinda? Online raa na ☕',
-            'Morning! Free ga unnava ipudu? 💬',
-            'Oye, good morning! Koncham matladudama? 🙈',
+            "{name} here. Good morning ra… lechava? Free unte msg chey.",
+            "It's {name}. Heyy, coffee ayinda? Online raa na.",
+            "{name} here. Morning! Free ga unnava ipudu?",
+            "It's {name}. Good morning! Koncham matladudama?",
         ],
         afternoon: [
-            'Heyy, lunch ayinda? Free unte msg chey 😊',
-            'Oye, bore kodthundi… online raa na 🙈',
-            'Em chesthunnav? Koncham matladukundama 💬',
-            'Hii, free ga unnava ipudu? Online raa 😊',
+            "{name} here. Heyy, lunch ayinda? Free unte msg chey.",
+            "It's {name}. Bore kodthundi… online raa na.",
+            "{name} here. Em chesthunnav? Koncham matladukundama.",
+            "It's {name}. Hii, free ga unnava ipudu? Online raa.",
         ],
         evening: [
-            'Heyy, work ayinda? Come online na 😊',
-            'Oye… free ayyava? Waiting for your msg 💬',
-            'Evening free ga unnava? Msg chey na 🙈',
-            'Busy ga unnava? Koncham chat cheddam 😊',
+            "{name} here. Heyy, work ayinda? Come online na.",
+            "It's {name}. Free ayyava? Nee msg kosam waiting.",
+            "{name} here. Evening free ga unnava? Msg chey na.",
+            "It's {name}. Busy ga unnava? Koncham chat cheddam.",
         ],
         night: [
-            'Inka padukoleda? Come chat na 💬',
-            'Heyy, nidra ravatleda? Online unnava? 😊',
-            'Oye… free unte ipudu matladudam 🙈',
+            "{name} here. Inka padukoleda? Come chat na.",
+            "It's {name}. Heyy, nidra ravatleda? Online unnava?",
+            "{name} here. Free unte ipudu matladudam.",
         ],
     },
     ta: {
         morning: [
-            'Good morning da… ezhundhutiya? 😊',
-            'Heyy, coffee aacha? Online vaa na ☕',
-            'Morning! Free ah irukiya ippo? 💬',
-            'Oye, good morning! Konjam pesalama? 🙈',
+            "{name} here. Good morning da… ezhundhutiya? Free na msg pannu.",
+            "It's {name}. Heyy, coffee aacha? Online vaa na.",
+            "{name} here. Morning! Free ah irukiya ippo?",
+            "It's {name}. Good morning! Konjam pesalama?",
         ],
         afternoon: [
-            'Heyy, lunch aacha? Free na msg pannu 😊',
-            'Oye, bore adikkudhu… online vaa na 🙈',
-            'Enna panra? Konjam pesalama 💬',
-            'Hii, free ah irukiya ippo? Online vaa 😊',
+            "{name} here. Heyy, lunch aacha? Free na msg pannu.",
+            "It's {name}. Bore adikkudhu… online vaa na.",
+            "{name} here. Enna panra? Konjam pesalama.",
+            "It's {name}. Hii, free ah irukiya ippo? Online vaa.",
         ],
         evening: [
-            'Heyy, work mudinjadha? Come online na 😊',
-            'Oye… free aayitiya? Waiting for your msg 💬',
-            'Evening free ah irukiya? Msg pannu na 🙈',
-            'Busy ah? Konjam chat pannalam 😊',
+            "{name} here. Heyy, work mudinjadha? Come online na.",
+            "It's {name}. Free aayitiya? Un msg-ku waiting.",
+            "{name} here. Evening free ah irukiya? Msg pannu na.",
+            "It's {name}. Busy ah? Konjam chat pannalam.",
         ],
         night: [
-            'Innum thoongalaya? Come chat na 💬',
-            'Heyy, thookkam varalaya? Online irukiya? 😊',
-            'Oye… free na ippo pesalama 🙈',
+            "{name} here. Innum thoongalaya? Come chat na.",
+            "It's {name}. Heyy, thookkam varalaya? Online irukiya?",
+            "{name} here. Free na ippo pesalama.",
         ],
     },
     kn: {
         morning: [
-            'Good morning… edda? 😊',
-            'Heyy, coffee aytha? Online baa na ☕',
-            'Morning! Free iddiya eega? 💬',
-            'Oye, good morning! Swalpa maathadona? 🙈',
+            "{name} here. Good morning… edda? Free idre msg maadu.",
+            "It's {name}. Heyy, coffee aytha? Online baa na.",
+            "{name} here. Morning! Free iddiya eega?",
+            "It's {name}. Good morning! Swalpa maathadona?",
         ],
         afternoon: [
-            'Heyy, oota aytha? Free idre msg maadu 😊',
-            'Oye, bore aagthide… online baa na 🙈',
-            'En madthiddiya? Swalpa maathadona 💬',
-            'Hii, free iddiya eega? Online baa 😊',
+            "{name} here. Heyy, oota aytha? Free idre msg maadu.",
+            "It's {name}. Bore aagthide… online baa na.",
+            "{name} here. En madthiddiya? Swalpa maathadona.",
+            "It's {name}. Hii, free iddiya eega? Online baa.",
         ],
         evening: [
-            'Heyy, work mugitha? Come online na 😊',
-            'Oye… free aada? Waiting for your msg 💬',
-            'Evening free iddiya? Msg maadu na 🙈',
-            'Busy iddiya? Swalpa chat maadona 😊',
+            "{name} here. Heyy, work mugitha? Come online na.",
+            "It's {name}. Free aada? Ninna msg-ge waiting.",
+            "{name} here. Evening free iddiya? Msg maadu na.",
+            "It's {name}. Busy iddiya? Swalpa chat maadona.",
         ],
         night: [
-            'Innu malagilva? Come chat na 💬',
-            'Heyy, nidde barthilva? Online iddiya? 😊',
-            'Oye… free idre eega maathadona 🙈',
+            "{name} here. Innu malagilva? Come chat na.",
+            "It's {name}. Heyy, nidde barthilva? Online iddiya?",
+            "{name} here. Free idre eega maathadona.",
         ],
     },
     ml: {
         morning: [
-            'Good morning… ezhunnetto? 😊',
-            'Heyy, chaya kudicho? Online vaa na ☕',
-            'Morning! Free aano ippo? 💬',
-            'Oye, good morning! Korach samsarikkam? 🙈',
+            "{name} here. Good morning… ezhunnetto? Free aanenkil msg ayakk.",
+            "It's {name}. Heyy, chaya kudicho? Online vaa na.",
+            "{name} here. Morning! Free aano ippo?",
+            "It's {name}. Good morning! Korach samsarikkam?",
         ],
         afternoon: [
-            'Heyy, lunch kazhicho? Free aanenkil msg ayakk 😊',
-            'Oye, bore adikkunnu… online vaa na 🙈',
-            'Entha cheyyunne? Korach samsarikkam 💬',
-            'Hii, free aano ippo? Online vaa 😊',
+            "{name} here. Heyy, lunch kazhicho? Free aanenkil msg ayakk.",
+            "It's {name}. Bore adikkunnu… online vaa na.",
+            "{name} here. Entha cheyyunne? Korach samsarikkam.",
+            "It's {name}. Hii, free aano ippo? Online vaa.",
         ],
         evening: [
-            'Heyy, work kazhinjo? Come online na 😊',
-            'Oye… free aayo? Waiting for your msg 💬',
-            'Evening free aano? Msg ayakk na 🙈',
-            'Busy aano? Korach chat cheyyam 😊',
+            "{name} here. Heyy, work kazhinjo? Come online na.",
+            "It's {name}. Free aayo? Ninte msg-nu waiting.",
+            "{name} here. Evening free aano? Msg ayakk na.",
+            "It's {name}. Busy aano? Korach chat cheyyam.",
         ],
         night: [
-            'Ithuvare urangiyille? Come chat na 💬',
-            'Heyy, urakkam varunnille? Online undo? 😊',
-            'Oye… free aanenkil ippo samsarikkam 🙈',
+            "{name} here. Ithuvare urangiyille? Come chat na.",
+            "It's {name}. Heyy, urakkam varunnille? Online undo?",
+            "{name} here. Free aanenkil ippo samsarikkam.",
         ],
     },
 };
+function reminderPersonaName(clientName, clientId) {
+    const fromName = String(clientName || '').trim().split(/\s+/)[0] || '';
+    if (/^\p{L}+$/u.test(fromName))
+        return fromName.charAt(0).toUpperCase() + fromName.slice(1);
+    const letters = String(clientId || '').toLowerCase().replace(/[^a-z]/g, '');
+    return letters ? letters.charAt(0).toUpperCase() + letters.slice(1) : 'Me';
+}
 const HINDI_REGIONS = [
     'delhi', 'uttarpradesh', 'bihar', 'madhyapradesh', 'rajasthan',
     'haryana', 'punjab', 'jharkhand', 'chhattisgarh', 'uttarakhand',
@@ -71069,7 +71209,7 @@ function isSubscriptionDue(sub, nowMs = Date.now()) {
     }
     return { due: true, local };
 }
-function pickIndianReminderMessage(localHour, language = 'en', rng = Math.random) {
+function pickIndianReminderMessage(localHour, language, personaName, rng = Math.random) {
     const slot = localHour < 12
         ? 'morning'
         : localHour < 17
@@ -71077,9 +71217,9 @@ function pickIndianReminderMessage(localHour, language = 'en', rng = Math.random
             : localHour < 21
                 ? 'evening'
                 : 'night';
-    const langPool = MESSAGES_BY_LANG[language] || MESSAGES_BY_LANG.en;
+    const langPool = exports.MESSAGES_BY_LANG[language] || exports.MESSAGES_BY_LANG.en;
     const pool = langPool[slot];
-    return pool[Math.floor(rng() * pool.length)];
+    return pool[Math.floor(rng() * pool.length)].split('{name}').join(personaName);
 }
 
 
@@ -71572,9 +71712,9 @@ let WebPushService = WebPushService_1 = class WebPushService {
         await this.pushModel.deleteMany(filter);
         return { ok: true };
     }
-    async sendOne(sub, payload, vapid) {
+    async sendOne(sub, payload, vapid, options = {}) {
         if (!(0, web_push_crypto_1.isAllowedPushEndpoint)(sub.endpoint) || !(0, web_push_crypto_1.isValidPushKeys)(sub.keys)) {
-            this.logger.warn(`Removing invalid push subscription for ${sub.clientId}`);
+            this.logger.warn(`Removing invalid push subscription for ${sub.clientId ?? 'operator'}`);
             return { ok: false, gone: true };
         }
         try {
@@ -71585,8 +71725,8 @@ let WebPushService = WebPushService_1 = class WebPushService {
                     Authorization: authHeader,
                     'Content-Encoding': 'aes128gcm',
                     'Content-Type': 'application/octet-stream',
-                    TTL: '21600',
-                    Urgency: 'normal',
+                    TTL: String(options.ttlSeconds ?? 21600),
+                    Urgency: options.urgency ?? 'normal',
                 },
                 timeout: 15_000,
                 maxRedirects: 0,
@@ -71599,7 +71739,7 @@ let WebPushService = WebPushService_1 = class WebPushService {
             return { ok: false, status: resp.status, gone };
         }
         catch (error) {
-            this.logger.warn(`Push send failed for ${sub.clientId}: ${error?.message}`);
+            this.logger.warn(`Push send failed for ${sub.clientId ?? 'operator'}: ${error?.message}`);
             return { ok: false };
         }
     }
@@ -71647,7 +71787,7 @@ let WebPushService = WebPushService_1 = class WebPushService {
                     inFlight += 1;
                     try {
                         const lang = (0, push_messages_1.resolveLanguageFromRegion)(sub.region, sub.language);
-                        const body = (0, push_messages_1.pickIndianReminderMessage)(local.hour, lang);
+                        const body = (0, push_messages_1.pickIndianReminderMessage)(local.hour, lang, (0, push_messages_1.reminderPersonaName)(sub.clientName, sub.clientId));
                         const baseAvatar = String(sub.clientId || '').toLowerCase().replace(/\d+$/g, '');
                         const result = await this.sendOne(sub, {
                             title: sub.clientName || sub.clientId,
