@@ -55993,8 +55993,14 @@ __webpack_require__.r(__webpack_exports__);
 /**
  * Hide an old main after a swap (owner 2026-12-25), through the connection that already runs it (never a backup login).
  * The five rules must contain DisallowAll. Exceptions stay: a PhoneCall rule with AllowUsers (paid users who may call)
- * plus DisallowAll is correct, exactly as ensurePrivacy judges every rule. Read first, write only what is wrong,
- * then read back; already hidden = reads only.
+ * plus DisallowAll is already correct and is never written.
+ *
+ * One pass (owner 2026-12-26, fewer Telegram calls): GetPrivacy per key, SetPrivacy only for a wrong key, and the
+ * SetPrivacy answer (account.PrivacyRules, the rules now in force) is the confirmation, so there is no read-back.
+ * account.setPrivacy takes one key per request (telegram 2.26.22 Api.account.SetPrivacy {key, rules}), so 5 reads is
+ * the floor; already hidden = 5 calls, N wrong rules = 5 + N.
+ * The first Telegram error ends the attempt with Telegram's own error text as the reason (FLOOD_WAIT, FROZEN_METHOD_INVALID,
+ * USER_DEACTIVATED_BAN, AUTH_KEY_UNREGISTERED...), so the caller can tell a dead account from a passing failure.
  */
 const HIDDEN_PRIVACY = [
     { key: new telegram__WEBPACK_IMPORTED_MODULE_0__.Api.InputPrivacyKeyProfilePhoto(), label: 'ProfilePhoto', desired: 'disallow' },
@@ -56003,22 +56009,31 @@ const HIDDEN_PRIVACY = [
     { key: new telegram__WEBPACK_IMPORTED_MODULE_0__.Api.InputPrivacyKeyPhoneNumber(), label: 'PhoneNumber', desired: 'disallow' },
     { key: new telegram__WEBPACK_IMPORTED_MODULE_0__.Api.InputPrivacyKeyPhoneCall(), label: 'PhoneCall', desired: 'disallow' },
 ];
-/** Gaps that keep a full hide (5 reads, 5 writes, 5 read-backs) near 12 s. */
+/** Gaps that keep a full hide (5 reads, 5 writes) under 10 s. */
 const HIDE_GAP_MS = { read: 400, write: 1500 };
+const hasDisallowAll = (rules) => Array.isArray(rules) && rules.some((r) => r?.className === 'PrivacyValueDisallowAll');
+const pause = (ms) => (ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve());
 /** Never throws. A flood ends the attempt (reason flood_wait); `stop` true = no further privacy call. */
-async function hideAccount(client, mobile, stop, gapMs = (p) => HIDE_GAP_MS[p]) {
-    const opts = { gapMs, stopOnFlood: true, stop };
+async function hideAccount(client, _mobile, stop, gapMs = (p) => HIDE_GAP_MS[p]) {
     try {
-        const first = await (0,_persona_verifier__WEBPACK_IMPORTED_MODULE_1__.ensurePrivacy)(client, mobile, HIDDEN_PRIVACY, opts);
-        if (first.updated === 0 && first.allConfirmed)
-            return { hidden: true };
-        if (first.readFailures > 0 || first.writeFailures > 0) {
-            return { hidden: false, reason: `read failures ${first.readFailures}, write failures ${first.writeFailures}` };
+        const wrong = [];
+        for (const e of HIDDEN_PRIVACY) {
+            if (stop?.())
+                return { hidden: false, reason: 'privacy run stopped' };
+            const current = await client.invoke(new telegram__WEBPACK_IMPORTED_MODULE_0__.Api.account.GetPrivacy({ key: e.key }));
+            if (!hasDisallowAll(current?.rules))
+                wrong.push(e);
+            await pause(gapMs('read'));
         }
-        const back = await (0,_persona_verifier__WEBPACK_IMPORTED_MODULE_1__.ensurePrivacy)(client, mobile, HIDDEN_PRIVACY, opts);
-        if (back.updated === 0 && back.allConfirmed)
-            return { hidden: true };
-        return { hidden: false, reason: 'not confirmed on read-back' };
+        for (const e of wrong) {
+            if (stop?.())
+                return { hidden: false, reason: 'privacy run stopped' };
+            const now = await client.invoke(new telegram__WEBPACK_IMPORTED_MODULE_0__.Api.account.SetPrivacy({ key: e.key, rules: [new telegram__WEBPACK_IMPORTED_MODULE_0__.Api.InputPrivacyValueDisallowAll()] }));
+            if (!hasDisallowAll(now?.rules))
+                return { hidden: false, reason: `${e.label} not confirmed by Telegram` };
+            await pause(gapMs('write'));
+        }
+        return { hidden: true };
     }
     catch (error) {
         if (!(0,_persona_verifier__WEBPACK_IMPORTED_MODULE_1__.isFlood)(error))
@@ -67346,8 +67361,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "305148852f43c1fb922d4487da461bed192c8277" : 0;
-    const builtAt =  true ? "2026-12-26T11:42:08.038Z" : 0;
+    const sha =  true ? "96e1e51a14faf054ac4a6ec536a3c3b0ba4cec28" : 0;
+    const builtAt =  true ? "2026-12-26T14:55:13.302Z" : 0;
     return { sha, builtAt };
 }
 
@@ -99439,6 +99454,110 @@ async function stopJobs() {
 
 /***/ },
 
+/***/ "./src/jobs/old-main-hide-state.ts"
+/*!*****************************************!*\
+  !*** ./src/jobs/old-main-hide-state.ts ***!
+  \*****************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   PRIVACY_HIDE_BASE_DELAY_MS: () => (/* binding */ PRIVACY_HIDE_BASE_DELAY_MS),
+/* harmony export */   PRIVACY_HIDE_MAX_ATTEMPTS: () => (/* binding */ PRIVACY_HIDE_MAX_ATTEMPTS),
+/* harmony export */   hideOldMainWithState: () => (/* binding */ hideOldMainWithState),
+/* harmony export */   privacyHideAfterFailure: () => (/* binding */ privacyHideAfterFailure)
+/* harmony export */ });
+/* harmony import */ var _tg_core_account_lease_mobile__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/core/account-lease/mobile */ "../../packages/tg-core/src/account-lease/mobile.ts");
+/* harmony import */ var _tg_core_telegram_utils_isPermanentError__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! @tg/core/telegram-utils/isPermanentError */ "../../packages/tg-core/src/telegram-utils/isPermanentError.ts");
+/* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+
+
+
+
+/**
+ * The parked responder's old-main hide, on the one state CMS owns (owner 2026-12-26): `bufferClients.privacyHide`.
+ * MIRROR of CommonTgService src/components/shared/old-main-hide.ts (cap 6, 1 h doubling, flood wait honoured, an
+ * attempt claimed before it runs). Both CMS's reconnect run and this step count attempts in the same field, so the cap
+ * holds across both, and a hide here clears it for CMS. Never on a key CMS holds (the parked lease excludes CMS).
+ *   - no buffer doc: not hidden, try again later (CMS stores the state once the pool return creates the doc);
+ *   - no state (hidden at the swap, or nothing owed): no Telegram call, counted as hidden;
+ *   - the attempt this step claimed is the last one (6) and fails: one warning, sent by this side only (the
+ *     conditional claim lets one side own each attempt; CMS warns only for attempts it claimed);
+ *   - pending, not due: no call, the step waits until nextAt;
+ *   - failed (cap used) or a permanent error: no call, the step stops for this episode (CMS's health check retires
+ *     a dead account after the episode).
+ */
+const PRIVACY_HIDE_MAX_ATTEMPTS = 6;
+const PRIVACY_HIDE_BASE_DELAY_MS = 60 * 60 * 1000;
+/** "Do not try again in this episode": longer than a parked episode (2 days). */
+const STOP_FOR_EPISODE_S = 3 * 24 * 60 * 60;
+/** No buffer doc yet: look again after this. */
+const NO_DOC_WAIT_S = 10 * 60;
+const OP = { maxTimeMS: 3000 };
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_3__.Logger("tg-aut:old-main-hide-state");
+function privacyHideAfterFailure(attempts, error, now, waitSeconds) {
+    const capped = Math.max(1, Math.floor(attempts));
+    const backoff = PRIVACY_HIDE_BASE_DELAY_MS * 2 ** (capped - 1);
+    const flood = typeof waitSeconds === "number" && Number.isFinite(waitSeconds) && waitSeconds > 0 ? waitSeconds * 1000 : 0;
+    return {
+        state: capped >= PRIVACY_HIDE_MAX_ATTEMPTS ? "failed" : "pending",
+        attempts: capped,
+        nextAt: new Date(now + Math.max(backoff, flood)),
+        lastError: String(error ?? "").split("\n")[0].replace(/\d{7,}/g, "#").slice(0, 200),
+    };
+}
+function forms(mobile) {
+    const c = (0,_tg_core_account_lease_mobile__WEBPACK_IMPORTED_MODULE_0__.canonicalMobile)(mobile);
+    return c ? [c, `+${c}`] : [];
+}
+/** Never throws: a store error ends this pass's attempt (the next pass tries again). */
+async function hideOldMainWithState(deps, client, mobile, stop) {
+    const db = deps.db();
+    const mobiles = forms(mobile);
+    if (!db || mobiles.length === 0)
+        return { hidden: false, reason: "no Mongo connection" };
+    const rows = db.collection("bufferClients");
+    try {
+        const doc = await rows.findOne({ mobile: { $in: mobiles } }, { projection: { privacyHide: 1 }, ...OP });
+        if (!doc)
+            return { hidden: false, reason: "no buffer doc", waitSeconds: NO_DOC_WAIT_S };
+        const state = (doc.privacyHide ?? null);
+        const now = deps.now();
+        if (!state)
+            return { hidden: true };
+        if (state.state !== "pending")
+            return { hidden: false, reason: "gave up (cap used)", waitSeconds: STOP_FOR_EPISODE_S };
+        const due = new Date(state.nextAt).getTime();
+        if (Number.isFinite(due) && due > now)
+            return { hidden: false, reason: "backoff", waitSeconds: Math.ceil((due - now) / 1000) };
+        const attempt = (Number(state.attempts) || 1) + 1;
+        const claimed = await rows.updateOne({ mobile: { $in: mobiles }, "privacyHide.state": "pending", "privacyHide.attempts": state.attempts }, { $set: { privacyHide: privacyHideAfterFailure(attempt, "attempt started, no result", now) } }, OP);
+        if (claimed.modifiedCount !== 1)
+            return { hidden: false, reason: "state changed", waitSeconds: 60 };
+        const r = await deps.hide(client, mobile, stop);
+        if (r.hidden) {
+            await rows.updateOne({ mobile: { $in: mobiles } }, { $set: { privacyHide: null } }, OP);
+            return r;
+        }
+        const permanent = (0,_tg_core_telegram_utils_isPermanentError__WEBPACK_IMPORTED_MODULE_1__["default"])({ message: r.reason ?? "" });
+        const next = privacyHideAfterFailure(attempt, r.reason ?? "unknown", deps.now(), r.waitSeconds);
+        await rows.updateOne({ mobile: { $in: mobiles } }, { $set: { privacyHide: next } }, OP);
+        logger.warn(`old-main-hide kind=${next.state === "failed" ? "gave_up" : "retry_wait"} by=parked mobile=${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_2__.maskMobile)(mobile)} attempt=${attempt}/${PRIVACY_HIDE_MAX_ATTEMPTS} reason=${next.lastError}`);
+        if (next.state === "failed")
+            await deps.gaveUp(mobile, next).catch(() => undefined);
+        const waitSeconds = permanent || next.state === "failed" ? STOP_FOR_EPISODE_S : Math.ceil((next.nextAt.getTime() - deps.now()) / 1000);
+        return { hidden: false, reason: r.reason, waitSeconds };
+    }
+    catch (error) {
+        return { hidden: false, reason: `hide state: ${error?.message ?? error}` };
+    }
+}
+
+
+/***/ },
+
 /***/ "./src/jobs/parked-accounts.ts"
 /*!*************************************!*\
   !*** ./src/jobs/parked-accounts.ts ***!
@@ -99470,25 +99589,27 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var telegram__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! telegram */ "telegram");
 /* harmony import */ var telegram__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(telegram__WEBPACK_IMPORTED_MODULE_0__);
 /* harmony import */ var _tg_persona_hide_account__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! @tg/persona/hide-account */ "../../packages/tg-persona/src/hide-account.ts");
-/* harmony import */ var telegram_sessions__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! telegram/sessions */ "telegram/sessions");
-/* harmony import */ var telegram_sessions__WEBPACK_IMPORTED_MODULE_2___default = /*#__PURE__*/__webpack_require__.n(telegram_sessions__WEBPACK_IMPORTED_MODULE_2__);
-/* harmony import */ var telegram_Helpers__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! telegram/Helpers */ "telegram/Helpers");
-/* harmony import */ var telegram_Helpers__WEBPACK_IMPORTED_MODULE_3___default = /*#__PURE__*/__webpack_require__.n(telegram_Helpers__WEBPACK_IMPORTED_MODULE_3__);
-/* harmony import */ var _tg_dialogs__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! @tg/dialogs */ "../../packages/tg-dialogs/src/index.ts");
-/* harmony import */ var _tg_core_utils_generateTGConfig__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @tg/core/utils/generateTGConfig */ "../../packages/tg-core/src/utils/generateTGConfig.ts");
-/* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
-/* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
-/* harmony import */ var _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! @tg/core/utils/TelegramBots.config */ "../../packages/tg-core/src/utils/TelegramBots.config.ts");
-/* harmony import */ var _tg_core_utils_notification_format__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! @tg/core/utils/notification-format */ "../../packages/tg-core/src/utils/notification-format.ts");
-/* harmony import */ var _tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! @tg/core/state/state-redis */ "../../packages/tg-core/src/state/state-redis.ts");
-/* harmony import */ var _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! @tg/core/account-lease */ "../../packages/tg-core/src/account-lease/index.ts");
-/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
-/* harmony import */ var _tg_parked__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! @tg/parked */ "../../packages/tg-parked/src/index.ts");
-/* harmony import */ var _data_db__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../data/db */ "./src/data/db.ts");
-/* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../data/user-data-crud */ "./src/data/user-data-crud.ts");
-/* harmony import */ var _payments_swap_notice_audience__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../payments/swap-notice-audience */ "./src/payments/swap-notice-audience.ts");
-/* harmony import */ var _telegram_client_access__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ../telegram/client-access */ "./src/telegram/client-access.ts");
-/* harmony import */ var _adapters_parked__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ../adapters/parked */ "./src/adapters/parked.ts");
+/* harmony import */ var _old_main_hide_state__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ./old-main-hide-state */ "./src/jobs/old-main-hide-state.ts");
+/* harmony import */ var telegram_sessions__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! telegram/sessions */ "telegram/sessions");
+/* harmony import */ var telegram_sessions__WEBPACK_IMPORTED_MODULE_3___default = /*#__PURE__*/__webpack_require__.n(telegram_sessions__WEBPACK_IMPORTED_MODULE_3__);
+/* harmony import */ var telegram_Helpers__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! telegram/Helpers */ "telegram/Helpers");
+/* harmony import */ var telegram_Helpers__WEBPACK_IMPORTED_MODULE_4___default = /*#__PURE__*/__webpack_require__.n(telegram_Helpers__WEBPACK_IMPORTED_MODULE_4__);
+/* harmony import */ var _tg_dialogs__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @tg/dialogs */ "../../packages/tg-dialogs/src/index.ts");
+/* harmony import */ var _tg_core_utils_generateTGConfig__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! @tg/core/utils/generateTGConfig */ "../../packages/tg-core/src/utils/generateTGConfig.ts");
+/* harmony import */ var _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! @tg/core/utils/dc-ip-family */ "../../packages/tg-core/src/utils/dc-ip-family.ts");
+/* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
+/* harmony import */ var _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! @tg/core/utils/TelegramBots.config */ "../../packages/tg-core/src/utils/TelegramBots.config.ts");
+/* harmony import */ var _tg_core_utils_notification_format__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! @tg/core/utils/notification-format */ "../../packages/tg-core/src/utils/notification-format.ts");
+/* harmony import */ var _tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! @tg/core/state/state-redis */ "../../packages/tg-core/src/state/state-redis.ts");
+/* harmony import */ var _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! @tg/core/account-lease */ "../../packages/tg-core/src/account-lease/index.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _tg_parked__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! @tg/parked */ "../../packages/tg-parked/src/index.ts");
+/* harmony import */ var _data_db__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../data/db */ "./src/data/db.ts");
+/* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../data/user-data-crud */ "./src/data/user-data-crud.ts");
+/* harmony import */ var _payments_swap_notice_audience__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ../payments/swap-notice-audience */ "./src/payments/swap-notice-audience.ts");
+/* harmony import */ var _telegram_client_access__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ../telegram/client-access */ "./src/telegram/client-access.ts");
+/* harmony import */ var _adapters_parked__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ../adapters/parked */ "./src/adapters/parked.ts");
+
 
 
 
@@ -99531,12 +99652,12 @@ const TGAUT_RELOCK_MS = { minMs: 10 * 60000, maxMs: 15 * 60000 };
  * < 30 min after their message moved to the new main 45% vs 31% after > 2 h. Doubling and the 6 h cap stay.
  */
 const TGAUT_IDLE_BASE_MS = 50 * 60000;
-const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_12__.Logger("tg-aut-parked");
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_13__.Logger("tg-aut-parked");
 /** Process start (ms), for the P4 review S2 check "this process booted after the swap". */
 const PROCESS_BOOT_MS = Date.now() - Math.round(process.uptime() * 1000);
 /** Positive integer from the remote config, else TGAUT_CONNECTS_PER_DAY (12). Read per pass. */
 function connectsPerDay(env = process.env) {
-    const raw = Number((env[_tg_parked__WEBPACK_IMPORTED_MODULE_13__.CONNECTS_PER_DAY_ENV] ?? "").toString().trim());
+    const raw = Number((env[_tg_parked__WEBPACK_IMPORTED_MODULE_14__.CONNECTS_PER_DAY_ENV] ?? "").toString().trim());
     return Number.isInteger(raw) && raw > 0 ? raw : TGAUT_CONNECTS_PER_DAY;
 }
 /**
@@ -99545,12 +99666,12 @@ function connectsPerDay(env = process.env) {
  */
 function tgAutParkedLimits() {
     return {
-        passDeadlineMs: _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_11__.PARKED_PASS_DEADLINE_MS,
-        rpcDeadlineMs: _tg_parked__WEBPACK_IMPORTED_MODULE_13__.RPC_DEADLINE_MS,
-        leaseTtlMs: _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_11__.PARKED_LEASE_TTL_MS,
-        windowMs: _tg_parked__WEBPACK_IMPORTED_MODULE_13__.TGAUT_PRE_SWAP_WINDOW_MS,
+        passDeadlineMs: _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_12__.PARKED_PASS_DEADLINE_MS,
+        rpcDeadlineMs: _tg_parked__WEBPACK_IMPORTED_MODULE_14__.RPC_DEADLINE_MS,
+        leaseTtlMs: _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_12__.PARKED_LEASE_TTL_MS,
+        windowMs: _tg_parked__WEBPACK_IMPORTED_MODULE_14__.TGAUT_PRE_SWAP_WINDOW_MS,
         windowMsFor: (ep, nowMs, windowMs) => tgAutWindowMs(ep, nowMs, windowMs),
-        maxAgeMs: _tg_parked__WEBPACK_IMPORTED_MODULE_13__.PARK_MAX_AGE_MS['tg-aut'],
+        maxAgeMs: _tg_parked__WEBPACK_IMPORTED_MODULE_14__.PARK_MAX_AGE_MS['tg-aut'],
         expiresAtFor: (ep, maxAgeMs) => tgAutExpiresAtMs(ep, maxAgeMs),
         relockMs: TGAUT_RELOCK_MS,
         idleBaseMs: TGAUT_IDLE_BASE_MS,
@@ -99569,26 +99690,26 @@ function tgAutExpiresAtMs(ep, maxAgeMs) {
  * The per-episode scan window: from parkedAt (= clients.swappedAt) − preSwapMs until now. preSwapMs = 48 h by default;
  * P5: the scheduler passes the effective parkedControl `windowHours` (clamped to [1 h, min(episode max age, 48 h)]).
  */
-function tgAutWindowMs(ep, nowMs, preSwapMs = _tg_parked__WEBPACK_IMPORTED_MODULE_13__.TGAUT_PRE_SWAP_WINDOW_MS) {
-    return (0,_tg_parked__WEBPACK_IMPORTED_MODULE_13__.windowSinceParkedMs)(ep.parkedAt.getTime(), nowMs, preSwapMs);
+function tgAutWindowMs(ep, nowMs, preSwapMs = _tg_parked__WEBPACK_IMPORTED_MODULE_14__.TGAUT_PRE_SWAP_WINDOW_MS) {
+    return (0,_tg_parked__WEBPACK_IMPORTED_MODULE_14__.windowSinceParkedMs)(ep.parkedAt.getTime(), nowMs, preSwapMs);
 }
 const sessionDeps = {
     TelegramClient: telegram__WEBPACK_IMPORTED_MODULE_0__.TelegramClient,
-    StringSession: telegram_sessions__WEBPACK_IMPORTED_MODULE_2__.StringSession,
-    generateTGConfig: _tg_core_utils_generateTGConfig__WEBPACK_IMPORTED_MODULE_5__.generateTGConfig,
-    applyDcIpFamily: _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_6__.applyDcIpFamily,
-    closeExportedSenders: _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_6__.closeExportedSenders,
-    sleep: telegram_Helpers__WEBPACK_IMPORTED_MODULE_3__.sleep,
-    reportError: _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_7__.parseError,
+    StringSession: telegram_sessions__WEBPACK_IMPORTED_MODULE_3__.StringSession,
+    generateTGConfig: _tg_core_utils_generateTGConfig__WEBPACK_IMPORTED_MODULE_6__.generateTGConfig,
+    applyDcIpFamily: _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_7__.applyDcIpFamily,
+    closeExportedSenders: _tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_7__.closeExportedSenders,
+    sleep: telegram_Helpers__WEBPACK_IMPORTED_MODULE_4__.sleep,
+    reportError: _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_8__.parseError,
     logger,
 };
 /** The @tg/dialogs DialogManager of the PARKED client, seen through the DialogPort (never the live one). */
 function dialogPort(client, mobile) {
-    const manager = _tg_dialogs__WEBPACK_IMPORTED_MODULE_4__.DialogManager.getOrCreate(client, { instanceId: `parked:${mobile}`, instanceName: `parked:${mobile}` });
+    const manager = _tg_dialogs__WEBPACK_IMPORTED_MODULE_5__.DialogManager.getOrCreate(client, { instanceId: `parked:${mobile}`, instanceName: `parked:${mobile}` });
     return {
         initialize: (limit) => manager.initialize(limit),
         personalChatIds: () => personalChatIdsOf(manager),
-        unreadPersonal: () => manager.getUnreadDialogsByType(_tg_dialogs__WEBPACK_IMPORTED_MODULE_4__.DialogType.PERSONAL).map((d) => ({
+        unreadPersonal: () => manager.getUnreadDialogsByType(_tg_dialogs__WEBPACK_IMPORTED_MODULE_5__.DialogType.PERSONAL).map((d) => ({
             id: d.id,
             title: d.title,
             lastMessageId: d.lastMessageId,
@@ -99604,15 +99725,15 @@ function dialogPort(client, mobile) {
 function personalChatIdsOf(manager) {
     if (!manager.isReady())
         return null;
-    return new Set(manager.getDialogsByType(_tg_dialogs__WEBPACK_IMPORTED_MODULE_4__.DialogType.PERSONAL).map((d) => String(d.id)));
+    return new Set(manager.getDialogsByType(_tg_dialogs__WEBPACK_IMPORTED_MODULE_5__.DialogType.PERSONAL).map((d) => String(d.id)));
 }
 async function notify(notification, category, context) {
     try {
-        const sent = await _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.BotConfig.getInstance().sendMessage(category, notification);
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_7__.logUnsentNotification)(sent, `${context} notification returned false`, context);
+        const sent = await _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_9__.BotConfig.getInstance().sendMessage(category, notification);
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_8__.logUnsentNotification)(sent, `${context} notification returned false`, context);
     }
     catch (error) {
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_7__.parseError)(error, context, false);
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_8__.parseError)(error, context, false);
     }
 }
 /** Notable rows listed in the hourly digest; the rest are counted on one "More" line. */
@@ -99639,7 +99760,7 @@ function digestHtml(rows, clientId) {
     const notable = rows.filter(isNotablePass);
     if (notable.length === 0)
         return null;
-    const line = (key, value) => `<b>${(0,_tg_core_utils_notification_format__WEBPACK_IMPORTED_MODULE_9__.escapeTelegramHtml)(key)}:</b> ${(0,_tg_core_utils_notification_format__WEBPACK_IMPORTED_MODULE_9__.escapeTelegramHtml)(value)}`;
+    const line = (key, value) => `<b>${(0,_tg_core_utils_notification_format__WEBPACK_IMPORTED_MODULE_10__.escapeTelegramHtml)(key)}:</b> ${(0,_tg_core_utils_notification_format__WEBPACK_IMPORTED_MODULE_10__.escapeTelegramHtml)(value)}`;
     const replied = rows.reduce((n, r) => n + (r.replied || 0), 0);
     const quiet = rows.length - notable.length;
     const shown = notable.slice(0, DIGEST_ROWS_SHOWN);
@@ -99649,7 +99770,7 @@ function digestHtml(rows, clientId) {
         clientId ? [line("Client", clientId)] : [],
         [line("Passes", rows.length), line("Replies", replied), ...(quiet > 0 ? [line("Quiet passes", quiet)] : [])],
         [
-            ...shown.map((r) => line((0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_6__.maskMobile)(r.mobile), [`${r.replied || 0} replied`, `${r.unread || 0} unread`, outcomeWords(r.outcome)].filter(Boolean).join(", "))),
+            ...shown.map((r) => line((0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_7__.maskMobile)(r.mobile), [`${r.replied || 0} replied`, `${r.unread || 0} unread`, outcomeWords(r.outcome)].filter(Boolean).join(", "))),
             ...(more > 0 ? [line("More", `${more} not shown`)] : []),
         ],
     ];
@@ -99667,7 +99788,7 @@ function outcomeCounts(rows) {
  * calls it at most once an hour): `[parked] kind=digest sent=… reason=notable|routine|send_failed …`.
  * `send` and `log` are injectable for tests.
  */
-async function notifyDigest(rows, clientId, send = (html) => _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.BotConfig.getInstance().sendHtml(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.ChannelCategory.CLIENT_UPDATES, html, { prefix: false }), log = logger) {
+async function notifyDigest(rows, clientId, send = (html) => _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_9__.BotConfig.getInstance().sendHtml(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_9__.ChannelCategory.CLIENT_UPDATES, html, { prefix: false }), log = logger) {
     const html = digestHtml(rows, clientId);
     const notable = rows.filter(isNotablePass).length;
     const facts = [
@@ -99699,7 +99820,7 @@ async function notifyDigest(rows, clientId, send = (html) => _tg_core_utils_Tele
     return sent;
 }
 function resolveStores() {
-    const repos = (0,_data_db__WEBPACK_IMPORTED_MODULE_14__.getRepositories)();
+    const repos = (0,_data_db__WEBPACK_IMPORTED_MODULE_15__.getRepositories)();
     if (!repos)
         return null;
     return { episodes: repos.parkedAccounts, chats: repos.parkedChats, leases: repos.accountLeases, control: repos.parkedControl };
@@ -99710,21 +99831,21 @@ function tgAutAdapterDeps(clientId) {
     return {
         clientId: () => clientId,
         envPersona,
-        repos: () => (0,_data_db__WEBPACK_IMPORTED_MODULE_14__.getRepositories)(),
-        processReady: () => (0,_telegram_client_access__WEBPACK_IMPORTED_MODULE_17__.isTelegramManagerRegistered)(),
+        repos: () => (0,_data_db__WEBPACK_IMPORTED_MODULE_15__.getRepositories)(),
+        processReady: () => (0,_telegram_client_access__WEBPACK_IMPORTED_MODULE_18__.isTelegramManagerRegistered)(),
         currentMain: () => (process.env.mobile || "").trim(),
         bootTimeMs: () => PROCESS_BOOT_MS,
         // Swap contact notice: this process's persona only (the read is scoped to it); another persona's episode gets none.
         swapNoticeChats: async (persona, nowMs) => {
             if (!persona || persona !== envPersona())
                 return [];
-            const rows = await _data_user_data_crud__WEBPACK_IMPORTED_MODULE_15__.UserDataDtoCrud.getInstance().listPayerRows(_payments_swap_notice_audience__WEBPACK_IMPORTED_MODULE_16__.SWAP_NOTICE_PAYERS_MAX);
-            return (0,_payments_swap_notice_audience__WEBPACK_IMPORTED_MODULE_16__.swapNoticeAudience)(rows, nowMs);
+            const rows = await _data_user_data_crud__WEBPACK_IMPORTED_MODULE_16__.UserDataDtoCrud.getInstance().listPayerRows(_payments_swap_notice_audience__WEBPACK_IMPORTED_MODULE_17__.SWAP_NOTICE_PAYERS_MAX);
+            return (0,_payments_swap_notice_audience__WEBPACK_IMPORTED_MODULE_17__.swapNoticeAudience)(rows, nowMs);
         },
-        loadAccountState: (mobile, now) => (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_10__.loadAccountRestartState)(mobile, now),
-        onPermanentError: (mobile, code, message) => notify({ title: "Parked old main: permanent error", severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.NotificationSeverity.WARNING, summary: `${clientId} ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_6__.maskMobile)(mobile)} ${code}: ${message}`, tags: ["parked", "tg-aut"] }, _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.ChannelCategory.ACCOUNT_NOTIFICATIONS, "Parked permanent error"),
+        loadAccountState: (mobile, now) => (0,_tg_core_state_state_redis__WEBPACK_IMPORTED_MODULE_11__.loadAccountRestartState)(mobile, now),
+        onPermanentError: (mobile, code, message) => notify({ title: "Parked old main: permanent error", severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_9__.NotificationSeverity.WARNING, summary: `${clientId} ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_7__.maskMobile)(mobile)} ${code}: ${message}`, tags: ["parked", "tg-aut"] }, _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_9__.ChannelCategory.ACCOUNT_NOTIFICATIONS, "Parked permanent error"),
         notifyDigest: async (rows) => { await notifyDigest(rows, clientId); },
-        alert: (title, text) => notify({ title, severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.NotificationSeverity.WARNING, summary: text, tags: ["parked", "rpc-denied"] }, _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__.ChannelCategory.ACCOUNT_NOTIFICATIONS, "Parked responder alert"),
+        alert: (title, text) => notify({ title, severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_9__.NotificationSeverity.WARNING, summary: text, tags: ["parked", "rpc-denied"] }, _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_9__.ChannelCategory.ACCOUNT_NOTIFICATIONS, "Parked responder alert"),
         logger,
         now: () => Date.now(),
         random: () => Math.random(),
@@ -99733,9 +99854,9 @@ function tgAutAdapterDeps(clientId) {
 function buildResponder() {
     const clientId = (process.env.clientId || "").trim();
     const deps = tgAutAdapterDeps(clientId);
-    const gate = (0,_adapters_parked__WEBPACK_IMPORTED_MODULE_18__.createLiveBuildGate)({
+    const gate = (0,_adapters_parked__WEBPACK_IMPORTED_MODULE_19__.createLiveBuildGate)({
         read: async (persona) => {
-            const repos = (0,_data_db__WEBPACK_IMPORTED_MODULE_14__.getRepositories)();
+            const repos = (0,_data_db__WEBPACK_IMPORTED_MODULE_15__.getRepositories)();
             if (!repos)
                 throw new Error("no Mongo connection");
             return repos.parkedAccounts.liveLeaseCoverage("tg-aut", persona);
@@ -99743,24 +99864,28 @@ function buildResponder() {
         now: () => Date.now(),
         logger,
     });
-    const responder = new _tg_parked__WEBPACK_IMPORTED_MODULE_13__.ParkedResponder({ pass: parkedPassDeps((0,_adapters_parked__WEBPACK_IMPORTED_MODULE_18__.createTgAutParkedAdapter)(deps, gate)) });
+    const responder = new _tg_parked__WEBPACK_IMPORTED_MODULE_14__.ParkedResponder({ pass: parkedPassDeps((0,_adapters_parked__WEBPACK_IMPORTED_MODULE_19__.createTgAutParkedAdapter)(deps, gate)) });
     return { responder, gate };
 }
 /** The pass deps of the parked responder; the pre-restart swap notices reuse them (telegram/swap-restart-notices.ts). */
 function parkedPassDeps(adapter) {
     return {
         adapter,
-        stores: (0,_tg_parked__WEBPACK_IMPORTED_MODULE_13__.resolvingParkedStores)(resolveStores),
+        stores: (0,_tg_parked__WEBPACK_IMPORTED_MODULE_14__.resolvingParkedStores)(resolveStores),
         session: sessionDeps,
         dialogs: dialogPort,
         api: telegram__WEBPACK_IMPORTED_MODULE_0__.Api,
         logger,
-        owner: (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_11__.processLeaseOwner)(),
+        owner: (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_12__.processLeaseOwner)(),
         now: () => Date.now(),
         random: () => Math.random(),
-        sleep: (ms) => (0,telegram_Helpers__WEBPACK_IMPORTED_MODULE_3__.sleep)(ms),
+        sleep: (ms) => (0,telegram_Helpers__WEBPACK_IMPORTED_MODULE_4__.sleep)(ms),
         limits: tgAutParkedLimits(),
-        hideOldMain: (client, mobile, stop) => (0,_tg_persona_hide_account__WEBPACK_IMPORTED_MODULE_1__.hideAccount)(client, mobile, stop),
+        // One state with CMS (old-main-hide-state.ts): cap 6, backoff, a hide here clears bufferClients.privacyHide.
+        hideOldMain: (client, mobile, stop) => (0,_old_main_hide_state__WEBPACK_IMPORTED_MODULE_2__.hideOldMainWithState)({
+            db: _data_db__WEBPACK_IMPORTED_MODULE_15__.getDb, now: () => Date.now(), hide: _tg_persona_hide_account__WEBPACK_IMPORTED_MODULE_1__.hideAccount,
+            gaveUp: (m, state) => notify({ title: "Old main not hidden", severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_9__.NotificationSeverity.WARNING, summary: `${(process.env.clientId || "").trim()} ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_7__.maskMobile)(m)}: privacy hide gave up after ${state.attempts} attempts (parked). Last error: ${state.lastError ?? "unknown"}`, tags: ["parked", "privacy-hide"] }, _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_9__.ChannelCategory.ACCOUNT_NOTIFICATIONS, "Old main hide gave up"),
+        }, client, mobile, stop),
     };
 }
 let instance = null;
@@ -99772,14 +99897,14 @@ function startParkedAccounts() {
         instance.responder.start();
     }
     catch (error) {
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_7__.parseError)(error, "Parked responder start failed", false);
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_8__.parseError)(error, "Parked responder start failed", false);
     }
 }
 /** JobManager.stopJobs: signals the running pass to end at its next step; does not wait (shutdown is bounded). */
 function stopParkedAccounts() {
     if (!instance)
         return;
-    void instance.responder.stop().catch((error) => (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_7__.parseError)(error, "Parked responder stop failed", false));
+    void instance.responder.stop().catch((error) => (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_8__.parseError)(error, "Parked responder stop failed", false));
 }
 function parkedAccountsStatus() {
     return instance ? { ...instance.responder.status(), liveBuildGate: instance.gate.status() } : null;
@@ -137889,10 +138014,11 @@ async function handlePrivacyHide(req, res) {
     }
 }
 /** A 409 / 502 answer: one warning line, no HTTP_FAILURES alert (CMS reads the JSON and retries on its next pass). */
-function refuse(res, status, reason) {
+function refuse(res, status, reason, waitSeconds) {
     logger.warn(`[privacy-hide] ${status} ${reason}`);
     res.locals.expectedFailure = true;
-    res.status(status).json({ hidden: false, reason });
+    // waitSeconds: Telegram's flood wait; CMS stores no retry before it ends.
+    res.status(status).json({ hidden: false, reason, ...(typeof waitSeconds === "number" && waitSeconds > 0 ? { waitSeconds } : {}) });
 }
 async function hide(req, res) {
     const d = hideRouteDeps.get();
@@ -137933,7 +138059,7 @@ async function hide(req, res) {
     });
     const result = await Promise.race([run, late]).finally(() => clearTimeout(timer));
     if (!result.hidden)
-        return refuse(res, 502, result.reason ?? "unknown");
+        return refuse(res, 502, result.reason ?? "unknown", result.waitSeconds);
     logger.info(`[privacy-hide] ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(own)} hidden`);
     res.status(200).json({ hidden: true });
 }
