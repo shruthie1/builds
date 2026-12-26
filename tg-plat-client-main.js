@@ -61183,19 +61183,24 @@ function normalizeAuthenticity(w) {
     const fakeScore = score ?? VERDICT_DEFAULT_SCORE[verdict];
     return { fakeScore, verdict: verdict ?? verdictFromScore(fakeScore), signals, evidence };
 }
-/** A 12-digit number printed after a UTR / UPI ref / "UPI transaction ID" / RRN label in OCR text. */
-const LABELLED_UTR12 = /\b(?:utr|rrn|upi\s*ref(?:erence)?\.?(?:\s*(?:no|number|id))?|upi\s*transaction\s*id)\b\.?\s*(?:no\.?|number)?\s*[:#-]?\s*(\d{12})(?!\d)/gi;
+/**
+ * A 12-digit number printed after a UTR / UPI ref / "UPI transaction ID" / RRN label in OCR text. OCR may glue the next
+ * word on ("612300004321Completed"): that still counts. 12 digits that begin a UPI id ("612300004321abc@ybl") do not.
+ */
+const LABELLED_UTR12 = /\b(?:utr|rrn|upi\s*ref(?:erence)?\.?(?:\s*(?:no|number|id))?|upi\s*transaction\s*id)\b\.?\s*(?:no\.?|number)?\s*[:#-]?\s*(\d{12})(?!\d)(?![\w.-]*@)/gi;
 /**
  * BHIM prints the UPI reference under a plain "Transaction ID" label, often one column away in OCR text
  * ("Transaction ID\tDate & Time\r\n123456789012 ..."). An app's own id ("PhonePe Transaction ID" T..., "Google
  * transaction ID", Paytm) is excluded by the look-behind; a T-prefixed or 18-digit id never matches 12 digits anyway.
+ * 2026-12-26: 12 digits inside a UPI id (letters before them, or an "@" after) are not the reference (divya1 Paytm
+ * payee id under "Transaction ID"). This label is loose (a phone, account or customer id can sit one column away), so
+ * it only corrects a reference the model did read; it never fills a missing one (preferLabelledUtr).
  */
-const PLAIN_TXN_ID12 = /(?<!(?:phonepe|google|paytm|upi)\s*)\btransaction\s*id\b[^\d]{0,30}?(\d{12})(?!\d)/gi;
-/** Distinct labelled 12-digit UPI references printed in a text. */
+const PLAIN_TXN_ID12 = /(?<!(?:phonepe|google|paytm|upi)\s*)\btransaction\s*id\b[^\d]{0,30}?(?<![A-Za-z@.])(\d{12})(?!\d)(?![\w.-]*@)/gi;
+const distinct = (text, patterns) => typeof text !== 'string' || !text ? [] : [...new Set(patterns.flatMap((re) => [...text.matchAll(re)].map((m) => m[1])))];
+/** Distinct labelled 12-digit UPI references printed in a text (UTR-style labels and BHIM's plain "Transaction ID"). */
 function labelledUtr12(text) {
-    if (typeof text !== 'string' || !text)
-        return [];
-    return [...new Set([...text.matchAll(LABELLED_UTR12), ...text.matchAll(PLAIN_TXN_ID12)].map((m) => m[1]))];
+    return distinct(text, [LABELLED_UTR12, PLAIN_TXN_ID12]);
 }
 /**
  * Fix B (owner 2026-11-10): the model dropped one digit of a printed 12-digit UTR (meghana2 6809433050 read
@@ -61224,15 +61229,18 @@ function repairDroppedDigitUtr(utr, ocrText) {
  * Owner 2026-12-07: the reference is the labelled 12-digit UPI reference, never the app's own id. When the OCR
  * pre-check text (else, when it prints none, the model's own text) prints exactly ONE distinct labelled 12-digit number
  * and the model's utr differs from it (PhonePe "T..." id, a dropped or changed digit), that number is the reference.
- * A null utr stays null; two different labelled numbers keep the model's read.
+ * 2026-12-26: when the model read no utr, the number fills it only under a UTR-style label (LABELLED_UTR12), never
+ * BHIM's plain "Transaction ID", and only when the text prints no other candidate (4 stored receipts printed "UPI
+ * transaction ID" / "UPI Reference Number" over a number the model left out). Otherwise the model's read is kept.
  */
 function preferLabelledUtr(utr, ocrText, fullText) {
-    if (utr === null)
-        return utr;
     const fromOcr = labelledUtr12(ocrText);
+    const source = fromOcr.length > 0 ? ocrText : fullText;
     const found = fromOcr.length > 0 ? fromOcr : labelledUtr12(fullText);
     if (found.length !== 1)
         return utr;
+    if (utr === null)
+        return distinct(source, [LABELLED_UTR12]).length === 1 ? found[0] : null;
     return utr.replace(/[\s\-.:]/g, '') === found[0] ? utr : found[0];
 }
 /** Build the typed extraction. Call validateWire first; this function is total and never throws on a bad shape. */
@@ -67243,8 +67251,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "6332be71f3a90128bc16bd05431289f5d5284e99" : 0;
-    const builtAt =  true ? "2026-12-26T05:18:33.068Z" : 0;
+    const sha =  true ? "195e6d4897d2f6b95a50b520e82d1a130f081073" : 0;
+    const builtAt =  true ? "2026-12-26T06:28:08.255Z" : 0;
     return { sha, builtAt };
 }
 
