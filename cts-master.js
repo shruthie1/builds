@@ -48731,7 +48731,7 @@ function stampOf(row) {
 function classify(row) {
     const verdict = row.verdict && typeof row.verdict === 'object' ? row.verdict : null;
     const legacy = !verdict || typeof verdict.outcome !== 'string' || !verdict.outcome;
-    const outcome = legacy ? deriveLegacyOutcome(row) : verdict.outcome;
+    const outcome = row.handCredit?.state === 'done' ? 'credited' : legacy ? deriveLegacyOutcome(row) : verdict.outcome;
     const reasons = legacy
         ? [...new Set([...strings(row.reasons), ...strings(row.ask?.reasons)])]
         : strings(verdict.reasons);
@@ -49479,6 +49479,7 @@ const CLASSIFY_PROJECTION = {
     imageSha256: 1, 'image.sha256': 1, utr: 1, payeeUpiId: 1, payeeName: 1, 'time.state': 1, 'time.epochMs': 1,
     'verdict.fakeSignals': 1, 'ocr.payerName': 1,
     'verdict.payee': 1, 'ask.state': 1, 'ask.openedAt': 1, 'ask.closedAt': 1, 'image.stored': 1, 'image.host': 1,
+    'handCredit.state': 1,
 };
 const CHAT_USER_PROJECTION = {
     _id: 0, chatId: 1, profile: 1, clientId: 1, username: 1, cheatCount: 1, canReply: 1, payAmount: 1, fakePaymentAt: 1,
@@ -50409,6 +50410,153 @@ exports.PaymentProofSchema = new mongoose.Schema({
 
 /***/ },
 
+/***/ "./src/components/payment-uncredit/hand-credit.plan.ts"
+/*!*************************************************************!*\
+  !*** ./src/components/payment-uncredit/hand-credit.plan.ts ***!
+  \*************************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.HAND_CREDIT_SQL = exports.CREDITABLE_OUTCOMES = exports.CREDIT_KEY_HISTORY = exports.CREDIT_MIN = exports.CREDIT_MAX_EXCLUSIVE = void 0;
+exports.creditKeyOf = creditKeyOf;
+exports.servedRefsOf = servedRefsOf;
+exports.istDayKey = istDayKey;
+exports.creditRefusal = creditRefusal;
+exports.creditAmountOf = creditAmountOf;
+exports.creditPipeline = creditPipeline;
+exports.dailyPaidPipeline = dailyPaidPipeline;
+const crypto_1 = __webpack_require__(/*! crypto */ "crypto");
+const payment_proofs_classify_1 = __webpack_require__(/*! ../payment-proofs/payment-proofs.classify */ "./src/components/payment-proofs/payment-proofs.classify.ts");
+const uncredit_plan_1 = __webpack_require__(/*! ./uncredit.plan */ "./src/components/payment-uncredit/uncredit.plan.ts");
+exports.CREDIT_MAX_EXCLUSIVE = 1000;
+exports.CREDIT_MIN = 15;
+exports.CREDIT_KEY_HISTORY = 20;
+exports.CREDITABLE_OUTCOMES = new Set(['old_time', 'other']);
+function creditKeyOf(msgId, account) {
+    const clientId = String(account.clientId ?? '').trim();
+    const mobile = String(account.mobile ?? '').trim();
+    if (!clientId && !mobile)
+        return `msg:${msgId}`;
+    const h = (0, crypto_1.createHash)('sha256').update(`${clientId}|${mobile}`).digest('hex').slice(0, 10);
+    return `msg:${msgId}@${h}`;
+}
+function normalizeReference(raw) {
+    if (typeof raw !== 'string')
+        return null;
+    const u = raw.replace(/[\s\-.:]/g, '').toUpperCase();
+    if (u.length < 8 || /[X*•]{3,}/.test(u) || !/\d/.test(u) || !/^[A-Z0-9]+$/.test(u))
+        return null;
+    return u;
+}
+function isDegenerateReference(ref) {
+    const digits = ref.replace(/\D/g, '');
+    if (new Set(digits).size < 3)
+        return true;
+    return /(.)\1{7,}/.test(ref);
+}
+function isReferenceKey(ref) {
+    const real = /^\d{12}$/.test(ref) || /^\d{18}$/.test(ref) || /^T?\d{20,22}$/.test(ref)
+        || (/^[A-Z0-9]{12,35}$/.test(ref) && /[A-Z]/.test(ref) && /\d/.test(ref) && !/^T\d+$/.test(ref));
+    return real && !isDegenerateReference(ref);
+}
+function paymentReferenceOf(raw) {
+    const u = normalizeReference(raw);
+    return u && isReferenceKey(u) ? u : null;
+}
+function paymentTxnIdOf(raw) {
+    if (typeof raw !== 'string')
+        return null;
+    const t = raw.replace(/\s/g, '').toUpperCase();
+    return /^T\d{20,24}$/.test(t) && !isDegenerateReference(t) ? t : null;
+}
+function servedRefsOf(c) {
+    const one = (v) => paymentTxnIdOf(v) ?? paymentReferenceOf(v);
+    return [...new Set([one(c.utr), one(c.txnId)].filter((v) => !!v))];
+}
+function istDayKey(ms) {
+    return new Date(ms + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+const strings = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
+function creditRefusal(p) {
+    const outcome = typeof p.verdict?.outcome === 'string' ? p.verdict.outcome : p.ask?.kind === 'fraud' ? 'fraud_ask' : p.ask?.kind === 'old_time' ? 'old_time' : 'other';
+    const reasons = [...strings(p.verdict?.reasons), ...strings(p.reasons), ...strings(p.ask?.reasons)];
+    if (payment_proofs_classify_1.FAKE_OUTCOMES.has(outcome) || reasons.some(payment_proofs_classify_1.isFakeReason)) {
+        return { code: 'fake_verdict', message: 'the bot judged this screenshot fake: not credited' };
+    }
+    if (!exports.CREDITABLE_OUTCOMES.has(outcome)) {
+        return { code: 'not_held', message: `this screenshot was not held for a check (bot outcome ${outcome}): not credited` };
+    }
+    const raw = Number(p.amount);
+    if (!Number.isFinite(raw) || raw <= 0)
+        return { code: 'amount_missing', message: 'no amount was read from this screenshot: not credited' };
+    if (raw >= exports.CREDIT_MAX_EXCLUSIVE)
+        return { code: 'over_limit', message: 'a payment of ₹1,000 or more is never credited' };
+    if (Math.floor(raw) < exports.CREDIT_MIN)
+        return { code: 'amount_too_small', message: `a payment under ₹${exports.CREDIT_MIN} is never credited` };
+    return null;
+}
+function creditAmountOf(p) {
+    return Math.floor((0, uncredit_plan_1.amountOf)(p.amount));
+}
+function creditPipeline(key, amount, now) {
+    return [
+        { $set: { __seen: { $in: [{ $literal: key }, { $ifNull: ['$creditKeys', []] }] } } },
+        {
+            $set: {
+                payAmount: { $cond: ['$__seen', { $ifNull: ['$payAmount', 0] }, { $max: [{ $ifNull: ['$payAmount', 0] }, amount] }] },
+                highestPayAmount: { $cond: ['$__seen', '$highestPayAmount', { $max: [{ $ifNull: ['$highestPayAmount', 0] }, amount] }] },
+                lifetimePaid: { $cond: ['$__seen', { $ifNull: ['$lifetimePaid', 0] }, { $add: [{ $ifNull: ['$lifetimePaid', 0] }, amount] }] },
+                lifetimeCredits: { $cond: ['$__seen', { $ifNull: ['$lifetimeCredits', 0] }, { $add: [{ $ifNull: ['$lifetimeCredits', 0] }, 1] }] },
+                firstPaidAt: { $ifNull: ['$firstPaidAt', now] },
+                lastPaidAt: { $cond: ['$__seen', { $ifNull: ['$lastPaidAt', now] }, now] },
+                creditKeys: {
+                    $cond: ['$__seen', '$creditKeys',
+                        { $slice: [{ $concatArrays: [{ $ifNull: ['$creditKeys', []] }, { $literal: [key] }] }, -exports.CREDIT_KEY_HISTORY] }],
+                },
+            },
+        },
+        { $unset: '__seen' },
+    ];
+}
+function dailyPaidPipeline(dayKey, amount) {
+    return [{
+            $set: {
+                payAmount: { $max: [{ $ifNull: ['$payAmount', 0] }, amount] },
+                dailyPaidCountedAt: dayKey,
+                dailyRevenueCounted: { $cond: [{ $eq: ['$dailyPaidCountedAt', dayKey] }, { $max: [{ $ifNull: ['$dailyRevenueCounted', 0] }, amount] }, amount] },
+            },
+        }];
+}
+exports.HAND_CREDIT_SQL = `
+WITH guard AS (
+    SELECT NOT EXISTS (SELECT 1 FROM payment_event x WHERE x.chat_id = $1 AND x.is_fake) AS clean,
+           EXISTS (SELECT 1 FROM payment_event x WHERE x.chat_id = $1 AND x.proof_id = $6 AND x.voided_at IS NULL AND x.amount > 0) AS dup
+), ins AS (
+    INSERT INTO payment_event (ts, chat_id, client_id, persona_id, amount, source, mobile, proof_id)
+    SELECT $7::timestamptz, $1, $2, $3, $4::integer, 'screenshot', $5::text, $6 FROM guard WHERE clean AND NOT dup
+    RETURNING id, (ts AT TIME ZONE 'Asia/Kolkata')::date AS day
+), dc AS (
+    INSERT INTO daily_client (day, client_id, namespace, payers, revenue)
+    SELECT day, $2, 'tg-aut', $8::integer, $4::integer FROM ins
+    ON CONFLICT (day, client_id, namespace) DO UPDATE
+       SET payers = daily_client.payers + EXCLUDED.payers, revenue = daily_client.revenue + EXCLUDED.revenue
+    RETURNING 1
+), dm AS (
+    INSERT INTO daily_mobile (day, client_id, namespace, mobile, profile, payers)
+    SELECT day, $2, 'tg-aut', $5::text, $3, $8::integer FROM ins WHERE $5::text IS NOT NULL AND $8::integer > 0
+    ON CONFLICT (day, client_id, namespace, mobile) DO UPDATE
+       SET payers = daily_mobile.payers + EXCLUDED.payers, profile = COALESCE(daily_mobile.profile, EXCLUDED.profile)
+    RETURNING 1
+)
+SELECT CASE WHEN NOT g.clean THEN 'fake_marked' WHEN g.dup THEN 'already' ELSE 'inserted' END AS status,
+       (SELECT id::text FROM ins) AS payment_id, (SELECT day::text FROM ins) AS day,
+       (SELECT count(*) FROM dc)::integer AS daily_client, (SELECT count(*) FROM dm)::integer AS daily_mobile
+  FROM guard g`;
+
+
+/***/ },
+
 /***/ "./src/components/payment-uncredit/payment-uncredit.controller.ts"
 /*!************************************************************************!*\
   !*** ./src/components/payment-uncredit/payment-uncredit.controller.ts ***!
@@ -50439,6 +50587,9 @@ let PaymentUncreditController = class PaymentUncreditController {
     }
     uncredit(proofId, body) {
         return this.service.uncredit(proofId, body ?? {});
+    }
+    credit(proofId, body) {
+        return this.service.credit(proofId, body ?? {});
     }
     recredit(proofId, body) {
         return this.service.recredit(proofId, body ?? {});
@@ -50471,6 +50622,23 @@ __decorate([
     __metadata("design:paramtypes", [String, Object]),
     __metadata("design:returntype", void 0)
 ], PaymentUncreditController.prototype, "uncredit", null);
+__decorate([
+    (0, common_1.Post)(':proofId/credit'),
+    (0, common_1.HttpCode)(200),
+    (0, swagger_1.ApiOperation)({
+        summary: 'Credit ONE held payment screenshot by hand (owner 2026-12-26): proof served fields + handCredit journal, stats2 day marker, ' +
+            'Postgres payment_event (source screenshot) + daily counters, the persona\'s userData credit. tg-aut then treats the screenshot as credited. ' +
+            'Money only: no message, no call. Idempotent (changed:false). 409 already_credited | credit_in_progress | fake_marked | blocked | no_user_row | ' +
+            'fake_verdict | not_held | amount_missing | over_limit | amount_too_small | proof_too_old; 502 {failedAt} (press Credit again to finish)',
+    }),
+    (0, swagger_1.ApiParam)({ name: 'proofId', description: '<clientId>-<chatId>-<telegramMsgId>' }),
+    (0, swagger_1.ApiBody)({ schema: { type: 'object', properties: { by: { type: 'string', description: "default 'tg-chats'" } } } }),
+    __param(0, (0, common_1.Param)('proofId')),
+    __param(1, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String, Object]),
+    __metadata("design:returntype", void 0)
+], PaymentUncreditController.prototype, "credit", null);
 __decorate([
     (0, common_1.Post)(':proofId/recredit'),
     (0, common_1.HttpCode)(200),
@@ -50571,6 +50739,7 @@ const payment_proofs_service_1 = __webpack_require__(/*! ../payment-proofs/payme
 const payment_proofs_classify_1 = __webpack_require__(/*! ../payment-proofs/payment-proofs.classify */ "./src/components/payment-proofs/payment-proofs.classify.ts");
 const payment_proof_schema_1 = __webpack_require__(/*! ../payment-proofs/schemas/payment-proof.schema */ "./src/components/payment-proofs/schemas/payment-proof.schema.ts");
 const uncredit_plan_1 = __webpack_require__(/*! ./uncredit.plan */ "./src/components/payment-uncredit/uncredit.plan.ts");
+const hand_credit_plan_1 = __webpack_require__(/*! ./hand-credit.plan */ "./src/components/payment-uncredit/hand-credit.plan.ts");
 exports.UNCREDIT_REASONS = ['resent', 'fake', 'duplicate', 'other'];
 const DEFAULT_BY = 'tg-chats';
 const MAX_BY = 60;
@@ -50601,6 +50770,10 @@ class StepError extends Error {
         this.step = step;
     }
 }
+function creditPublic(j) {
+    return { at: j.at, by: j.by, amount: j.amount };
+}
+const isDuplicateKey = (e) => e?.code === 11000;
 let PaymentUncreditService = PaymentUncreditService_1 = class PaymentUncreditService {
     constructor(proofModel, userDataModel, pg, paymentProofs) {
         this.proofModel = proofModel;
@@ -50653,7 +50826,7 @@ let PaymentUncreditService = PaymentUncreditService_1 = class PaymentUncreditSer
             this.logger.warn(`payment-uncredit kind=refused reason=proof_too_old action=${action} proof=${masked} age_h=${Math.floor(ageMs / 3_600_000)}`);
             throw new common_1.ConflictException({
                 code: 'proof_too_old',
-                message: `this payment proof is older than 6 days and expires at 7 days: ${action === 'uncredit' ? 'Uncredit' : 'Recredit'} refused; fix it by hand`,
+                message: `this payment proof is older than 6 days and expires at 7 days: ${action.charAt(0).toUpperCase()}${action.slice(1)} refused; fix it by hand`,
             });
         }
     }
@@ -50860,6 +51033,140 @@ let PaymentUncreditService = PaymentUncreditService_1 = class PaymentUncreditSer
             { label: 'userData', value: `${userData.status}${userData.skipped.length ? `, kept ${userData.skipped.join(', ')}` : ''}` },
         ]);
         return { proofId, changed: true, postgres, stats2, userData };
+    }
+    async credit(rawProofId, body = {}, nowMs = Date.now()) {
+        const by = clean(body.by, MAX_BY) || DEFAULT_BY;
+        const proof = await this.proofOrThrow(rawProofId);
+        this.refuseIfTooOld(proof, 'credit', nowMs);
+        const proofId = (0, payment_proofs_classify_1.proofIdOf)(proof);
+        const masked = `${proof.clientId}-****${String(proof.chatId).slice(-4)}-${proof.telegramMsgId}`;
+        const refuse = (code, message) => {
+            this.logger.warn(`payment-credit kind=refused reason=${code} proof=${masked}`);
+            throw new common_1.ConflictException({ code, message });
+        };
+        if (this.isWebChatId(proof.chatId))
+            throw new common_1.BadRequestException('web chat payments are credited in the web chat tools, not here');
+        const held = proof.handCredit;
+        if (held?.state === 'done')
+            return { proofId, changed: false, credited: creditPublic(held) };
+        if (held?.state === 'pending' && nowMs - new Date(held.at).getTime() < exports.PENDING_STALE_MS) {
+            refuse('credit_in_progress', 'another Credit of this payment is running');
+        }
+        if (!held && (proof.servedAt || isCredited(proof) || proof.uncredited)) {
+            refuse('already_credited', 'this payment was already credited (Uncredit / Recredit it instead)');
+        }
+        if (!held) {
+            const why = (0, hand_credit_plan_1.creditRefusal)(proof);
+            if (why)
+                refuse(why.code, why.message);
+        }
+        if (!this.pg.isEnabled())
+            throw new common_1.ServiceUnavailableException('analytics Postgres is not configured (ANALYTICS_DB_URL)');
+        if (await this.chatMarked(proof.chatId))
+            refuse('fake_marked', 'the chat is marked fake: no payment of it counts');
+        const user = await this.users.findOne({ chatId: proof.chatId, profile: proof.profile }, { projection: { canReply: 1 } });
+        if (!user)
+            refuse('no_user_row', "the persona has no conversation row for this user: nothing to credit");
+        if (user.canReply === 0)
+            refuse('blocked', 'the user is blocked: unblock first');
+        if (!held) {
+            const fake = await this.pgCall('SELECT EXISTS (SELECT 1 FROM payment_event x WHERE x.chat_id = $1 AND x.is_fake) AS fake', [proof.chatId]);
+            if (!fake.row)
+                throw new common_1.ServiceUnavailableException(`analytics Postgres: ${fake.error ?? 'no row'}`);
+            if (fake.row.fake)
+                refuse('fake_marked', 'the chat is marked fake in Postgres: no payment of it counts');
+        }
+        let journal;
+        if (held) {
+            journal = { ...held, state: 'pending', at: new Date(nowMs) };
+            await this.setJournal(proof._id, { 'handCredit.state': 'pending', 'handCredit.at': journal.at });
+        }
+        else {
+            const A = (0, hand_credit_plan_1.creditAmountOf)(proof);
+            journal = { state: 'pending', at: new Date(nowMs), by, amount: A, key: (0, hand_credit_plan_1.creditKeyOf)(proof.telegramMsgId, { clientId: proof.clientId, mobile: proof.mobile }) };
+            const txn = await this.proofs.findOne({ _id: proof._id }, { projection: { 'ocr.txnId': 1 } });
+            const refs = (0, hand_credit_plan_1.servedRefsOf)({ utr: proof.utr, txnId: txn?.ocr?.txnId });
+            let claimed = false;
+            try {
+                const r = await this.proofs.updateOne({ _id: proof._id, servedAt: { $exists: false }, uncredited: { $exists: false }, handCredit: { $exists: false } }, [{ $set: {
+                            servedAt: journal.at, servedService: 'other', servedUtr: '$utr', servedSha: '$imageSha256',
+                            creditAmount: { $literal: A }, ...(refs.length ? { servedRefs: { $literal: refs } } : {}),
+                            handCredit: { $literal: journal },
+                        } }]);
+                claimed = r.modifiedCount > 0;
+            }
+            catch (e) {
+                if (isDuplicateKey(e))
+                    refuse('already_credited', 'another screenshot with this file or UTR was already credited');
+                throw e;
+            }
+            if (!claimed) {
+                const now = await this.proofs.findOne({ _id: proof._id }, { projection: { servedAt: 1, handCredit: 1 } });
+                refuse(now?.handCredit ? 'credit_in_progress' : 'already_credited', now?.handCredit ? 'another Credit of this payment is running' : 'the bot credited this payment a moment ago');
+            }
+        }
+        const servedAt = await this.proofs.findOne({ _id: proof._id }, { projection: { servedAt: 1 } });
+        const servedMs = servedAt?.servedAt ? new Date(servedAt.servedAt).getTime() : nowMs;
+        const A = journal.amount;
+        let failedAt = null;
+        let failure = '';
+        try {
+            if (!journal.stats2) {
+                const day = (0, hand_credit_plan_1.istDayKey)(servedMs);
+                const pre = await this.stats2.findOneAndUpdate({ chatId: proof.chatId, profile: proof.profile, client: proof.clientId }, (0, hand_credit_plan_1.dailyPaidPipeline)(day, A), { upsert: false, returnDocument: 'before', projection: { dailyPaidCountedAt: 1, dailyRevenueCounted: 1 } }).catch((e) => { throw new StepError('stats2', e.message); });
+                journal.stats2 = { day, payer: !pre || pre.dailyPaidCountedAt !== day, found: !!pre };
+                await this.setJournal(proof._id, { 'handCredit.stats2': journal.stats2 });
+            }
+            if (!journal.pg) {
+                const pg = await this.pgCall(hand_credit_plan_1.HAND_CREDIT_SQL, [
+                    proof.chatId, proof.clientId, proof.profile, A, String(proof.mobile ?? '').trim() || null, proofId,
+                    new Date(servedMs).toISOString(), journal.stats2.payer ? 1 : 0,
+                ]);
+                if (!pg.row)
+                    throw new StepError('postgres', pg.error ?? 'no row');
+                if (pg.row.status === 'fake_marked')
+                    throw new StepError('postgres', 'the chat was marked fake in Postgres during the credit');
+                journal.pg = { status: pg.row.status, paymentId: pg.row.payment_id, day: pg.row.day };
+                this.logger.warn(`[payment-credit] ${pg.row.status} client ${proof.clientId} chat ****${String(proof.chatId).slice(-4)} msg ${proof.telegramMsgId} ₹${A} payment ${pg.row.payment_id ?? '-'} payer=${journal.stats2.payer}`);
+                await this.setJournal(proof._id, { 'handCredit.pg': journal.pg });
+            }
+            if (!journal.userData) {
+                const before = await this.users.findOneAndUpdate({ chatId: proof.chatId, profile: proof.profile }, (0, hand_credit_plan_1.creditPipeline)(journal.key, A, servedMs), { upsert: false, returnDocument: 'before', projection: { creditKeys: 1 } }).catch((e) => { throw new StepError('userData', e.message); });
+                if (!before)
+                    throw new StepError('userData', 'no userData row for this persona');
+                const seen = Array.isArray(before.creditKeys) && before.creditKeys.includes(journal.key);
+                journal.userData = { status: seen ? 'duplicate' : 'applied' };
+                await this.setJournal(proof._id, { 'handCredit.userData': journal.userData });
+            }
+            const done = await this.proofs.updateOne({ _id: proof._id, 'handCredit.state': 'pending' }, { $set: { 'handCredit.state': 'done' } }).catch((e) => { throw new StepError('proof', e.message); });
+            if (!done.matchedCount)
+                throw new StepError('proof', 'journal changed during the credit');
+            journal.state = 'done';
+        }
+        catch (err) {
+            if (!(err instanceof StepError))
+                throw err;
+            failedAt = err.step;
+            failure = err.message;
+        }
+        await this.cacheChanged(proof.chatId);
+        if (failedAt) {
+            this.logger.error(`credit ${proofId}: ${failedAt} failed: ${failure}`);
+            await this.setJournal(proof._id, { 'handCredit.state': 'failed' }).catch(() => undefined);
+            this.notify('error', `Credit FAILED at ${failedAt} (press Credit again to finish)`, proof, by, [{ label: 'Error', value: failure }]);
+            throw new common_1.HttpException({ code: 'step_failed', message: `Credit failed at ${failedAt}: ${failure}; press Credit again to finish`, failedAt, compensated: false, proofId }, common_1.HttpStatus.BAD_GATEWAY);
+        }
+        const answer = {
+            postgres: { status: journal.pg?.status ?? null, paymentId: journal.pg?.paymentId ?? null, day: journal.pg?.day ?? null, payer: !!journal.stats2?.payer },
+            stats2: journal.stats2?.found ? 'marked' : 'missing',
+            userData: journal.userData?.status ?? null,
+        };
+        this.logger.warn(`credit ${proofId} by ${by} ₹${A}: ${JSON.stringify(answer)}`);
+        this.notify('info', `Payment credited by hand (₹${A})`, proof, by, [
+            { label: 'Postgres', value: `${answer.postgres.status}${answer.postgres.payer ? ', payer counted' : ''}` },
+            { label: 'userData', value: String(answer.userData) },
+        ]);
+        return { proofId, changed: true, credited: creditPublic(journal), ...answer };
     }
     answerOf(j) {
         const pg = j.undo.pg;
