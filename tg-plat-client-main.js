@@ -55233,6 +55233,8 @@ __webpack_require__.r(__webpack_exports__);
  * parked old main sends each persona payer it has a chat with (adapter.paidChats order) one message with the new main's
  * handle, through the reply's gates, claim and sender. A notice must never delay or cost a reply: it uses no reply cap,
  * never moves the next pass, and stops while time is left. One attempt per person per switch; never first contact.
+ * Audience (owner 2026-12-26): exactly the payers with a personal chat in this account's loaded dialogs, filtered once
+ * before the loop. A user known only from a group or an entity cache is not a chat. Dialogs not loaded: nobody.
  */
 async function sendSwapNotices(ctx, helpers) {
     try {
@@ -55253,8 +55255,16 @@ async function noticeLoop(ctx, { claimAndSend, guarded, io, rpc }) {
         return null;
     const chats = deps.stores.chats;
     const paid = await io(ctx, deps.adapter.paidChats(ep, deps.now()), 'paidChats');
-    const decided = paid.length > 0 ? await io(ctx, chats.findDecisions(ep._id, paid), 'findDecisions') : new Map();
-    const todo = paid.filter((id) => !decided.has(id));
+    const personal = ctx.dialogs.personalChatIds();
+    if (!personal) {
+        // Dialogs not loaded: nobody can be checked, so nobody is sent and the audience stays open for the next pass.
+        deps.logger.warn(`[parked] swap notices app=${ep.app} ep=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_3__.episodeHash)(ep._id)} payers=${paid.length}: dialogs not loaded, none sent`);
+        result.notices = { payers: paid.length, audience: 0, sent: 0, failed: 0, left: 0 };
+        return null;
+    }
+    const withChat = paid.filter((id) => personal.has(String(id))); // keeps the order: owed first, then latest payment
+    const decided = withChat.length > 0 ? await io(ctx, chats.findDecisions(ep._id, withChat), 'findDecisions') : new Map();
+    const todo = withChat.filter((id) => !decided.has(id));
     const n = { sent: 0, failed: 0, notInDialogs: 0 };
     const tried = new Set(); // one attempt per person in this run, payer or active writer
     let end = null;
@@ -55327,8 +55337,8 @@ async function noticeLoop(ctx, { claimAndSend, guarded, io, rpc }) {
     }
     if (i >= todo.length && !end && inRow < _constants__WEBPACK_IMPORTED_MODULE_0__.NOTICE_REFUSALS_MAX)
         result.noticesDone = true;
-    result.notices = { audience: paid.length, sent: n.sent, failed: n.failed, left: todo.length - i };
-    deps.logger.info(`[parked] swap notices app=${ep.app} ep=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_3__.episodeHash)(ep._id)} audience=${paid.length} before=${paid.length - todo.length} sent=${n.sent} failed=${n.failed} notInDialogs=${n.notInDialogs} left=${todo.length - i}${result.noticesDone ? ' done' : ''}`);
+    result.notices = { payers: paid.length, audience: withChat.length, sent: n.sent, failed: n.failed, left: todo.length - i };
+    deps.logger.info(`[parked] swap notices app=${ep.app} ep=${(0,_metrics_pass_log__WEBPACK_IMPORTED_MODULE_3__.episodeHash)(ep._id)} payers=${paid.length} withChat=${withChat.length} before=${withChat.length - todo.length} sent=${n.sent} failed=${n.failed} refusedPeerFlood=${refused} notInDialogs=${n.notInDialogs} left=${todo.length - i}${result.noticesDone ? ' done' : ''}`);
     return end;
 }
 
@@ -67233,8 +67243,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "8ff9e534a4d0358c24d2d085c9a4c670aa7fc382" : 0;
-    const builtAt =  true ? "2026-12-26T04:36:37.093Z" : 0;
+    const sha =  true ? "6332be71f3a90128bc16bd05431289f5d5284e99" : 0;
+    const builtAt =  true ? "2026-12-26T05:18:33.068Z" : 0;
     return { sha, builtAt };
 }
 
@@ -99278,6 +99288,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   notifyDigest: () => (/* binding */ notifyDigest),
 /* harmony export */   parkedAccountsStatus: () => (/* binding */ parkedAccountsStatus),
 /* harmony export */   parkedPassDeps: () => (/* binding */ parkedPassDeps),
+/* harmony export */   personalChatIdsOf: () => (/* binding */ personalChatIdsOf),
 /* harmony export */   startParkedAccounts: () => (/* binding */ startParkedAccounts),
 /* harmony export */   stopParkedAccounts: () => (/* binding */ stopParkedAccounts),
 /* harmony export */   tgAutAdapterDeps: () => (/* binding */ tgAutAdapterDeps),
@@ -99405,6 +99416,7 @@ function dialogPort(client, mobile) {
     const manager = _tg_dialogs__WEBPACK_IMPORTED_MODULE_4__.DialogManager.getOrCreate(client, { instanceId: `parked:${mobile}`, instanceName: `parked:${mobile}` });
     return {
         initialize: (limit) => manager.initialize(limit),
+        personalChatIds: () => personalChatIdsOf(manager),
         unreadPersonal: () => manager.getUnreadDialogsByType(_tg_dialogs__WEBPACK_IMPORTED_MODULE_4__.DialogType.PERSONAL).map((d) => ({
             id: d.id,
             title: d.title,
@@ -99416,6 +99428,12 @@ function dialogPort(client, mobile) {
         markAsRead: (id) => manager.markAsRead(id),
         cleanup: () => manager.cleanup(),
     };
+}
+/** Personal chats of the loaded dialogs; null while not loaded. Minimal dialogs made by getDialog are not listed. */
+function personalChatIdsOf(manager) {
+    if (!manager.isReady())
+        return null;
+    return new Set(manager.getDialogsByType(_tg_dialogs__WEBPACK_IMPORTED_MODULE_4__.DialogType.PERSONAL).map((d) => String(d.id)));
 }
 async function notify(notification, category, context) {
     try {
@@ -138670,8 +138688,9 @@ __webpack_require__.r(__webpack_exports__);
  * live lease) sends the parked swap notice to the same audience in the same order for at most SWAP_NOTICE_WINDOW_MS,
  * through the parked loop (@tg/parked sendSwapNoticesBeforeRestart) and its parkedChats records under the episode id
  * CMS opens, so the parked responder later sends only to the people left. Then the existing live-show wait, then the
- * restart. Any other /exit, a failed row read or nobody left: restart at once. Flood, auth, session or a lost lease:
- * restart at once. Inbound replies, payments and calls go on; jobs, promotions and setupClient stop (stopWork).
+ * restart. The audience is the payers with a personal chat in a fresh load of the newest 300 dialogs (a separate
+ * throwaway DialogManager, never the live one: it drops chats idle for a day). Any other /exit, a failed row read,
+ * dialogs not loaded or nobody left: restart at once. Flood, auth, session or a lost lease: restart at once. Inbound replies, payments and calls go on; jobs, promotions and setupClient stop (stopWork).
  */
 const SWAP_NOTICE_WINDOW_MS = 5 * 60000;
 /** Active writers: wrote this long before the /exit, or during the window (owner 2026-12-25), paid or not. */
@@ -138738,9 +138757,11 @@ async function swapNoticesBeforeRestart(d) {
         const limited = (await (0,_tg_parked__WEBPACK_IMPORTED_MODULE_3__.storeCall)(deps, adapter.accountFacts(own, ep), "accountFacts")).limited;
         logger.info(`[swap-notice] start client=${d.clientId} old=${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(own)} new=${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(row.mobile)}: notices for at most ${SWAP_NOTICE_WINDOW_MS / 60000} min, then restart`);
         result.r = (0,_tg_parked__WEBPACK_IMPORTED_MODULE_3__.newResult)(ep, 0);
+        // A separate instance (`parked:<mobile>`, no permanent-failure callback): its load failure ends only the window.
         const port = deps.dialogs(client, own);
         dialogs = port;
-        // A writer newer than the loaded dialogs: the live session already knows the user (no RPC).
+        // An active writer the dialogs have not caught yet: the live session already knows the user (no RPC). Payers
+        // reach this only when their personal chat is in the dialogs (swap-notice.ts filters them first).
         const getEntity = async (id) => (await port.getEntity(id)) ?? client.getInputEntity(id).catch(() => undefined);
         const end = await (0,_tg_parked__WEBPACK_IMPORTED_MODULE_3__.sendSwapNoticesBeforeRestart)(deps, {
             ep, client, dialogs: { ...port, getEntity }, fence: 0, deadlineAt, caps: (0,_tg_parked__WEBPACK_IMPORTED_MODULE_3__.parkedCaps)(limited), limited, sentToday: 0, result: result.r,
@@ -138758,7 +138779,7 @@ async function swapNoticesBeforeRestart(d) {
         }
         catch { /* best effort */ }
         const n = result.r?.notices;
-        logger.info(`[swap-notice] summary client=${d.clientId} audience=${n?.audience ?? 0} sent=${n?.sent ?? 0} failed=${n?.failed ?? 0} left=${n?.left ?? 0} seconds=${Math.round((d.now() - startedAt) / 1000)} ended=${ended}`);
+        logger.info(`[swap-notice] summary client=${d.clientId} payers=${n?.payers ?? 0} withChat=${n?.audience ?? 0} sent=${n?.sent ?? 0} failed=${n?.failed ?? 0} left=${n?.left ?? 0} seconds=${Math.round((d.now() - startedAt) / 1000)} ended=${ended}`);
         await d.waitForShow().catch(() => undefined);
     }
 }
