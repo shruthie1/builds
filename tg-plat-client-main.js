@@ -67346,8 +67346,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "6aed80e70c386b2ca8615feb561c11b9412fe0d6" : 0;
-    const builtAt =  true ? "2026-12-26T09:11:40.441Z" : 0;
+    const sha =  true ? "305148852f43c1fb922d4487da461bed192c8277" : 0;
+    const builtAt =  true ? "2026-12-26T11:42:08.038Z" : 0;
     return { sha, builtAt };
 }
 
@@ -77525,14 +77525,20 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _calls_call_me__WEBPACK_IMPORTED_MODULE_38__ = __webpack_require__(/*! ../../calls/call-me */ "./src/calls/call-me.ts");
 /* harmony import */ var _calls_call_pause__WEBPACK_IMPORTED_MODULE_39__ = __webpack_require__(/*! ../../calls/call-pause */ "./src/calls/call-pause.ts");
 /* harmony import */ var _pattern_handlers_regex_callRequestRegex__WEBPACK_IMPORTED_MODULE_40__ = __webpack_require__(/*! ../../pattern-handlers/regex/callRequestRegex */ "./src/pattern-handlers/regex/callRequestRegex.ts");
-/* harmony import */ var _calls_inhouse_video_policy__WEBPACK_IMPORTED_MODULE_41__ = __webpack_require__(/*! ../../calls/inhouse/video-policy */ "./src/calls/inhouse/video-policy.ts");
-/* harmony import */ var _payments_ladder__WEBPACK_IMPORTED_MODULE_42__ = __webpack_require__(/*! ../../payments/ladder */ "./src/payments/ladder.ts");
-/* harmony import */ var _tp_messages__WEBPACK_IMPORTED_MODULE_43__ = __webpack_require__(/*! ../tp-messages */ "./src/conversation/tp-messages.ts");
-/* harmony import */ var _payments_open_ask__WEBPACK_IMPORTED_MODULE_44__ = __webpack_require__(/*! ../../payments/open-ask */ "./src/payments/open-ask.ts");
+/* harmony import */ var _pattern_handlers_regex_contentRequestRegex__WEBPACK_IMPORTED_MODULE_41__ = __webpack_require__(/*! ../../pattern-handlers/regex/contentRequestRegex */ "./src/pattern-handlers/regex/contentRequestRegex.ts");
+/* harmony import */ var _pattern_handlers_common_pattern_helpers__WEBPACK_IMPORTED_MODULE_42__ = __webpack_require__(/*! ../../pattern-handlers/common/pattern-helpers */ "./src/pattern-handlers/common/pattern-helpers.ts");
+/* harmony import */ var _respond_to_msgs__WEBPACK_IMPORTED_MODULE_43__ = __webpack_require__(/*! ../respond-to-msgs */ "./src/conversation/respond-to-msgs.ts");
+/* harmony import */ var _calls_inhouse_video_policy__WEBPACK_IMPORTED_MODULE_44__ = __webpack_require__(/*! ../../calls/inhouse/video-policy */ "./src/calls/inhouse/video-policy.ts");
+/* harmony import */ var _payments_ladder__WEBPACK_IMPORTED_MODULE_45__ = __webpack_require__(/*! ../../payments/ladder */ "./src/payments/ladder.ts");
+/* harmony import */ var _tp_messages__WEBPACK_IMPORTED_MODULE_46__ = __webpack_require__(/*! ../tp-messages */ "./src/conversation/tp-messages.ts");
+/* harmony import */ var _payments_open_ask__WEBPACK_IMPORTED_MODULE_47__ = __webpack_require__(/*! ../../payments/open-ask */ "./src/payments/open-ask.ts");
 /**
  * Existing User Handler
  * Handles messages from existing users
  */
+
+
+
 
 
 
@@ -77583,7 +77589,7 @@ const OUTBOUND_INTENT = 'payment';
 const sendMessageWithTimeout = (client, entity, params, options = {}) => (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_21__.sendMessageWithTimeout)(client, entity, params, { intent: OUTBOUND_INTENT, ...options });
 /** Is a payment request (fake warning / details-page ask) open for this chat? Fails to false (payments/open-ask). */
 function hasOpenPaymentRequest(chatId, kind) {
-    return (0,_payments_open_ask__WEBPACK_IMPORTED_MODULE_44__.hasOpenPaymentAsk)(_data_user_data_crud__WEBPACK_IMPORTED_MODULE_0__.UserDataDtoCrud.getInstance(), chatId, kind);
+    return (0,_payments_open_ask__WEBPACK_IMPORTED_MODULE_47__.hasOpenPaymentAsk)(_data_user_data_crud__WEBPACK_IMPORTED_MODULE_0__.UserDataDtoCrud.getInstance(), chatId, kind);
 }
 const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_29__.Logger("tg-aut:existing-user-handler");
 // Track the last processed photo's album groupedId per chat (bounded) so a 2-photo payment album
@@ -77705,7 +77711,7 @@ async function handleExistingUserMessage(event, userDetails, text, broadcastName
         }
         // A paid balance closes the warning for every reader (reply queue, pitches, this gate): a payer is never muted.
         // Credits outside the gate do not clear it themselves (owner's manual CMS credit = $inc payAmount only).
-        if ((0,_payments_payment_chat_guard__WEBPACK_IMPORTED_MODULE_9__.fraudWarningOpen)(chatId) && (0,_payments_ladder__WEBPACK_IMPORTED_MODULE_42__.hasPendingPaidService)(userDetails)) {
+        if ((0,_payments_payment_chat_guard__WEBPACK_IMPORTED_MODULE_9__.fraudWarningOpen)(chatId) && (0,_payments_ladder__WEBPACK_IMPORTED_MODULE_45__.hasPendingPaidService)(userDetails)) {
             (0,_payments_payment_chat_guard__WEBPACK_IMPORTED_MODULE_9__.clearFraudWarning)(chatId);
             logger.log(`[fraud] ${chatId}: fake-payment warning closed: paid service pending (balance ${userDetails.payAmount})`);
         }
@@ -77730,6 +77736,21 @@ async function handleExistingUserMessage(event, userDetails, text, broadcastName
         // "Paid" / "already paid" while a details-page ask is open: answer the claim (the page is still missing).
         if (await handlePaymentClaimWhileAsked.call(this, event, text, chatId)) {
             (0,_inbound_decision__WEBPACK_IMPORTED_MODULE_35__.markInbound)(event, "handled", "payment-claim-ask-open");
+            await updateUserStats(db, chatId, senderJson.firstName, userDetails);
+            return;
+        }
+        // The links or the QR fail, or he asks for the UPI id ("no links pls give number"): the UPI id alone (easy to copy)
+        // and one line, not the links again. Not for a payer whose paid show is still owed, also inside the post-call wait
+        // (his "link" is the call link; the normal replies answer about his show). Only for a sender the normal replies
+        // answer (normalRepliesOpen): a limited user or a bot gets nothing here either.
+        if (normalRepliesOpen(userDetails, broadcastName) &&
+            !(0,_payments_ladder__WEBPACK_IMPORTED_MODULE_45__.hasPendingPaidService)(userDetails) &&
+            ((0,_pattern_handlers_common_pattern_helpers__WEBPACK_IMPORTED_MODULE_42__.payLinkOrQrFails)(text) || (0,_pattern_handlers_common_pattern_helpers__WEBPACK_IMPORTED_MODULE_42__.asksForUpiId)(text)) &&
+            // "QR not working so I paid by UPI, check" is a payment claim: respond-to-msgs gives the claim reply.
+            !(0,_respond_to_msgs__WEBPACK_IMPORTED_MODULE_43__.paidAfterLinkFailure)(text)) {
+            await sendMessageWithTimeout(event.client, chatId, { message: _messages_standard_messages__WEBPACK_IMPORTED_MODULE_25__.upiID() });
+            await sendMessageWithTimeout(event.client, chatId, { message: _messages_standard_messages__WEBPACK_IMPORTED_MODULE_25__.upiPayLine });
+            (0,_inbound_decision__WEBPACK_IMPORTED_MODULE_35__.markInbound)(event, "handled", "upi-id");
             await updateUserStats(db, chatId, senderJson.firstName, userDetails);
             return;
         }
@@ -77870,7 +77891,7 @@ async function handleCheatResponse(event, userDetails, chatId) {
         }, `ExistingUserHandler.cheatResponseNotification.${chatId}`);
     }
     // The ladder's cheat escalation (tp-messages escalateCheat: block, complaint call, call link or grace demo).
-    userDetails = await (0,_tp_messages__WEBPACK_IMPORTED_MODULE_43__.escalateCheat)(chatId, userDetails, event.message.id, _calls_call_initiation__WEBPACK_IMPORTED_MODULE_30__.initiateCall, () => (0,_calls_call_me__WEBPACK_IMPORTED_MODULE_38__.offerCallOrLink)(userDetails.chatId.toString(), () => {
+    userDetails = await (0,_tp_messages__WEBPACK_IMPORTED_MODULE_46__.escalateCheat)(chatId, userDetails, event.message.id, _calls_call_initiation__WEBPACK_IMPORTED_MODULE_30__.initiateCall, () => (0,_calls_call_me__WEBPACK_IMPORTED_MODULE_38__.offerCallOrLink)(userDetails.chatId.toString(), () => {
         const params = { message: `Telegram Call is not Connecting Baby!!\n\nYou can Call me here👇👇\nhttps://zomCall.netlify.app/${process.env.clientId}/${userDetails.chatId.toString()}\n\nCall me now!!` };
         return (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_21__.floodSafe)(() => event.message.respond(params), { chatId: userDetails.chatId.toString(), label: 'existingUser.cheatCallLink', kind: 'link', intent: 'call', record: eventRecord(event, userDetails, params) });
     }, (text) => {
@@ -77935,7 +77956,7 @@ async function handlePaymentClaimWhileAsked(event, text, chatId) {
 async function handlePleaseRequests(event, userDetails, text, chatId) {
     // A call ask with a plea in it ("call plz") inside the post-call wait from a payer owed a show is not counted here in
     // silence: respond-to-msgs answers it (the owed-call answer, same condition; shruthi1 587721161, 2026-10-24).
-    const owedCallAsk = (0,_pattern_handlers_regex_callRequestRegex__WEBPACK_IMPORTED_MODULE_40__.isCallRequest)(text) && (0,_payments_ladder__WEBPACK_IMPORTED_MODULE_42__.hasPendingPaidService)(userDetails) && !(0,_payments_service_eligibility__WEBPACK_IMPORTED_MODULE_4__.canProceedWithService)(userDetails);
+    const owedCallAsk = (0,_pattern_handlers_regex_callRequestRegex__WEBPACK_IMPORTED_MODULE_40__.isOwedCallAsk)(text) && (0,_payments_ladder__WEBPACK_IMPORTED_MODULE_45__.hasPendingPaidService)(userDetails) && !(0,_payments_service_eligibility__WEBPACK_IMPORTED_MODULE_4__.canProceedWithService)(userDetails);
     if (userDetails.payAmount < 10 || !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_14__.contains)(text, ["respond", "plz", "reply", "please", "pls", "paid", "already", "answer"]) || owedCallAsk) {
         return false;
     }
@@ -77957,7 +77978,7 @@ async function handlePleaseRequests(event, userDetails, text, chatId) {
         // would be lost on the next restart without this.
         _state_user_state__WEBPACK_IMPORTED_MODULE_22__.stateManager.markUserDirty(chatId);
         // The complaint call (tp-messages complaintCall): the high tier rings at once, a grace re-owes one free show once.
-        const { route } = await (0,_tp_messages__WEBPACK_IMPORTED_MODULE_43__.complaintCall)(chatId, userDetails, `Please count:${plsCount}\nPlease-initiated Call:`, _calls_call_initiation__WEBPACK_IMPORTED_MODULE_30__.initiateCall, { ringAtOnce: true });
+        const { route } = await (0,_tp_messages__WEBPACK_IMPORTED_MODULE_46__.complaintCall)(chatId, userDetails, `Please count:${plsCount}\nPlease-initiated Call:`, _calls_call_initiation__WEBPACK_IMPORTED_MODULE_30__.initiateCall, { ringAtOnce: true });
         if (route === 'high')
             userChatState.pleaseRequestCount = 0;
     }
@@ -77966,6 +77987,9 @@ async function handlePleaseRequests(event, userDetails, text, chatId) {
             userChatState.pleaseRequestCount = plsCount - 1;
             _state_user_state__WEBPACK_IMPORTED_MODULE_22__.stateManager.markUserDirty(chatId);
             logger.debug(`[EDGE CASE] Reducing please count - chatId: ${chatId}, newCount: ${userChatState.pleaseRequestCount}`);
+            // "please more pics" is a pic ask: counted as before, then the pic reply answers it (as "send pic").
+            if ((0,_pattern_handlers_regex_contentRequestRegex__WEBPACK_IMPORTED_MODULE_41__.getContentRequestType)(text))
+                return false;
         }
         else {
             _state_user_state__WEBPACK_IMPORTED_MODULE_22__.stateManager.incrementPleaseRequestCount(chatId);
@@ -77980,6 +78004,15 @@ async function handlePleaseRequests(event, userDetails, text, chatId) {
 async function handlePaymentMessages(event, userDetails, text, broadcastName, chatId) {
     // Handle old QR requests
     if ((0,_payments_service_eligibility__WEBPACK_IMPORTED_MODULE_4__.canProceedWithService)(userDetails)) {
+        return false;
+    }
+    // "QR not working" / "your UPI id" from a payer still owed a show (inside the post-call wait): no QR, no links, no
+    // pay help. respond-to-msgs answers about his show (the owed-call answer).
+    if ((0,_payments_ladder__WEBPACK_IMPORTED_MODULE_45__.hasPendingPaidService)(userDetails) && ((0,_pattern_handlers_common_pattern_helpers__WEBPACK_IMPORTED_MODULE_42__.payLinkOrQrFails)(text) || (0,_pattern_handlers_common_pattern_helpers__WEBPACK_IMPORTED_MODULE_42__.asksForUpiId)(text))) {
+        return false;
+    }
+    // "QR not working so I paid by UPI, check": a payment claim, never pay help or the QR (respond-to-msgs answers it).
+    if ((0,_respond_to_msgs__WEBPACK_IMPORTED_MODULE_43__.paidAfterLinkFailure)(text)) {
         return false;
     }
     if (userDetails.payAmount > 10 && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_14__.contains)(text, ["same", "old", "prev"]) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_14__.contains)(text, ["qr", "paytm", "link", "phonepe", "scanner"])) {
@@ -78033,12 +78066,12 @@ async function handlePaymentMessages(event, userDetails, text, broadcastName, ch
     }
     // Handle blank screen issues: only a payer who had a show/call in the last 10 min (owner 2026-10-27). Never-called
     // users and older calls fall through to normal handling ("wear white bra" after a show is not a screen problem).
-    if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_14__.contains)(text, ["blank", "black", "dark", "white"]) && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_14__.contains)(text, ["pussy"]) && (0,_payments_ladder__WEBPACK_IMPORTED_MODULE_42__.blankScreenReOweDue)(userDetails, Date.now())) {
+    if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_14__.contains)(text, ["blank", "black", "dark", "white"]) && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_14__.contains)(text, ["pussy"]) && (0,_payments_ladder__WEBPACK_IMPORTED_MODULE_45__.blankScreenReOweDue)(userDetails, Date.now())) {
         logger.warn(`[EDGE CASE] Blank screen issue reported - chatId: ${chatId}, payAmount: ${userDetails.payAmount}, callTime: ${userDetails.callTime}`);
         await sendMessageWithTimeout(event.client, chatId, {
             message: `Please open in another mobile or **Chrome** browser!!\n\nCopy paste the link!!`,
         });
-        const reOwed = (0,_payments_ladder__WEBPACK_IMPORTED_MODULE_42__.reOweOneShow)(userDetails);
+        const reOwed = (0,_payments_ladder__WEBPACK_IMPORTED_MODULE_45__.reOweOneShow)(userDetails);
         if (reOwed) {
             logger.debug(`[EDGE CASE] Re-owing ${JSON.stringify(reOwed)} due to blank screen - chatId: ${chatId}, payAmount: ${userDetails.payAmount}`);
             userDetails = await _data_user_data_crud__WEBPACK_IMPORTED_MODULE_0__.UserDataDtoCrud.getInstance().update(chatId, reOwed);
@@ -78059,7 +78092,7 @@ async function handlePaymentMessages(event, userDetails, text, broadcastName, ch
     }
     // Handle payment failure messages
     if (!broadcastName.endsWith("bot") && chatId !== CONSTANTS.SPECIAL_USER_ID && !event.message.media?.className?.includes("Media") && (0,_failed_payment_text__WEBPACK_IMPORTED_MODULE_33__.isPaymentFailureMessage)(text)) {
-        if (userDetails && userDetails.paidReply && !(0,_payments_ladder__WEBPACK_IMPORTED_MODULE_42__.balanceServed)(userDetails)) {
+        if (userDetails && userDetails.paidReply && !(0,_payments_ladder__WEBPACK_IMPORTED_MODULE_45__.balanceServed)(userDetails)) {
             logger.warn(`[EDGE CASE] Payment failure message - chatId: ${chatId}, payAmount: ${userDetails.payAmount}, demoGiven: ${userDetails.demoGiven}, secondShow: ${userDetails.secondShow}`);
             await (0,_failed_message_followup__WEBPACK_IMPORTED_MODULE_32__.respToFailedMSg)(event, text, broadcastName);
             return true;
@@ -78197,16 +78230,16 @@ async function handleMediaMessage(event, userDetails, broadcastName, chatId) {
         return true;
     }
 }
+/** The normal replies answer this sender: no bot, not limited (limitTime), not blocked. */
+function normalRepliesOpen(userDetails, broadcastName) {
+    return (!userDetails ||
+        (!broadcastName.toLowerCase().endsWith("bot") && Date.now() > userDetails.limitTime && userDetails.canReply !== 0));
+}
 /**
  * Handle regular message
  */
 async function handleRegularMessage(event, userDetails, text, broadcastName, chatId) {
-    const shouldHandleEvent = !userDetails ||
-        (userDetails &&
-            !broadcastName.toLowerCase().endsWith("bot") &&
-            Date.now() > userDetails.limitTime &&
-            userDetails.canReply !== 0);
-    if (shouldHandleEvent) {
+    if (normalRepliesOpen(userDetails, broadcastName)) {
         if (event.message.text && event.message.text !== "") {
             (0,_inbound_decision__WEBPACK_IMPORTED_MODULE_35__.markInbound)(event, "deferred", "aggregating");
             await (0,_event_aggregation__WEBPACK_IMPORTED_MODULE_34__.createOrUpdateEventsMap)(event);
@@ -78235,7 +78268,7 @@ async function handleRegularMessage(event, userDetails, text, broadcastName, cha
         // Service used up (showStillServable): a ladder / ring would be refused at dial, so none is requested.
         if ((0,_payments_service_eligibility__WEBPACK_IMPORTED_MODULE_4__.canProceedWithService)(userDetails) && (0,_payments_service_eligibility__WEBPACK_IMPORTED_MODULE_4__.showStillServable)(userDetails)) {
             // Paid after their last call: an unserved upgrade skips the 2-hour wait (kavya2 2026-10-21).
-            if (!(0,_payments_ladder__WEBPACK_IMPORTED_MODULE_42__.highTierReRingHeld)(userDetails, Date.now(), (0,_calls_inhouse_video_policy__WEBPACK_IMPORTED_MODULE_41__.paidSinceLastShow)(userDetails))) {
+            if (!(0,_payments_ladder__WEBPACK_IMPORTED_MODULE_45__.highTierReRingHeld)(userDetails, Date.now(), (0,_calls_inhouse_video_policy__WEBPACK_IMPORTED_MODULE_44__.paidSinceLastShow)(userDetails))) {
                 // The chat's 'callRequestBlockedUntil' moment: one re-request per throttle window (persisted, so a restart
                 // does not let a spammer ring again at once).
                 const now = Date.now();
@@ -81423,6 +81456,43 @@ function resellOr(user, upsell, now = Date.now()) {
 
 /***/ },
 
+/***/ "./src/conversation/messages/price-card.ts"
+/*!*************************************************!*\
+  !*** ./src/conversation/messages/price-card.ts ***!
+  \*************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   demoOffer: () => (/* binding */ demoOffer),
+/* harmony export */   priceCard: () => (/* binding */ priceCard)
+/* harmony export */ });
+/* harmony import */ var _payments_ladder__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../../payments/ladder */ "./src/payments/ladder.ts");
+/* harmony import */ var _pick_one__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ./pick-one */ "./src/conversation/messages/pick-one.ts");
+/* harmony import */ var _standard_messages__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ./standard-messages */ "./src/conversation/messages/standard-messages.ts");
+/**
+ * The one builder of the video-call price card (₹150 / ₹100 / ₹350 / ₹600) in pattern replies. Owner rule: demo first,
+ * then the second show, then full. While the demo is still due (payments/ladder demoOfferDue: paid for pictures only,
+ * no demo, no call) the card becomes the ₹50 demo offer. `explicitPriceAsk`: the user asked for the full price or the
+ * list ("full show kitna"), decided by the caller from its own match: he gets the card.
+ */
+
+
+
+/** The ₹50 demo offer ("Video Call is just 50₹"). */
+function demoOffer() {
+    return (0,_pick_one__WEBPACK_IMPORTED_MODULE_1__.pickOneMsg)([_standard_messages__WEBPACK_IMPORTED_MODULE_2__.just50, _standard_messages__WEBPACK_IMPORTED_MODULE_2__.just50two]);
+}
+function priceCard(user, explicitPriceAsk, cards = _standard_messages__WEBPACK_IMPORTED_MODULE_2__.pricelistArray) {
+    if (!explicitPriceAsk && (0,_payments_ladder__WEBPACK_IMPORTED_MODULE_0__.demoOfferDue)(user))
+        return demoOffer();
+    return (0,_pick_one__WEBPACK_IMPORTED_MODULE_1__.pickOneMsg)(cards);
+}
+
+
+/***/ },
+
 /***/ "./src/conversation/messages/random-messages.ts"
 /*!******************************************************!*\
   !*** ./src/conversation/messages/random-messages.ts ***!
@@ -81734,6 +81804,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   thanksNdPay: () => (/* binding */ thanksNdPay),
 /* harmony export */   time: () => (/* binding */ time),
 /* harmony export */   upiID: () => (/* binding */ upiID),
+/* harmony export */   upiPayLine: () => (/* binding */ upiPayLine),
 /* harmony export */   wait: () => (/* binding */ wait),
 /* harmony export */   yesMsgs: () => (/* binding */ yesMsgs)
 /* harmony export */ });
@@ -81812,7 +81883,10 @@ const just50 = `**Video Call** is just 👉🏻 **𝟱𝟬₹!!**\n\nDont be a *
 const just50two = `**Video Call** is JUST **𝟱𝟬₹!!**\nI will **Show Everything** to You!!\n\nDont be a **TimePasser!! 😏**` + '\n**Just TRY ONCE Dear... ❤️**';
 const link = `\n**Pay on my Website 👇\n${process.env.link}**`;
 const dir = `OPEN 👉🏻 **${process.env.demolink}/${process.env.clientId}**`;
-const upiID = `**${_payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds.gpayid}**`;
+/** Read at send time: the ids refresh from /upi-ids after boot. */
+const upiID = () => `**${process.env.gpayId?.trim() || _payments_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds.gpayid}**`;
+/** Sent after upiID when the links or the QR fail or he asks for the UPI id (one short line). */
+const upiPayLine = `Pay to this **UPI Id** and send me the **Screenshot!!**`;
 const pricelist = `**Full Service**\n\nSex chat                     :  **𝟭𝟱𝟬₹/-**\n30 Full Nude Pics     :  **𝟮𝟬𝟬₹/-**\n7 Full Nude Videos   :  **𝟰𝟬𝟬₹/-**\nVoicecall sex             :   **𝟯𝟱𝟬₹/-**\n\n**Full Nude Video Call**  : **𝟲𝟬𝟬₹/-**  (1 hour)`;
 const pricelistArray = [
     // Variation 1: Clean bullet points
@@ -82459,10 +82533,14 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _tg_core_utils_notification_format__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! @tg/core/utils/notification-format */ "../../packages/tg-core/src/utils/notification-format.ts");
 /* harmony import */ var _messages_post_show_resell__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! ../messages/post-show-resell */ "./src/conversation/messages/post-show-resell.ts");
 /* harmony import */ var _calls_call_me__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(/*! ../../calls/call-me */ "./src/calls/call-me.ts");
-/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
-/* harmony import */ var _number_intent__WEBPACK_IMPORTED_MODULE_23__ = __webpack_require__(/*! ./number-intent */ "./src/conversation/patterns/number-intent.ts");
-/* harmony import */ var _state_chat_moments__WEBPACK_IMPORTED_MODULE_24__ = __webpack_require__(/*! ../state/chat-moments */ "./src/conversation/state/chat-moments.ts");
-/* harmony import */ var _state_upsell_quiet__WEBPACK_IMPORTED_MODULE_25__ = __webpack_require__(/*! ../state/upsell-quiet */ "./src/conversation/state/upsell-quiet.ts");
+/* harmony import */ var _messages_price_card__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(/*! ../messages/price-card */ "./src/conversation/messages/price-card.ts");
+/* harmony import */ var _pattern_handlers_common_pattern_helpers__WEBPACK_IMPORTED_MODULE_23__ = __webpack_require__(/*! ../../pattern-handlers/common/pattern-helpers */ "./src/pattern-handlers/common/pattern-helpers.ts");
+/* harmony import */ var _pattern_handlers_regex_callRequestRegex__WEBPACK_IMPORTED_MODULE_24__ = __webpack_require__(/*! ../../pattern-handlers/regex/callRequestRegex */ "./src/pattern-handlers/regex/callRequestRegex.ts");
+/* harmony import */ var _pattern_handlers_regex_contentRequestRegex__WEBPACK_IMPORTED_MODULE_25__ = __webpack_require__(/*! ../../pattern-handlers/regex/contentRequestRegex */ "./src/pattern-handlers/regex/contentRequestRegex.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_26__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _number_intent__WEBPACK_IMPORTED_MODULE_27__ = __webpack_require__(/*! ./number-intent */ "./src/conversation/patterns/number-intent.ts");
+/* harmony import */ var _state_chat_moments__WEBPACK_IMPORTED_MODULE_28__ = __webpack_require__(/*! ../state/chat-moments */ "./src/conversation/state/chat-moments.ts");
+/* harmony import */ var _state_upsell_quiet__WEBPACK_IMPORTED_MODULE_29__ = __webpack_require__(/*! ../state/upsell-quiet */ "./src/conversation/state/upsell-quiet.ts");
 /**
  * Paid User Specific Pattern Handlers
  * These patterns only apply to users who have paid (payAmount >= 25)
@@ -82494,10 +82572,14 @@ __webpack_require__.r(__webpack_exports__);
 
 
 
+
+
+
+
 /** Every user send through this helper here is a payment text (direct answers; outbound arbiter §5.1 row 6): tagged for the [OUTBOUND] log only (outbound/outbound-log.ts). */
 const OUTBOUND_INTENT = 'payment';
 const sendMessageWithTimeout = (client, entity, params, options = {}) => (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_10__.sendMessageWithTimeout)(client, entity, params, { intent: OUTBOUND_INTENT, ...options });
-const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_22__.Logger("tg-aut:paid-patterns");
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_26__.Logger("tg-aut:paid-patterns");
 /**
  * A minutes message ("remaing 6 min", "u did only 4 minutes") this soon after a delivered show is about the call that
  * just ended: answer with callOverMessages, not the duration pitch. Same 'demo' moment askToPayByEvent reads (noted
@@ -82509,15 +82591,15 @@ const POST_SHOW_MINUTES_WINDOW_MS = 30 * 60 * 1000;
  * the user asked for the price / a call, else the post-show "after sometime" line (conversation/state/upsell-quiet).
  */
 function callOverOrQuiet(chatId) {
-    const quiet = (0,_state_upsell_quiet__WEBPACK_IMPORTED_MODULE_25__.upsellQuietAnswer)(chatId);
+    const quiet = (0,_state_upsell_quiet__WEBPACK_IMPORTED_MODULE_29__.upsellQuietAnswer)(chatId);
     if (quiet === 'price')
         return (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.pricelistArray);
     if (quiet === 'soft')
-        return (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)([..._state_upsell_quiet__WEBPACK_IMPORTED_MODULE_25__.UPSELL_QUIET_REPLIES]);
+        return (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)([..._state_upsell_quiet__WEBPACK_IMPORTED_MODULE_29__.UPSELL_QUIET_REPLIES]);
     return (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(_messages_upsell_messages__WEBPACK_IMPORTED_MODULE_6__.callOverMessages);
 }
 function showDeliveredRecently(chatId) {
-    return (0,_state_chat_moments__WEBPACK_IMPORTED_MODULE_24__.msSince)(chatId, 'demo') < POST_SHOW_MINUTES_WINDOW_MS;
+    return (0,_state_chat_moments__WEBPACK_IMPORTED_MODULE_28__.msSince)(chatId, 'demo') < POST_SHOW_MINUTES_WINDOW_MS;
 }
 // Waiting for / asking where the call is: never a complaint about the last call (payment words are checked too).
 const WAITING_FOR_CALL = ['waiting', 'why no call', 'why not call', 'not coming', 'not calling', 'kab', 'where', 'nahi aaya', 'nhi aaya', 'nahi aya', 'nhi aya', 'nahi aayi', 'nhi aayi'];
@@ -82537,12 +82619,12 @@ const MINUTES_FOR_THIS_PRICE = /\b(?:this|that|same)\s+(?:price|amount|rate)\b|\
  * the amount (no duration to price), so it wants the duration line, not the price/pay reply.
  */
 function asksMinutesForPrice(text) {
-    if ((0,_number_intent__WEBPACK_IMPORTED_MODULE_23__.extractDurationMinutes)(text) !== -1 || (0,_number_intent__WEBPACK_IMPORTED_MODULE_23__.durationIntent)(text) !== 'question')
+    if ((0,_number_intent__WEBPACK_IMPORTED_MODULE_27__.extractDurationMinutes)(text) !== -1 || (0,_number_intent__WEBPACK_IMPORTED_MODULE_27__.durationIntent)(text) !== 'question')
         return false;
     if (MINUTES_FOR_THIS_PRICE.test(text.toLowerCase()))
         return true;
     const hasHowMuchPrice = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['how', 'hw', 'hm']) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['much', 'mch']);
-    return (0,_number_intent__WEBPACK_IMPORTED_MODULE_23__.firstAmountFromText)(text) > 0 && !hasHowMuchPrice && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['price', 'rate', 'cost', 'charge', 'amount', 'per min', 'pay']);
+    return (0,_number_intent__WEBPACK_IMPORTED_MODULE_27__.firstAmountFromText)(text) > 0 && !hasHowMuchPrice && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['price', 'rate', 'cost', 'charge', 'amount', 'per min', 'pay']);
 }
 /**
  * Duration response messages
@@ -82648,6 +82730,14 @@ function isUrgencyRequest(text) {
         return true;
     return false;
 }
+/**
+ * "night time", "next time", "one time given free", "forth time you repeat", "all the time": an occasion, not a duration.
+ * Dropped before the duration question reads the text (live 2026-12-24..26: these got the duration menu).
+ */
+const OCCASION_TIME = /\b(?:night|next|one|1|every|each|first|1st|second|2nd|third|3rd|forth|fourth|last|this|that|some|any|all the|all|free|another|other)\s+times?\b/gi;
+function withoutOccasionTime(text) {
+    return text.replace(OCCASION_TIME, ' ');
+}
 function isDurationExcluded(text) {
     const TIME_TARGET = ['time', 'tym', 'duration', 'min', 'mins', 'minute', 'minutes', 'der', 'long'];
     const TIMEPASS = ['timepass', 'time pass', 'waste time', 'time waste', 'pass time'];
@@ -82668,84 +82758,9 @@ function isDurationExcluded(text) {
         (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, GENERIC_QUESTION) ||
         ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, NEGATIVE) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, TIME_TARGET)));
 }
-function hasWordOrPhrase(text, terms) {
-    const normalized = text.toLowerCase();
-    const padded = ` ${trimPunctuation(text)} `;
-    return terms.some((term) => {
-        const needle = term.toLowerCase();
-        return needle.includes(' ') || needle.includes('.')
-            ? normalized.includes(needle)
-            : padded.includes(` ${needle} `);
-    });
-}
 function isEqualText(text, terms) {
     const trimmed = trimPunctuation(text);
     return terms.some((term) => trimmed === term.toLowerCase());
-}
-function isCallRequestExcluded(text) {
-    const LATER = ['later', 'baad', 'badme', 'bad me', 'tomorrow', 'tmrw', 'wait', 'not now', 'nt now'];
-    const NEGATIVE = ['no call', 'not call', 'dont call', "don't call", 'do not call', 'nahi call', 'nhi call', 'call nahi', 'call nhi', 'mat call'];
-    const FUTURE = ['will call', 'going to call', 'shall call'];
-    const DURATION_CONTEXT = ['duration', 'minute', 'minutes', 'mins', 'min ', 'how long', 'kitni der', 'kitna time', 'call time', 'vc minutes'];
-    const ACTION_NOW = ['now', 'abhi', 'kar', 'karo', 'lagao', 'laga', 'start'];
-    const PRICE_CONTEXT = ['price', 'rate', 'cost', 'amount', 'charge', 'charges', 'kitna', 'how much'];
-    const CUT_CONTEXT = ['call cut', 'cut call', 'network cut', 'call dropped', 'call drop', 'call disconnect', 'call disconnected', 'call got disconnected', 'network gaya call', 'call ended', 'call end', 'call over', 'call band', 'call ruk', 'call chala', 'call not connecting', 'video stopped', 'video stuck', 'voice stopped', 'audio stopped', 'screen froze', 'screen freeze', 'screen hang', 'net issue call', 'network problem call', 'call lag', 'call lagging', 'lag in call', 'no voice in call', 'no video in call'];
-    const REPEAT_CONTEXT = ['again', 'one more', 'once more', 'repeat', 'next call', 'call again', 'more call', 'more vc', 'another call', 'aur call', 'phirse call', 'phir se call', 'dobara call', 'call dobara', 'reconnect', 'connect again', 'again connect call', 'continue call', 'continue vc', 'call continue', 'restart call', 'call restart', 'resume call', 'call resume', 'start again'];
-    return ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, LATER) ||
-        (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, NEGATIVE) ||
-        (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, FUTURE) ||
-        (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, PRICE_CONTEXT) ||
-        (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, CUT_CONTEXT) ||
-        (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, REPEAT_CONTEXT) ||
-        ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, DURATION_CONTEXT) && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ACTION_NOW)));
-}
-function getCallRequestType(text) {
-    const CALL = ['call', 'cal', 'coll', 'voice call'];
-    const VIDEO = ['video', 'vedio', 'vid', 'vc', 'v.c.', 'video call'];
-    const REQUEST = ['me', 'mujhe', 'muje', 'kar', 'karo', 'lagao', 'laga', 'do', 'start', 'can you', 'please', 'pls', 'plz', 'now', 'abhi'];
-    const EXPLICIT = ['pussy', 'chut', 'nude', 'naked', 'boob', 'sex', 'fuck', 'hot'];
-    const SEX_CHAT = ['sexting', 'sext', 'sex chat', 'dirty chat', 'naughty chat', 'nude chat', 'hot chat'];
-    if (isCallRequestExcluded(text))
-        return null;
-    if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, SEX_CHAT))
-        return 'sex_chat';
-    if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, EXPLICIT) && (hasWordOrPhrase(text, VIDEO) || hasWordOrPhrase(text, CALL)))
-        return 'explicit_video';
-    if (hasWordOrPhrase(text, ['vc', 'v.c.', 'video call', 'voice call']) ||
-        (hasWordOrPhrase(text, VIDEO) && hasWordOrPhrase(text, CALL)) ||
-        (hasWordOrPhrase(text, CALL) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, REQUEST))) {
-        return 'video_call';
-    }
-    return null;
-}
-function getContentRequestType(text) {
-    const MEDIA = ['pic', 'pics', 'photo', 'photos', 'image', 'img', 'snap', 'selfie', 'video', 'media'];
-    const PIC_VIDEO = ['pic', 'pics', 'photo', 'photos', 'image', 'img', 'snap', 'selfie', 'video'];
-    const DEMO = ['demo', 'dmo', 'demu', 'sample', 'sampl', 'trail', 'tril', 'trial'];
-    const SHOW_SEND = ['send', 'show', 'bhej', 'bhejo', 'dikha', 'give', 'dedo', 'de do', 'share'];
-    const EXPLICIT = ['nude', 'naked', 'pussy', 'chut', 'boob', 'bob', 'tits', 'ass', 'sex', 'explicit'];
-    const PRICE = ['price', 'prc', 'prce', 'pric', 'cost', 'rate', 'amount', 'charge', 'full', 'hour', 'complete', 'night'];
-    const PROFILE = ['dp', 'profile', 'prof', 'display pic', 'display pik', 'who are you', 'who is you', 'is that you', 'are that you'];
-    const FAMILY = ['mother', 'father', 'sister', 'brother', 'family'];
-    const NEGATIVE_MEDIA = ['no pic', 'not pic', 'dont pic', "don't pic", 'no video', 'not video', 'dont video', 'not demo', 'no demo'];
-    if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, PRICE) ||
-        (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, PROFILE) ||
-        (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, FAMILY) ||
-        (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, NEGATIVE_MEDIA) ||
-        ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['this', 'that']) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, MEDIA) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['show', 'shows', 'showing', 'contains', 'has', 'is', 'was']))) {
-        return null;
-    }
-    const showSend = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, SHOW_SEND) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, PIC_VIDEO);
-    const numbered = hasWordOrPhrase(text, ['one', 'ek', '1']) && ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, PIC_VIDEO) || (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, DEMO) || (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['boob', 'bob']));
-    const direct = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, [...MEDIA, ...DEMO]) || ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['your', 'ur']) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, PIC_VIDEO));
-    const explicitMedia = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, EXPLICIT) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, PIC_VIDEO);
-    if (showSend)
-        return 'show_send';
-    if (numbered && direct)
-        return 'numbered';
-    if (explicitMedia)
-        return 'explicit_media';
-    return null;
 }
 function getPaymentStateType(text) {
     const PAYMENT_TARGET = [
@@ -82890,7 +82905,8 @@ const paidPatterns = [
         priority: 189,
         scope: 'paid',
         description: 'Duration/time questions for paid users - more specific to avoid false positives',
-        handler: async (event, text, allMsg, userDetails, context) => {
+        handler: async (event, rawText, allMsg, userDetails, context) => {
+            const text = withoutOccasionTime(rawText);
             const AGE_QUERY = ['saal', 'year', 'years', 'yrs', 'age', 'umar', 'umra', 'vayasu', 'vayassu'];
             if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, AGE_QUERY) || (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['kitne ki ho', 'kitni ki ho'])) {
                 return false;
@@ -82898,7 +82914,7 @@ const paidPatterns = [
             // Owner 2026-10-20: after a delivered show (the 'demo' moment within 30 min, or demoGiven on the record), a
             // complaint about the call ("just 2 mins", "itna hi?", "only 55 sec") gets callOverMessages.
             const PAYMENT_ARRAY = ['pay', 'payment', 'paisa', 'paise', 'transaction', 'amt', 'ant', 'amount', 'rupee', 'rupees', 'rs', '₹', '$'];
-            const intent = (0,_number_intent__WEBPACK_IMPORTED_MODULE_23__.durationIntent)(text);
+            const intent = (0,_number_intent__WEBPACK_IMPORTED_MODULE_27__.durationIntent)(text);
             const recentShow = showDeliveredRecently(context.chatId);
             const showDelivered = recentShow || Boolean(userDetails.demoGiven);
             // "paid 5 min ago why no call" / "waiting 10 min, call kab?" is a repeat payer waiting for the next call, not
@@ -82908,13 +82924,13 @@ const paidPatterns = [
                 await sendMessageWithTimeout(event.client, context.chatId, { message: callOverOrQuiet(context.chatId) });
                 return true;
             }
-            const durationMinutes = (0,_number_intent__WEBPACK_IMPORTED_MODULE_23__.extractDurationMinutes)(text);
+            const durationMinutes = (0,_number_intent__WEBPACK_IMPORTED_MODULE_27__.extractDurationMinutes)(text);
             const TIME_ARRAY = ['time', 'tim', 'duration', 'durat', 'lamba', 'lamb', 'when', 'wen', 'kab', 'how long'];
             const DURATION_UNITS = ['min', 'mins', 'minute', 'minutes', 'miny', 'mint'];
             const KITNA_ARRAY = ['dher', 'der', 'entha'];
             const HOW_MUCH_QUESTION = ['how much', 'hw much'];
             const bareDurationUnit = DURATION_UNITS.includes(trimPunctuation(text));
-            const hasDurationUnit = hasWordOrPhrase(text, DURATION_UNITS) || (0,_number_intent__WEBPACK_IMPORTED_MODULE_23__.hasMinuteUnit)(text);
+            const hasDurationUnit = (0,_pattern_handlers_common_pattern_helpers__WEBPACK_IMPORTED_MODULE_23__.hasWordOrPhrase)(text, DURATION_UNITS) || (0,_number_intent__WEBPACK_IMPORTED_MODULE_27__.hasMinuteUnit)(text);
             // "one more time" / "again" asks for another call, not how long: leave it to user_repeat_service_request.
             if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['one more', 'once more', 'again', 'another', 'dobara', 'phir se', 'phirse']) &&
                 !hasDurationUnit &&
@@ -82943,13 +82959,15 @@ const paidPatterns = [
             if (!minutesAfterShow && !minutesForPrice && isDurationExcluded(text) && !typoTolerantDurationQuestion) {
                 return false;
             }
-            if (((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, [...TIME_ARRAY, ...KITNA_ARRAY]) || hasDurationUnit || typoTolerantDurationQuestion) &&
+            if (
+            // Word starts: "der" is not "hyderabad" / "harder", "time" is not "sometimes".
+            ((0,_pattern_handlers_common_pattern_helpers__WEBPACK_IMPORTED_MODULE_23__.containsAtWordStart)(text, [...TIME_ARRAY, ...KITNA_ARRAY]) || hasDurationUnit || typoTolerantDurationQuestion) &&
                 !asksPriceAmount &&
                 !asksPriceForSpecificDuration &&
                 !hasNumberedKitnaDuration &&
                 (minutesForPrice || (!(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, PAYMENT_ARRAY) && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['price', 'cost', 'rate', 'amount', 'money', 'pay'])))) {
                 // "remaing 6 min" is 6 minutes, not ₹6 (kavya1 1008701926 2026-10-19 got the "Demo : 1 minute" menu).
-                const money = (0,_number_intent__WEBPACK_IMPORTED_MODULE_23__.firstAmountFromText)(text);
+                const money = (0,_number_intent__WEBPACK_IMPORTED_MODULE_27__.firstAmountFromText)(text);
                 // After a show a question ("how many mins?", "150 kitna minute") gets the duration line for the amount
                 // in the text, else for payAmount; a bare "5 min" right after the show is still about that call.
                 const message = intent === 'question' && showDelivered
@@ -82972,8 +82990,8 @@ const paidPatterns = [
         description: 'Number-only messages from paid users',
         handler: async (event, text, allMsg, userDetails, context) => {
             if (startsWithDigit(text) && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['time', 'duration', 'min', 'hr', 'hour'])) {
-                if ((0,_state_upsell_quiet__WEBPACK_IMPORTED_MODULE_25__.upsellQuietAnswer)(context.chatId) === 'soft') {
-                    await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)([..._state_upsell_quiet__WEBPACK_IMPORTED_MODULE_25__.UPSELL_QUIET_REPLIES]), true);
+                if ((0,_state_upsell_quiet__WEBPACK_IMPORTED_MODULE_29__.upsellQuietAnswer)(context.chatId) === 'soft') {
+                    await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)([..._state_upsell_quiet__WEBPACK_IMPORTED_MODULE_29__.UPSELL_QUIET_REPLIES]), true);
                     return true;
                 }
                 await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)([_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.number, 'Haa fine!!\nPay and send Screenshot', "Hmm Done baby!\nPay and msg"]), true);
@@ -83072,11 +83090,15 @@ const paidPatterns = [
         scope: 'paid',
         description: 'All pic/photo requests from paid users - merged pattern',
         handler: async (event, text, allMsg, userDetails, context) => {
-            const contentType = getContentRequestType(text);
+            const contentType = (0,_pattern_handlers_regex_contentRequestRegex__WEBPACK_IMPORTED_MODULE_25__.getContentRequestType)(text);
             if (contentType) {
                 // Send promo pic with retry logic (handles check and state management internally)
                 const sent = await (0,_greetings_promo_pic__WEBPACK_IMPORTED_MODULE_16__.sendPromoPic)(event.message.id, userDetails.chatId, `Want more...?\n\nTake VideoCall Dear...!!\n**Full NUDE, With FACE!!\n\n${process.env.demolink}/${process.env.clientId}**`, `./pic.jpg`, undefined, 'reply');
-                if (!sent) {
+                if (!sent && (0,_payments_ladder__WEBPACK_IMPORTED_MODULE_8__.demoOfferDue)(userDetails)) {
+                    // He already bought pictures and had no demo: the demo is next, not "pay 25 for pics" again.
+                    await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, (0,_messages_price_card__WEBPACK_IMPORTED_MODULE_22__.demoOffer)(), true);
+                }
+                else if (!sent) {
                     // If promo wasn't sent (already sent max times), ask for payment
                     await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)([
                         'Pay 25₹, I will Send You!!',
@@ -83111,8 +83133,8 @@ const paidPatterns = [
                         kind: 'reply', text: (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(['Pay Dear!', 'Pay na baby!', 'Pay first reyy!', 'Just pay baby!']), file: './confirm.mp3',
                     }, { label: 'paid.demo.payConfirm' });
                 }
-                else if ((0,_state_upsell_quiet__WEBPACK_IMPORTED_MODULE_25__.upsellQuietAnswer)(context.chatId) === 'soft') {
-                    await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)([..._state_upsell_quiet__WEBPACK_IMPORTED_MODULE_25__.UPSELL_QUIET_REPLIES]));
+                else if ((0,_state_upsell_quiet__WEBPACK_IMPORTED_MODULE_29__.upsellQuietAnswer)(context.chatId) === 'soft') {
+                    await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)([..._state_upsell_quiet__WEBPACK_IMPORTED_MODULE_29__.UPSELL_QUIET_REPLIES]));
                 }
                 else {
                     await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, `${(0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)((0,_messages_upsell_messages__WEBPACK_IMPORTED_MODULE_6__.getUpsellMenu)(userDetails.payAmount))}\n\n${(0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.PayMsgArray)}`);
@@ -83168,11 +83190,11 @@ const paidPatterns = [
         handler: async (event, text, allMsg, userDetails, context) => {
             const DURATION_WORD = ['min', 'mins', 'minute', 'minutes', 'hr', 'hrs', 'hour', 'hours'];
             const PRICE_FOR_DURATION = ['price', 'rate', 'cost', 'charge', 'amount', 'kitna', 'kitne', 'kitni', 'kitn', 'kithna', 'kithne', 'kithni', 'entha', 'ethra', 'how much', 'hw much'];
-            const hasDurationWord = hasWordOrPhrase(text, DURATION_WORD);
+            const hasDurationWord = (0,_pattern_handlers_common_pattern_helpers__WEBPACK_IMPORTED_MODULE_23__.hasWordOrPhrase)(text, DURATION_WORD);
             const hasHowMuchPrice = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['how', 'hw', 'hm']) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['much', 'mch']);
             const hasBareKitnaDuration = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['kitna', 'kitne', 'kitni', 'kitn', 'kithna', 'kithne', 'kithni', 'entha', 'ethra']) &&
                 hasDurationWord &&
-                (0,_number_intent__WEBPACK_IMPORTED_MODULE_23__.firstNumberFromText)(text) === -1 &&
+                (0,_number_intent__WEBPACK_IMPORTED_MODULE_27__.firstNumberFromText)(text) === -1 &&
                 !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['price', 'rate', 'cost', 'charge', 'amount']);
             if (hasBareKitnaDuration)
                 return false;
@@ -83180,7 +83202,7 @@ const paidPatterns = [
             if (asksMinutesForPrice(text))
                 return false;
             if (hasDurationWord && ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, PRICE_FOR_DURATION) || hasHowMuchPrice) && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['free', 'timepass', 'time pas'])) {
-                const durationMinutes = (0,_number_intent__WEBPACK_IMPORTED_MODULE_23__.extractDurationMinutes)(text);
+                const durationMinutes = (0,_number_intent__WEBPACK_IMPORTED_MODULE_27__.extractDurationMinutes)(text);
                 if (durationMinutes === -1) {
                     await (0,_payments_ask_to_pay_by_event__WEBPACK_IMPORTED_MODULE_12__.asktoPayByEvent)(event.client, userDetails, true);
                     return true;
@@ -83203,7 +83225,7 @@ const paidPatterns = [
             const hasHowMuchPrice = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['how', 'hw', 'hm']) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['much', 'mch']);
             const AGE_QUERY = ['saal', 'year', 'years', 'yrs', 'age', 'umar', 'umra', 'vayasu', 'vayassu'];
             const PRICE_OBJECTION = ['high', 'jyada', 'expensive', 'kam', 'reduce', 'decrease', 'discount'];
-            const isBareDemoRequest = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, DEMO) && (0,_number_intent__WEBPACK_IMPORTED_MODULE_23__.firstAmountFromText)(text) <= 0;
+            const isBareDemoRequest = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, DEMO) && (0,_number_intent__WEBPACK_IMPORTED_MODULE_27__.firstAmountFromText)(text) <= 0;
             if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, AGE_QUERY) || (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['kitne ki ho', 'kitni ki ho']))
                 return false;
             if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, PRICE_OBJECTION))
@@ -83213,7 +83235,7 @@ const paidPatterns = [
                 return true;
             }
             if (((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, PRICE) || hasHowMuchPrice) && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, FULL_SERVICE) && !isBareDemoRequest) {
-                const amount = (0,_number_intent__WEBPACK_IMPORTED_MODULE_23__.firstAmountFromText)(text);
+                const amount = (0,_number_intent__WEBPACK_IMPORTED_MODULE_27__.firstAmountFromText)(text);
                 if (amount > 0) {
                     await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(_messages_upsell_messages__WEBPACK_IMPORTED_MODULE_6__.getUpsellMessage(amount)));
                 }
@@ -83374,15 +83396,16 @@ const paidPatterns = [
             const MUSIC = ['music', 'song', 'gana', 'gaana'];
             if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, VOICE) &&
                 ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, SHOW_SEND) || (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, LISTEN)) &&
-                !isCallRequestExcluded(text) &&
+                !(0,_pattern_handlers_regex_callRequestRegex__WEBPACK_IMPORTED_MODULE_24__.isCallRequestExcluded)(text) &&
                 !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, MUSIC) // guard: "listen music" is not a voice-message request
             ) {
                 await (0,_replier__WEBPACK_IMPORTED_MODULE_11__.pushToReplies)(event, userDetails.chatId, (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(currentUpsell), './takefull.mp3');
                 return true;
             }
             const negatedVideoCall = /\b(don'?t\s+(need|want)|not\s+interested\s+in|no\s+video\s*call|no\s+vc|without\s+video\s*call)\b/i.test(text);
-            const callType = negatedVideoCall ? null : getCallRequestType(text);
-            if (['video_call', 'explicit_video'].includes(callType ?? '')) {
+            const callType = negatedVideoCall ? null : (0,_pattern_handlers_regex_callRequestRegex__WEBPACK_IMPORTED_MODULE_24__.getCallRequestType)(text);
+            // A payer's looser spellings ("vdo call koro", "call karen") are the same ask.
+            if (['video_call', 'explicit_video'].includes(callType ?? '') || (!negatedVideoCall && !callType && (0,_pattern_handlers_regex_callRequestRegex__WEBPACK_IMPORTED_MODULE_24__.isOwedCallAsk)(text))) {
                 // Paid service still owed (call failed / not delivered yet): "calling you" / "call in 1-2 minutes" and
                 // the call, never "call over, pay again" (live 2026-10-21 arpitha1 7002212255).
                 const { answerPendingService } = await Promise.resolve(/*! import() */).then(__webpack_require__.bind(__webpack_require__, /*! ../../calls/call-initiation */ "./src/calls/call-initiation.ts"));
@@ -83401,15 +83424,15 @@ const paidPatterns = [
                     return true;
                 // Upsell quiet after a ₹200+ show: a call request is the user's own ask (noted 'priceAsked'), so it gets
                 // the price list, but not the "call over, pay again" line or the follow-up upsell.
-                const quiet = (0,_state_upsell_quiet__WEBPACK_IMPORTED_MODULE_25__.upsellQuietAnswer)(context.chatId);
+                const quiet = (0,_state_upsell_quiet__WEBPACK_IMPORTED_MODULE_29__.upsellQuietAnswer)(context.chatId);
                 if (quiet !== null) {
-                    await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, quiet === 'price' ? (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.pricelistArray) : (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)([..._state_upsell_quiet__WEBPACK_IMPORTED_MODULE_25__.UPSELL_QUIET_REPLIES]));
+                    await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, quiet === 'price' ? (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.pricelistArray) : (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)([..._state_upsell_quiet__WEBPACK_IMPORTED_MODULE_29__.UPSELL_QUIET_REPLIES]));
                     return true;
                 }
                 const hadCall = Boolean(userDetails.demoGiven) || (Number(userDetails.callTime) || 0) > 0;
                 const replyMsg = hadCall
-                    ? `${(0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(_messages_upsell_messages__WEBPACK_IMPORTED_MODULE_6__.callOverMessages)}\n\n\n${(0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.pricelistArray)}`
-                    : (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.pricelistArray);
+                    ? `${(0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(_messages_upsell_messages__WEBPACK_IMPORTED_MODULE_6__.callOverMessages)}\n\n\n${(0,_messages_price_card__WEBPACK_IMPORTED_MODULE_22__.priceCard)(userDetails, false)}`
+                    : (0,_messages_price_card__WEBPACK_IMPORTED_MODULE_22__.priceCard)(userDetails, false);
                 await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, replyMsg);
                 // The reply above already carries the price list: the follow-up stays the tier upsell (no second list).
                 (0,_pattern_followup__WEBPACK_IMPORTED_MODULE_14__.schedulePatternFollowup)(event, context, 17000, {
@@ -83789,9 +83812,13 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _pattern_followup__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ./pattern-followup */ "./src/conversation/patterns/pattern-followup.ts");
 /* harmony import */ var _messages_upsell_messages__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../messages/upsell-messages */ "./src/conversation/messages/upsell-messages.ts");
 /* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
-/* harmony import */ var _number_intent__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ./number-intent */ "./src/conversation/patterns/number-intent.ts");
-/* harmony import */ var _state_chat_moments__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ../state/chat-moments */ "./src/conversation/state/chat-moments.ts");
-/* harmony import */ var _payments_ladder__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ../../payments/ladder */ "./src/payments/ladder.ts");
+/* harmony import */ var _pattern_handlers_common_opening_and_fallback_patterns__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../../pattern-handlers/common/opening-and-fallback-patterns */ "./src/pattern-handlers/common/opening-and-fallback-patterns.ts");
+/* harmony import */ var _number_intent__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ./number-intent */ "./src/conversation/patterns/number-intent.ts");
+/* harmony import */ var _state_chat_moments__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ../state/chat-moments */ "./src/conversation/state/chat-moments.ts");
+/* harmony import */ var _payments_ladder__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ../../payments/ladder */ "./src/payments/ladder.ts");
+/* harmony import */ var _pattern_handlers_common_pattern_helpers__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! ../../pattern-handlers/common/pattern-helpers */ "./src/pattern-handlers/common/pattern-helpers.ts");
+/* harmony import */ var _pattern_handlers_regex_callRequestRegex__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(/*! ../../pattern-handlers/regex/callRequestRegex */ "./src/pattern-handlers/regex/callRequestRegex.ts");
+/* harmony import */ var _pattern_handlers_regex_contentRequestRegex__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(/*! ../../pattern-handlers/regex/contentRequestRegex */ "./src/pattern-handlers/regex/contentRequestRegex.ts");
 /**
  * Unpaid User Specific Pattern Handlers
  * These patterns only apply to users who haven't paid (payAmount < 25)
@@ -83812,10 +83839,14 @@ __webpack_require__.r(__webpack_exports__);
 
 
 
+
 /** The proof-moment context for this chat: its texts / fallback voice note go through the normal reply path. */
 function proofContext(event, chatId, opts) {
     return { chatId, reply: (text, file) => (0,_replier__WEBPACK_IMPORTED_MODULE_6__.pushToReplies)(event, chatId, text, file), ...opts };
 }
+
+
+
 
 
 
@@ -83893,6 +83924,7 @@ function isCallRequestExcluded(text) {
     const REPEAT_CONTEXT = ['again', 'one more', 'once more', 'repeat', 'next call', 'call again', 'more call', 'more vc', 'another call', 'aur call', 'phirse call', 'phir se call', 'dobara call', 'call dobara', 'reconnect', 'connect again', 'again connect call', 'continue call', 'continue vc', 'call continue', 'restart call', 'call restart', 'resume call', 'call resume', 'start again'];
     return ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, LATER) ||
         (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, NEGATIVE) ||
+        (0,_pattern_handlers_regex_callRequestRegex__WEBPACK_IMPORTED_MODULE_21__.refusesCall)(text) ||
         (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, FUTURE) ||
         (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, PRICE_CONTEXT) ||
         (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, CUT_CONTEXT) ||
@@ -83970,6 +84002,7 @@ function isDemoPriceAsk(text) {
     const TIME_CONTEXT = ['time', 'tim', 'duration', 'durat', 'minut', 'minutes', 'minute', 'mins', 'min', 'mint', 'hr ', 'hrs', 'hour', 'lamba', 'lamb', 'when', 'wen', 'kab'];
     return ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, DEMO) || ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, SHOW) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, DEMO)) || FREE_SHOW || (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, PRICE) || hasHowMuchPrice)
         && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, TIME_CONTEXT) // guard: "kitna time" is duration, not price
+        && !_pattern_handlers_common_opening_and_fallback_patterns__WEBPACK_IMPORTED_MODULE_16__.WHEN_MONEY.test(text) // guard: "jb paisa aayega tab bhej dunga" pays later, not a price ask
         && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, DECLINES_DEMO) // guard: "no demo needed" is refusal, not a demo ask
         && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, IDENTITY_EXCLUSION) // guard: age/name questions must NOT be stolen by price
         // guard: "kitne ki ho"/"kitne saal" are AGE idioms unless a money word is present
@@ -83989,7 +84022,7 @@ function isDemoPriceAsk(text) {
  * (be2f2f2 2026-10-18 left "price" / "demo" with only the picture).
  */
 function answersWithDemoPrice(chatId, text) {
-    return isDemoPriceAsk(text) && (0,_state_chat_moments__WEBPACK_IMPORTED_MODULE_17__.msSince)(chatId, 'demoPricePrompt') >= DEMO_PRICE_PROMPT_THROTTLE_MS;
+    return isDemoPriceAsk(text) && (0,_state_chat_moments__WEBPACK_IMPORTED_MODULE_18__.msSince)(chatId, 'demoPricePrompt') >= DEMO_PRICE_PROMPT_THROTTLE_MS;
 }
 /**
  * Helper: Handle trust/proof requests using prfCount % 4 logic
@@ -84083,14 +84116,14 @@ async function handleShowSendRequest(event, text, userDetails, context) {
  * Helper: Handle demo/price requests
  */
 async function handleDemoPriceRequest(event, userDetails, context) {
-    if ((0,_state_chat_moments__WEBPACK_IMPORTED_MODULE_17__.msSince)(context.chatId, 'demoPricePrompt') < DEMO_PRICE_PROMPT_THROTTLE_MS) {
+    if ((0,_state_chat_moments__WEBPACK_IMPORTED_MODULE_18__.msSince)(context.chatId, 'demoPricePrompt') < DEMO_PRICE_PROMPT_THROTTLE_MS) {
         logger.debug(`[UnpaidDemo] Throttled repeat demo prompt | ${context.chatId}`);
         // Don't re-send the full demo block (anti-spam), but don't go SILENT either — a
         // short varied nudge keeps the conversation alive (silence reads as a dead bot).
         await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(_messages_objection_handling__WEBPACK_IMPORTED_MODULE_3__.demoRepeatNudgeMsgs));
         return;
     }
-    (0,_state_chat_moments__WEBPACK_IMPORTED_MODULE_17__.noteMoment)(context.chatId, 'demoPricePrompt');
+    (0,_state_chat_moments__WEBPACK_IMPORTED_MODULE_18__.noteMoment)(context.chatId, 'demoPricePrompt');
     await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, `${_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.noFreeDemo}\n${_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.demo}`);
     (0,_pattern_followup__WEBPACK_IMPORTED_MODULE_13__.schedulePatternFollowup)(event, context, 15000, {
         kind: 'reply', text: (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)((0,_messages_upsell_messages__WEBPACK_IMPORTED_MODULE_14__.getUpsellMessage)(userDetails.payAmount)), file: './confirm.mp3',
@@ -84177,7 +84210,8 @@ const unpaidPatterns = [
             const NUMBER_WORDS = [' 1 ', ' one ', ' ek ', ' ik '];
             const EXPLICIT_MEDIA = ['nude', 'naked', 'pussy', 'puss', 'boob', 'boobs', 'tits', 'ass', 'dick', 'cock', 'sex', 'explicit'];
             const BODY_PART_TERMS = ['face', 'body', 'chest', 'pussy', 'boob', 'boobs', 'ass', 'butt', 'nipple'];
-            const hasPicWord = hasWordOrPhrase(text, PIC_WORDS);
+            // "full pik bhejo": a picture request in the shared "full" check (pattern-helpers fullMeansPictureRequest).
+            const hasPicWord = hasWordOrPhrase(text, PIC_WORDS) || (0,_pattern_handlers_common_pattern_helpers__WEBPACK_IMPORTED_MODULE_20__.fullMeansPictureRequest)(text);
             const hasDemoWord = hasWordOrPhrase(text, DEMO_WORDS);
             const hasShowSendPic = ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, SHOW_SEND_WORDS) && hasPicWord) ||
                 (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, OWNER_MEDIA) ||
@@ -84185,8 +84219,10 @@ const unpaidPatterns = [
             const hasNumberedContent = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(padded, NUMBER_WORDS) && (hasPicWord || hasDemoWord);
             const hasExplicitContentMedia = ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, EXPLICIT_MEDIA) || (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, BODY_PART_TERMS)) &&
                 (hasPicWord || hasDemoWord);
-            const isShowSend = (hasShowSendPic || hasNumberedContent || hasExplicitContentMedia);
-            const buyerShowRequest = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, BUYER_SHOW_ACTION) &&
+            // "No more pics" / "do you need photo of payment": not a pic ask, so no picture (shared with the paid classifier).
+            const notPicAsk = (0,_pattern_handlers_regex_contentRequestRegex__WEBPACK_IMPORTED_MODULE_22__.refusesPicOrMeansPaymentProof)(text);
+            const isShowSend = !notPicAsk && (hasShowSendPic || hasNumberedContent || hasExplicitContentMedia);
+            const buyerShowRequest = !notPicAsk && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, BUYER_SHOW_ACTION) &&
                 (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, BUYER_SHOW_TARGET) &&
                 (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['baby', 'you', 'u']) &&
                 !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, EXPLICIT_MEDIA);
@@ -84364,6 +84400,12 @@ const unpaidPatterns = [
         scope: 'unpaid',
         description: 'Call requests for unpaid users - enhanced specificity',
         handler: async (event, text, allMsg, userDetails, context) => {
+            // "i wont pay before video call" refuses to pay first: the catch-all accepts it, no pay push here.
+            if (_pattern_handlers_common_opening_and_fallback_patterns__WEBPACK_IMPORTED_MODULE_16__.PAY_BEFORE_REFUSAL.test(text.toLowerCase()))
+                return false;
+            // "jab paise honge tab call karte hai" pays later: the catch-all sends "Msg me when you are Ready", no push.
+            if (_pattern_handlers_common_opening_and_fallback_patterns__WEBPACK_IMPORTED_MODULE_16__.WHEN_MONEY.test(text.toLowerCase()))
+                return false;
             const callType = getCallRequestType(text);
             const padded = ` ${trimPunctuation(text)} `;
             const matchedByCallArray = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(padded, [' call ', ' cal ', ' kol ', ' col ', ' vc ', ' ring ']) && !isCallRequestExcluded(text);
@@ -84377,7 +84419,7 @@ const unpaidPatterns = [
                         return true;
                     }
                 }
-                if (!userDetails?.payAmount || userDetails.payAmount < _payments_ladder__WEBPACK_IMPORTED_MODULE_18__.DEMO_GRANT_MIN) {
+                if (!userDetails?.payAmount || userDetails.payAmount < _payments_ladder__WEBPACK_IMPORTED_MODULE_19__.DEMO_GRANT_MIN) {
                     await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)(_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.PayMsgArray));
                 }
                 else if (userDetails.payAmount < 40) {
@@ -84515,7 +84557,7 @@ const unpaidPatterns = [
             const hasHowMuchPrice = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['how', 'hw', 'hm']) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['much', 'mch']);
             const hasDurationUnit = hasWordOrPhrase(text, ['min', 'mins', 'minute', 'minutes', 'miny', 'mint']);
             const hasTimeWord = hasDurationUnit || hasWordOrPhrase(text, ['time', 'duration']);
-            const hasNumberedKitnaDuration = (0,_number_intent__WEBPACK_IMPORTED_MODULE_16__.firstNumberFromText)(text) > 0 &&
+            const hasNumberedKitnaDuration = (0,_number_intent__WEBPACK_IMPORTED_MODULE_17__.firstNumberFromText)(text) > 0 &&
                 (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['kitna', 'kitne', 'kitni', 'kitn', 'kithna', 'kithne', 'kithni', 'entha', 'ethra']) &&
                 hasDurationUnit;
             const isDurationQuestion = bareDurationUnit ||
@@ -84553,8 +84595,8 @@ const unpaidPatterns = [
                 // so the pitch window must not drop them (chat-voice claimPitchSlot `solicited`). Only these sends carry
                 // the flag; a promo pic or other pitch for the same message keeps the window. A phone number or "1 min"
                 // is not an amount and keeps the plain pitch-window rule (journey NQ).
-                const solicited = (0,_number_intent__WEBPACK_IMPORTED_MODULE_16__.isPayAmountMessage)(text);
-                const toldAmount = (0,_number_intent__WEBPACK_IMPORTED_MODULE_16__.firstNumberFromText)(text);
+                const solicited = (0,_number_intent__WEBPACK_IMPORTED_MODULE_17__.isPayAmountMessage)(text);
+                const toldAmount = (0,_number_intent__WEBPACK_IMPORTED_MODULE_17__.firstNumberFromText)(text);
                 if (toldAmount !== -1) {
                     if (toldAmount > 25) {
                         await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, _messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.number, true, undefined, solicited);
@@ -84564,7 +84606,7 @@ const unpaidPatterns = [
                             await (0,_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, `**${toldAmount}₹** Only Pics ok!!`, true, undefined, solicited);
                         }
                         (0,_pattern_followup__WEBPACK_IMPORTED_MODULE_13__.schedulePatternFollowup)(event, context, 10000, {
-                            kind: 'direct', label: 'unpaid.priceList', text: userDetails.payAmount < _payments_ladder__WEBPACK_IMPORTED_MODULE_18__.DEMO_BALANCE ? _messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.demo : _messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.pricelist,
+                            kind: 'direct', label: 'unpaid.priceList', text: userDetails.payAmount < _payments_ladder__WEBPACK_IMPORTED_MODULE_19__.DEMO_BALANCE ? _messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.demo : _messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.pricelist,
                             solicitedPayAsk: solicited,
                         }, { label: 'unpaid.number.priceList' });
                     }
@@ -84833,15 +84875,16 @@ function setDaysLeft(value) {
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   cleanupRespondToMsgs: () => (/* binding */ cleanupRespondToMsgs),
-/* harmony export */   getMsgStats: () => (/* reexport safe */ _replier__WEBPACK_IMPORTED_MODULE_23__.getMsgStats),
+/* harmony export */   getMsgStats: () => (/* reexport safe */ _replier__WEBPACK_IMPORTED_MODULE_25__.getMsgStats),
 /* harmony export */   getRepingMap: () => (/* binding */ getRepingMap),
-/* harmony export */   getReplierState: () => (/* reexport safe */ _replier__WEBPACK_IMPORTED_MODULE_23__.getReplierState),
+/* harmony export */   getReplierState: () => (/* reexport safe */ _replier__WEBPACK_IMPORTED_MODULE_25__.getReplierState),
 /* harmony export */   hasPicMap: () => (/* binding */ hasPicMap),
 /* harmony export */   hasTpMap: () => (/* binding */ hasTpMap),
-/* harmony export */   localMsgStats: () => (/* reexport safe */ _replier__WEBPACK_IMPORTED_MODULE_23__.localMsgStats),
-/* harmony export */   pushToReplies: () => (/* reexport safe */ _replier__WEBPACK_IMPORTED_MODULE_23__.pushToReplies),
-/* harmony export */   queueReply: () => (/* reexport safe */ _replier__WEBPACK_IMPORTED_MODULE_23__.queueReply),
-/* harmony export */   replier: () => (/* reexport safe */ _replier__WEBPACK_IMPORTED_MODULE_23__.replier),
+/* harmony export */   localMsgStats: () => (/* reexport safe */ _replier__WEBPACK_IMPORTED_MODULE_25__.localMsgStats),
+/* harmony export */   paidAfterLinkFailure: () => (/* binding */ paidAfterLinkFailure),
+/* harmony export */   pushToReplies: () => (/* reexport safe */ _replier__WEBPACK_IMPORTED_MODULE_25__.pushToReplies),
+/* harmony export */   queueReply: () => (/* reexport safe */ _replier__WEBPACK_IMPORTED_MODULE_25__.queueReply),
+/* harmony export */   replier: () => (/* reexport safe */ _replier__WEBPACK_IMPORTED_MODULE_25__.replier),
 /* harmony export */   respondToMsgs: () => (/* binding */ respondToMsgs),
 /* harmony export */   sendTpMsg: () => (/* binding */ sendTpMsg),
 /* harmony export */   setPicMap: () => (/* binding */ setPicMap),
@@ -84863,22 +84906,26 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _calls_inhouse_video_policy__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../calls/inhouse/video-policy */ "./src/calls/inhouse/video-policy.ts");
 /* harmony import */ var _payments_ladder__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../payments/ladder */ "./src/payments/ladder.ts");
 /* harmony import */ var _pattern_handlers_regex_callRequestRegex__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../pattern-handlers/regex/callRequestRegex */ "./src/pattern-handlers/regex/callRequestRegex.ts");
-/* harmony import */ var _respond_to_paid__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ./respond-to-paid */ "./src/conversation/respond-to-paid.ts");
-/* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
-/* harmony import */ var _payments_ask_to_pay_by_event__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ../payments/ask-to-pay-by-event */ "./src/payments/ask-to-pay-by-event.ts");
-/* harmony import */ var _payments_pay_ask_guard__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ../payments/pay-ask-guard */ "./src/payments/pay-ask-guard.ts");
-/* harmony import */ var _greetings_promo_pic__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ../greetings/promo-pic */ "./src/greetings/promo-pic.ts");
-/* harmony import */ var _engagement_fallback__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! ./engagement-fallback */ "./src/conversation/engagement-fallback.ts");
-/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
-/* harmony import */ var _pattern_handlers_regex__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(/*! ../pattern-handlers/regex */ "./src/pattern-handlers/regex/index.ts");
-/* harmony import */ var _replier__WEBPACK_IMPORTED_MODULE_23__ = __webpack_require__(/*! ../replier */ "./src/replier/index.ts");
-/* harmony import */ var _patterns__WEBPACK_IMPORTED_MODULE_24__ = __webpack_require__(/*! ./patterns */ "./src/conversation/patterns/index.ts");
-/* harmony import */ var _patterns_unpaid_patterns__WEBPACK_IMPORTED_MODULE_25__ = __webpack_require__(/*! ./patterns/unpaid-patterns */ "./src/conversation/patterns/unpaid-patterns.ts");
-/* harmony import */ var _tp_messages__WEBPACK_IMPORTED_MODULE_26__ = __webpack_require__(/*! ./tp-messages */ "./src/conversation/tp-messages.ts");
-/* harmony import */ var _state_user_state__WEBPACK_IMPORTED_MODULE_27__ = __webpack_require__(/*! ./state/user-state */ "./src/conversation/state/user-state.ts");
-/* harmony import */ var _state_state_reset__WEBPACK_IMPORTED_MODULE_28__ = __webpack_require__(/*! ./state/state-reset */ "./src/conversation/state/state-reset.ts");
-/* harmony import */ var _inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_29__ = __webpack_require__(/*! ./inbound/inbound-decision */ "./src/conversation/inbound/inbound-decision.ts");
-/* harmony import */ var _tg_parked_constants__WEBPACK_IMPORTED_MODULE_30__ = __webpack_require__(/*! @tg/parked/constants */ "../../packages/tg-parked/src/constants.ts");
+/* harmony import */ var _pattern_handlers_common_pattern_helpers__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../pattern-handlers/common/pattern-helpers */ "./src/pattern-handlers/common/pattern-helpers.ts");
+/* harmony import */ var _respond_to_paid__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ./respond-to-paid */ "./src/conversation/respond-to-paid.ts");
+/* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
+/* harmony import */ var _payments_ask_to_pay_by_event__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ../payments/ask-to-pay-by-event */ "./src/payments/ask-to-pay-by-event.ts");
+/* harmony import */ var _payments_pay_ask_guard__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ../payments/pay-ask-guard */ "./src/payments/pay-ask-guard.ts");
+/* harmony import */ var _greetings_promo_pic__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! ../greetings/promo-pic */ "./src/greetings/promo-pic.ts");
+/* harmony import */ var _engagement_fallback__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(/*! ./engagement-fallback */ "./src/conversation/engagement-fallback.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _pattern_handlers_regex__WEBPACK_IMPORTED_MODULE_23__ = __webpack_require__(/*! ../pattern-handlers/regex */ "./src/pattern-handlers/regex/index.ts");
+/* harmony import */ var _pattern_handlers_regex_paymentRegex__WEBPACK_IMPORTED_MODULE_24__ = __webpack_require__(/*! ../pattern-handlers/regex/paymentRegex */ "./src/pattern-handlers/regex/paymentRegex.ts");
+/* harmony import */ var _replier__WEBPACK_IMPORTED_MODULE_25__ = __webpack_require__(/*! ../replier */ "./src/replier/index.ts");
+/* harmony import */ var _patterns__WEBPACK_IMPORTED_MODULE_26__ = __webpack_require__(/*! ./patterns */ "./src/conversation/patterns/index.ts");
+/* harmony import */ var _patterns_unpaid_patterns__WEBPACK_IMPORTED_MODULE_27__ = __webpack_require__(/*! ./patterns/unpaid-patterns */ "./src/conversation/patterns/unpaid-patterns.ts");
+/* harmony import */ var _tp_messages__WEBPACK_IMPORTED_MODULE_28__ = __webpack_require__(/*! ./tp-messages */ "./src/conversation/tp-messages.ts");
+/* harmony import */ var _state_user_state__WEBPACK_IMPORTED_MODULE_29__ = __webpack_require__(/*! ./state/user-state */ "./src/conversation/state/user-state.ts");
+/* harmony import */ var _state_state_reset__WEBPACK_IMPORTED_MODULE_30__ = __webpack_require__(/*! ./state/state-reset */ "./src/conversation/state/state-reset.ts");
+/* harmony import */ var _inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_31__ = __webpack_require__(/*! ./inbound/inbound-decision */ "./src/conversation/inbound/inbound-decision.ts");
+/* harmony import */ var _tg_parked_constants__WEBPACK_IMPORTED_MODULE_32__ = __webpack_require__(/*! @tg/parked/constants */ "../../packages/tg-parked/src/constants.ts");
+
+
 
 
 
@@ -84914,33 +84961,33 @@ __webpack_require__.r(__webpack_exports__);
 
 
 
-const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_21__.Logger("tg-aut:respond-to-msgs");
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_22__.Logger("tg-aut:respond-to-msgs");
 // Initialize patterns once at module load
-(0,_patterns__WEBPACK_IMPORTED_MODULE_24__.initializePatterns)();
+(0,_patterns__WEBPACK_IMPORTED_MODULE_26__.initializePatterns)();
 // Migrated to UserState - using centralized state management with Redis persistence
 // Migrated to UserState - using centralized state management with Redis persistence
 // Helper functions now use UserState (tpMap is in messageHelpers)
-const hasTpMap = _tp_messages__WEBPACK_IMPORTED_MODULE_26__.hasTpMap;
-const setTpMap = _tp_messages__WEBPACK_IMPORTED_MODULE_26__.setTpMap;
+const hasTpMap = _tp_messages__WEBPACK_IMPORTED_MODULE_28__.hasTpMap;
+const setTpMap = _tp_messages__WEBPACK_IMPORTED_MODULE_28__.setTpMap;
 function setRepingMap(chatId, value) {
-    _state_user_state__WEBPACK_IMPORTED_MODULE_27__.stateManager.setRepingCount(chatId, value);
+    _state_user_state__WEBPACK_IMPORTED_MODULE_29__.stateManager.setRepingCount(chatId, value);
 }
 function getRepingMap(chatId) {
-    return _state_user_state__WEBPACK_IMPORTED_MODULE_27__.stateManager.getRepingCount(chatId);
+    return _state_user_state__WEBPACK_IMPORTED_MODULE_29__.stateManager.getRepingCount(chatId);
 }
 // DEPRECATED: Use stateManager.setPromoShown() directly instead
 function setPicMap(chatId, value) {
-    _state_user_state__WEBPACK_IMPORTED_MODULE_27__.stateManager.setPromoShown(chatId, value);
+    _state_user_state__WEBPACK_IMPORTED_MODULE_29__.stateManager.setPromoShown(chatId, value);
 }
 // DEPRECATED: Use stateManager.hasPromoShown() directly instead
 function hasPicMap(chatId) {
-    return _state_user_state__WEBPACK_IMPORTED_MODULE_27__.stateManager.hasPromoShown(chatId);
+    return _state_user_state__WEBPACK_IMPORTED_MODULE_29__.stateManager.hasPromoShown(chatId);
 }
 // Enhanced cleanup function with timeout management
 async function cleanupRespondToMsgs() {
-    await (0,_replier__WEBPACK_IMPORTED_MODULE_23__.cleanupRespondToMsgs)();
+    await (0,_replier__WEBPACK_IMPORTED_MODULE_25__.cleanupRespondToMsgs)();
     // Clean up all user timeouts to prevent memory leaks
-    const allUserStates = _state_user_state__WEBPACK_IMPORTED_MODULE_27__.stateManager.getAllUserStates();
+    const allUserStates = _state_user_state__WEBPACK_IMPORTED_MODULE_29__.stateManager.getAllUserStates();
     for (const [, userState] of allUserStates) {
         if (userState.miscTimeouts) {
             userState.miscTimeouts.forEach(timeout => clearTimeout(timeout));
@@ -84949,8 +84996,26 @@ async function cleanupRespondToMsgs() {
     }
     logger.log("Cleanup complete with timeout management");
 }
+// "QR not working", "link nh open", "scanner is not working": the failed pay link / QR part of a message.
+const PAY_LINK_OR_QR_FAILURE = /\b(?:pay(?:ment)?\s+)?(?:links?|qr(?:\s*code)?|scanner)\s+(?:is\s+|was\s+)?(?:not|nahi|nhi|nh|nai)\s*\w*/gi;
+/**
+ * "QR not working so I paid by UPI, check": the failed link / QR is why he paid another way, so the message is a payment
+ * claim. Returns the claim without the failure part ("so I paid by UPI, check"), judged by the payment classifier
+ * (getPaymentStateType 'confirmation'), or null. The claim gets the normal claim reply (user_payment_confirmation_claim):
+ * no UPI id, links or QR, no credit and no promised show. Only a screenshot credits. Plain "QR not working" stays null.
+ */
+function paidAfterLinkFailure(text) {
+    if (!(0,_pattern_handlers_common_pattern_helpers__WEBPACK_IMPORTED_MODULE_15__.payLinkOrQrFails)(text))
+        return null;
+    const rest = text.replace(PAY_LINK_OR_QR_FAILURE, " ").replace(/\s+/g, " ").trim();
+    return rest && (0,_pattern_handlers_regex_paymentRegex__WEBPACK_IMPORTED_MODULE_24__.getPaymentStateType)(rest) === "confirmation" ? rest : null;
+}
 async function respondToMsgs(event, allMsg) {
     const db = _data_user_data_crud__WEBPACK_IMPORTED_MODULE_0__.UserDataDtoCrud.getInstance();
+    // A payment claim after a failed link / QR is answered as the claim alone (paidAfterLinkFailure).
+    const claimAfterLinkFailure = paidAfterLinkFailure(allMsg);
+    if (claimAfterLinkFailure)
+        allMsg = claimAfterLinkFailure;
     const text = allMsg.toLowerCase();
     const chatId = event?.chatId?.toString();
     if (!chatId) {
@@ -84965,25 +85030,25 @@ async function respondToMsgs(event, allMsg) {
         return;
     }
     // Smart state management: Check time-based resets and user progression
-    (0,_state_state_reset__WEBPACK_IMPORTED_MODULE_28__.checkTimeBasedResets)(chatId, userDetails);
+    (0,_state_state_reset__WEBPACK_IMPORTED_MODULE_30__.checkTimeBasedResets)(chatId, userDetails);
     // Single periodic payment prompt logic - avoid duplicates
     let periodicPromptSent = false;
     if (userDetails.windowCount > 2 && Number(userDetails.windowCount) % 3 === 1) {
-        await (0,_payments_ask_to_pay_by_event__WEBPACK_IMPORTED_MODULE_17__.asktoPayByEvent)(event.client, userDetails, false);
+        await (0,_payments_ask_to_pay_by_event__WEBPACK_IMPORTED_MODULE_18__.asktoPayByEvent)(event.client, userDetails, false);
         periodicPromptSent = true;
     }
     else if (userDetails.payAmount < 25 && userDetails.windowCount > 20 && Math.random() < 0.1 &&
-        (0,_payments_pay_ask_guard__WEBPACK_IMPORTED_MODULE_18__.unpromptedPayAskAllowed)(chatId, 'urgency')) {
+        (0,_payments_pay_ask_guard__WEBPACK_IMPORTED_MODULE_19__.unpromptedPayAskAllowed)(chatId, 'urgency')) {
         // Urgency logic (10% chance for unpaid users with >20 messages); an unprompted pay ask (pay-ask-guard).
         // Filler: a newer reply in the same bubble queue replaces it (replier/reply-pieces).
         // Counted when the replier actually sends it (a newer reply may replace this filler).
         const urgency = (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_3__.pickOneMsg)(_messages_objection_handling__WEBPACK_IMPORTED_MODULE_5__.urgencyMsgs);
-        (0,_payments_pay_ask_guard__WEBPACK_IMPORTED_MODULE_18__.expectUnpromptedPayAsk)(chatId, urgency);
+        (0,_payments_pay_ask_guard__WEBPACK_IMPORTED_MODULE_19__.expectUnpromptedPayAsk)(chatId, urgency);
         await (0,_respond__WEBPACK_IMPORTED_MODULE_1__.respond)(event, urgency, undefined, undefined, undefined, true);
         await (0,_respond__WEBPACK_IMPORTED_MODULE_1__.sendReaction)(event, '🔥');
         periodicPromptSent = true;
     }
-    if (userDetails.canReply && userDetails.windowCount < _tg_parked_constants__WEBPACK_IMPORTED_MODULE_30__.MAIN_WINDOW_COUNT_MAX && userDetails.limitTime < Date.now()) {
+    if (userDetails.canReply && userDetails.windowCount < _tg_parked_constants__WEBPACK_IMPORTED_MODULE_32__.MAIN_WINDOW_COUNT_MAX && userDetails.limitTime < Date.now()) {
         // Used-up reset: an exhausted paid user (10 cycle videos / 8 full shows) restarts the ladder at the ₹50 demo
         // 6-10 h after the last show (deterministic per chat, service-eligibility usedUpResetDelayMs). Its own window,
         // separate from the 20/30 h reset below, which stays as it was for everyone else. `videos` and callTime are
@@ -85011,49 +85076,52 @@ async function respondToMsgs(event, allMsg) {
             // once (used-up-answer); anything else is a normal paid message. Never initiateCall: it would promise a
             // call that cannot ring and mute the next messages for 5 min (D2, "Voice call" got nothing).
             if ((0,_payments_service_eligibility__WEBPACK_IMPORTED_MODULE_7__.serviceUsedUp)(userDetails)) {
-                (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_29__.markInbound)(event, "handled", "used-up", "paid");
+                (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_31__.markInbound)(event, "handled", "used-up", "paid");
                 if (!(await (0,_used_up_answer__WEBPACK_IMPORTED_MODULE_9__.answerUsedUpCallRequest)(event, userDetails, allMsg, 'respond-to-msgs'))) {
-                    await (0,_respond_to_paid__WEBPACK_IMPORTED_MODULE_15__.respondToPaidMsgs)(event, allMsg);
+                    await (0,_respond_to_paid__WEBPACK_IMPORTED_MODULE_16__.respondToPaidMsgs)(event, allMsg);
                 }
                 return;
             }
             // Check cheat count first (higher priority)
-            const cheatCallInitiated = await (0,_tp_messages__WEBPACK_IMPORTED_MODULE_26__.checkCheatCountCallInitiation)(chatId, userDetails, event, _calls_call_initiation__WEBPACK_IMPORTED_MODULE_11__.initiateCall);
+            const cheatCallInitiated = await (0,_tp_messages__WEBPACK_IMPORTED_MODULE_28__.checkCheatCountCallInitiation)(chatId, userDetails, event, _calls_call_initiation__WEBPACK_IMPORTED_MODULE_11__.initiateCall);
             if (cheatCallInitiated) {
                 logger.debug(`[${broadcastName}] no response - cheat call initiated: ${broadcastName} (${chatId}), payAmount: ${userDetails.payAmount}, windowCount: ${userDetails.windowCount}`);
-                (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_29__.markInbound)(event, "handled", "cheat-count call initiated", "paid");
+                (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_31__.markInbound)(event, "handled", "cheat-count call initiated", "paid");
                 return; // Call initiated, stop processing
             }
             // Check please count if user is asking for service
             if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, ['reply', 'please', 'pls', 'paid', 'answer', 'respond'])) {
-                const pleaseCallInitiated = await (0,_tp_messages__WEBPACK_IMPORTED_MODULE_26__.checkPleaseCountCallInitiation)(chatId, userDetails, text, _calls_call_initiation__WEBPACK_IMPORTED_MODULE_11__.initiateCall);
+                const pleaseCallInitiated = await (0,_tp_messages__WEBPACK_IMPORTED_MODULE_28__.checkPleaseCountCallInitiation)(chatId, userDetails, text, _calls_call_initiation__WEBPACK_IMPORTED_MODULE_11__.initiateCall);
                 if (pleaseCallInitiated) {
                     logger.debug(`[${broadcastName}] no response - please call initiated: ${broadcastName} (${chatId}), payAmount: ${userDetails.payAmount}, windowCount: ${userDetails.windowCount}`);
-                    (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_29__.markInbound)(event, "handled", "please-count call initiated", "paid");
+                    (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_31__.markInbound)(event, "handled", "please-count call initiated", "paid");
                     return; // Call initiated, stop processing
                 }
             }
             // A call ask ("call", "call kab", "vc", ...) inside the post-call wait from a payer still owed a show:
             // answerPendingService says "call in 1-2 minutes" and schedules the call for the end of the wait. It got
             // catch-all lines (shruthi1 587721161, 2026-10-24, ₹350, full show owed). Once the call is allowed, the
-            // re-request below rings as before.
-            if ((0,_pattern_handlers_regex_callRequestRegex__WEBPACK_IMPORTED_MODULE_14__.isCallRequest)(text) && !(0,_payments_service_eligibility__WEBPACK_IMPORTED_MODULE_7__.canProceedWithService)(userDetails) &&
+            // re-request below rings as before. "Link not working" / "your UPI id" from the same payer is about his
+            // show too: the same answer, never the UPI id or the pay links (they would ask him to pay again).
+            // An owed payer's looser spellings ("vdo call koro", "call karen", isOwedCallAsk) count here too, only for him.
+            const owedCallAsk = (0,_pattern_handlers_regex_callRequestRegex__WEBPACK_IMPORTED_MODULE_14__.isCallRequest)(text) || ((0,_payments_ladder__WEBPACK_IMPORTED_MODULE_13__.hasPendingPaidService)(userDetails) && (0,_pattern_handlers_regex_callRequestRegex__WEBPACK_IMPORTED_MODULE_14__.isOwedCallAsk)(text));
+            if ((owedCallAsk || (0,_pattern_handlers_common_pattern_helpers__WEBPACK_IMPORTED_MODULE_15__.payLinkOrQrFails)(text) || (0,_pattern_handlers_common_pattern_helpers__WEBPACK_IMPORTED_MODULE_15__.asksForUpiId)(text)) && !(0,_payments_service_eligibility__WEBPACK_IMPORTED_MODULE_7__.canProceedWithService)(userDetails) &&
                 await (0,_calls_call_initiation__WEBPACK_IMPORTED_MODULE_11__.answerPendingService)(userDetails, chatId, 'Call request (service owed)', (m) => (0,_respond__WEBPACK_IMPORTED_MODULE_1__.respond)(event, m))) {
-                (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_29__.markInbound)(event, "handled", "owed call ask", "paid");
+                (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_31__.markInbound)(event, "handled", "owed call ask", "paid");
                 return;
             }
             // Handle paid reply flow
             if (!userDetails.paidReply && userDetails.callTime < Date.now() - _payments_ladder__WEBPACK_IMPORTED_MODULE_13__.PAY_PROMPT_GAP_MS &&
                 !(0,_payments_service_eligibility__WEBPACK_IMPORTED_MODULE_7__.canProceedWithService)(userDetails) && !(0,_payments_ladder__WEBPACK_IMPORTED_MODULE_13__.paidForFullShow)(userDetails.payAmount)) {
                 // The bot's own ask (pay-ask-guard): skipped -> paidReply stays false, the next message tries again.
-                if (!(0,_payments_pay_ask_guard__WEBPACK_IMPORTED_MODULE_18__.unpromptedPayAskAllowed)(chatId, 'paid-reply-prompt')) {
-                    (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_29__.markInbound)(event, "handled", "paid-reply prompt skipped (pay-ask guard)", "paid");
+                if (!(0,_payments_pay_ask_guard__WEBPACK_IMPORTED_MODULE_19__.unpromptedPayAskAllowed)(chatId, 'paid-reply-prompt')) {
+                    (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_31__.markInbound)(event, "handled", "paid-reply prompt skipped (pay-ask guard)", "paid");
                     return;
                 }
                 logger.debug(`[PaidReply-False] Prompting paid reply for user ${chatId}`);
                 userDetails = await db.updateSingleKey(chatId, _data_user_data_crud__WEBPACK_IMPORTED_MODULE_0__.user.paidReply, true);
                 // Forced past the pitch window, but the bot's own ask: unprompted (pay-ask-guard).
-                await (0,_payments_ask_to_pay_by_event__WEBPACK_IMPORTED_MODULE_17__.asktoPayByEvent)(event.client, userDetails, true, '', true, { unprompted: true });
+                await (0,_payments_ask_to_pay_by_event__WEBPACK_IMPORTED_MODULE_18__.asktoPayByEvent)(event.client, userDetails, true, '', true, { unprompted: true });
             }
             else {
                 if (userDetails.paidReply) {
@@ -85065,7 +85133,7 @@ async function respondToMsgs(event, allMsg) {
                         let callInitiated = false;
                         const currentTime = Date.now();
                         const asksForService = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, ['call', 'reply', 'please', 'pls', 'complete', 'finish', 'respond', 'cheat', 'fake', 'fraud', 'paid', 'answer']) ||
-                            _pattern_handlers_regex__WEBPACK_IMPORTED_MODULE_22__.paymentDoneRegex.test(text);
+                            _pattern_handlers_regex__WEBPACK_IMPORTED_MODULE_23__.paymentDoneRegex.test(text);
                         // The ladder's re-ring rule (reRingDue: 20 min below ₹250, 2 h at it, a plea or a payment since
                         // the last show at once) and the amount it books (reRingAmount).
                         if ((0,_payments_ladder__WEBPACK_IMPORTED_MODULE_13__.reRingDue)(userDetails, currentTime, asksForService, (0,_calls_inhouse_video_policy__WEBPACK_IMPORTED_MODULE_12__.paidSinceLastShow)(userDetails))) {
@@ -85084,22 +85152,22 @@ async function respondToMsgs(event, allMsg) {
                         // If call was initiated, return early. Otherwise, continue to respondToPaidMsgs
                         if (callInitiated) {
                             logger.debug(`[${broadcastName}] call initiated: ${broadcastName} (${chatId}), payAmount: ${userDetails.payAmount}, highestPayAmount: ${userDetails.highestPayAmount}`);
-                            (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_29__.markInbound)(event, "handled", "re-requested call initiated", "paid");
+                            (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_31__.markInbound)(event, "handled", "re-requested call initiated", "paid");
                             return;
                         }
                         else {
-                            (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_29__.markInbound)(event, "handled", "paid-reply", "paid");
-                            await (0,_respond_to_paid__WEBPACK_IMPORTED_MODULE_15__.respondToPaidMsgs)(event, allMsg);
+                            (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_31__.markInbound)(event, "handled", "paid-reply", "paid");
+                            await (0,_respond_to_paid__WEBPACK_IMPORTED_MODULE_16__.respondToPaidMsgs)(event, allMsg);
                         }
                     }
                     else {
-                        (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_29__.markInbound)(event, "handled", "paid-reply", "paid");
-                        await (0,_respond_to_paid__WEBPACK_IMPORTED_MODULE_15__.respondToPaidMsgs)(event, allMsg);
+                        (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_31__.markInbound)(event, "handled", "paid-reply", "paid");
+                        await (0,_respond_to_paid__WEBPACK_IMPORTED_MODULE_16__.respondToPaidMsgs)(event, allMsg);
                     }
                 }
                 else {
                     logger.debug(`[${broadcastName}] no response - initiating initial call (paidReply false): ${broadcastName} (${chatId}), payAmount: ${userDetails.payAmount}, windowCount: ${userDetails.windowCount}`);
-                    (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_29__.markInbound)(event, "handled", "initial call after paid reply", "paid");
+                    (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_31__.markInbound)(event, "handled", "initial call after paid reply", "paid");
                     await (0,_calls_call_initiation__WEBPACK_IMPORTED_MODULE_11__.initiateCall)(userDetails.payAmount, userDetails, "Initial Call after Paid Reply");
                 }
             }
@@ -85109,8 +85177,8 @@ async function respondToMsgs(event, allMsg) {
             try {
                 // Show pic promo for users with 10-25 messages, unless this message is a price / demo ask that gets the demo
                 // price block: one pay ask per pitch window, and it is the answer to the user's own question.
-                if (userDetails.windowCount >= 10 && userDetails.windowCount < 25 && !(0,_patterns_unpaid_patterns__WEBPACK_IMPORTED_MODULE_25__.answersWithDemoPrice)(chatId, text)) {
-                    await (0,_greetings_promo_pic__WEBPACK_IMPORTED_MODULE_19__.sendPromoPic)(event.message.id, chatId, `Want more...?\n\nCall  Just **50₹**\nPics Just **25₹!!**\n**Full NUDE, With FACE!!\n\n${process.env.demolink}/${process.env.clientId}**`, `./pic.jpg`, undefined, 'reply');
+                if (userDetails.windowCount >= 10 && userDetails.windowCount < 25 && !(0,_patterns_unpaid_patterns__WEBPACK_IMPORTED_MODULE_27__.answersWithDemoPrice)(chatId, text)) {
+                    await (0,_greetings_promo_pic__WEBPACK_IMPORTED_MODULE_20__.sendPromoPic)(event.message.id, chatId, `Want more...?\n\nCall  Just **50₹**\nPics Just **25₹!!**\n**Full NUDE, With FACE!!\n\n${process.env.demolink}/${process.env.clientId}**`, `./pic.jpg`, undefined, 'reply');
                 }
                 // ===== PATTERN REGISTRY EXECUTION =====
                 // Create context for pattern handlers
@@ -85124,31 +85192,31 @@ async function respondToMsgs(event, allMsg) {
                     setRepingMap,
                 };
                 // Execute pattern matching
-                const matched = await _patterns__WEBPACK_IMPORTED_MODULE_24__.patternRegistry.execute(event, text, allMsg, userDetails, context);
+                const matched = await _patterns__WEBPACK_IMPORTED_MODULE_26__.patternRegistry.execute(event, text, allMsg, userDetails, context);
                 // Track unmatched messages for re-engagement
                 if (matched) {
                     // Reset counter when a pattern matches
-                    _state_user_state__WEBPACK_IMPORTED_MODULE_27__.stateManager.resetUnmatchedMessageCount(chatId);
+                    _state_user_state__WEBPACK_IMPORTED_MODULE_29__.stateManager.resetUnmatchedMessageCount(chatId);
                 }
                 else {
                     // Increment counter when no pattern matches
-                    _state_user_state__WEBPACK_IMPORTED_MODULE_27__.stateManager.incrementUnmatchedMessageCount(chatId);
+                    _state_user_state__WEBPACK_IMPORTED_MODULE_29__.stateManager.incrementUnmatchedMessageCount(chatId);
                 }
                 // If no pattern matched, execute fallback logic
                 if (!matched) {
-                    const unmatchedCount = _state_user_state__WEBPACK_IMPORTED_MODULE_27__.stateManager.getUnmatchedMessageCount(chatId);
-                    const contextualHandled = await (0,_engagement_fallback__WEBPACK_IMPORTED_MODULE_20__.handleContextualEngagementFallback)(event, text, userDetails, context, unmatchedCount);
+                    const unmatchedCount = _state_user_state__WEBPACK_IMPORTED_MODULE_29__.stateManager.getUnmatchedMessageCount(chatId);
+                    const contextualHandled = await (0,_engagement_fallback__WEBPACK_IMPORTED_MODULE_21__.handleContextualEngagementFallback)(event, text, userDetails, context, unmatchedCount);
                     if (contextualHandled) {
-                        (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_29__.markInbound)(event, "replied", "contextual-fallback", "unpaid");
-                        _state_user_state__WEBPACK_IMPORTED_MODULE_27__.stateManager.resetUnmatchedMessageCount(chatId);
+                        (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_31__.markInbound)(event, "replied", "contextual-fallback", "unpaid");
+                        _state_user_state__WEBPACK_IMPORTED_MODULE_29__.stateManager.resetUnmatchedMessageCount(chatId);
                         return;
                     }
                     // Only send periodic prompt if not already sent earlier
                     if (!periodicPromptSent && userDetails.windowCount > 3 && Number(userDetails.windowCount) % 3 === 1) {
-                        const handled = await (0,_payments_ask_to_pay_by_event__WEBPACK_IMPORTED_MODULE_17__.asktoPayByEvent)(event.client, userDetails, false);
+                        const handled = await (0,_payments_ask_to_pay_by_event__WEBPACK_IMPORTED_MODULE_18__.asktoPayByEvent)(event.client, userDetails, false);
                         if (handled) {
                             logger.debug(`Unpaid user no further response - prompt sent: ${broadcastName} (${chatId}), windowCount: ${userDetails.windowCount}`);
-                            (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_29__.markInbound)(event, "replied", "pay-prompt", "unpaid");
+                            (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_31__.markInbound)(event, "replied", "pay-prompt", "unpaid");
                             return; // If we sent a prompt, don't do random fallback
                         }
                     }
@@ -85165,15 +85233,15 @@ async function respondToMsgs(event, allMsg) {
                             }
                         }
                         if (defaultReply || text === '' || msgsLength < 5) {
-                            (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_29__.markInbound)(event, "replied", "random-default", "unpaid");
+                            (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_31__.markInbound)(event, "replied", "random-default", "unpaid");
                             const Msg = (0,_messages_pick_one__WEBPACK_IMPORTED_MODULE_3__.pickOneMsg)(_messages_random_messages__WEBPACK_IMPORTED_MODULE_4__.randomMsg);
                             // Special promotional handling for random messages
                             const promoRoll = Math.random();
                             if (promoRoll < 0.1) { // 10% chance for QR promotion (the bot's own ask: pay-ask-guard)
-                                await (0,_payments_ask_to_pay_by_event__WEBPACK_IMPORTED_MODULE_17__.asktoPayByEvent)(event.client, userDetails, true, '', true, { unprompted: true });
+                                await (0,_payments_ask_to_pay_by_event__WEBPACK_IMPORTED_MODULE_18__.asktoPayByEvent)(event.client, userDetails, true, '', true, { unprompted: true });
                             }
                             else if (promoRoll < 0.2) { // 10% chance for pic promotion
-                                const sent = await (0,_greetings_promo_pic__WEBPACK_IMPORTED_MODULE_19__.sendPromoPic)(event.message.id, chatId, `Want more...?\n\nCall  Just **50₹**\nPics Just **25₹!!**\n**Full NUDE, With FACE!!\n\n${process.env.demolink}/${process.env.clientId}**`, `./pic.jpg`, undefined, 'reply');
+                                const sent = await (0,_greetings_promo_pic__WEBPACK_IMPORTED_MODULE_20__.sendPromoPic)(event.message.id, chatId, `Want more...?\n\nCall  Just **50₹**\nPics Just **25₹!!**\n**Full NUDE, With FACE!!\n\n${process.env.demolink}/${process.env.clientId}**`, `./pic.jpg`, undefined, 'reply');
                                 if (!sent) {
                                     // If promo wasn't sent (already sent max times), send regular message
                                     await (0,_respond__WEBPACK_IMPORTED_MODULE_1__.respond)(event, Msg);
@@ -85185,12 +85253,12 @@ async function respondToMsgs(event, allMsg) {
                         }
                         else {
                             // One of our last 3 messages is ours: no pattern matched, so stay quiet until the user writes more.
-                            (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_29__.markInbound)(event, "ignored", "no-pattern; our message is among the last 3", "unpaid");
+                            (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_31__.markInbound)(event, "ignored", "no-pattern; our message is among the last 3", "unpaid");
                         }
                     }
                     catch (error) {
-                        (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_29__.markInbound)(event, "error", "fallback reply failed", "unpaid");
-                        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_16__.parseError)(error, "Failed to fetch old Msgs1");
+                        (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_31__.markInbound)(event, "error", "fallback reply failed", "unpaid");
+                        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_17__.parseError)(error, "Failed to fetch old Msgs1");
                     }
                     finally {
                         // MEMORY OPTIMIZATION: Clear msgs array to help GC - Api.Message objects are HUGE
@@ -85200,7 +85268,7 @@ async function respondToMsgs(event, allMsg) {
                         }
                     }
                 }
-                const userState = _state_user_state__WEBPACK_IMPORTED_MODULE_27__.stateManager.getUserState(chatId);
+                const userState = _state_user_state__WEBPACK_IMPORTED_MODULE_29__.stateManager.getUserState(chatId);
                 // Random reaction with cleanup
                 if (Math.random() < 0.1) {
                     const reactionTimeout = setTimeout(() => {
@@ -85222,8 +85290,8 @@ async function respondToMsgs(event, allMsg) {
                 }
             }
             catch (error) {
-                (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_29__.markInbound)(event, "error", `exception: ${error?.message ?? String(error)}`.slice(0, 160));
-                (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_16__.parseError)(error);
+                (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_31__.markInbound)(event, "error", `exception: ${error?.message ?? String(error)}`.slice(0, 160));
+                (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_17__.parseError)(error);
                 // A permanent error while responding (frozen/revoked account) must trigger the swap;
                 // otherwise every inbound message is silently absorbed here. Self-filters + dedupes.
                 await (0,_telegram_permanent_failure__WEBPACK_IMPORTED_MODULE_10__.startNewUserProcess)(error, `respondToMsgs:${chatId}`);
@@ -85241,14 +85309,14 @@ async function respondToMsgs(event, allMsg) {
     }
     else {
         logger.debug(`[${broadcastName}] limited: ${broadcastName} (${chatId}), canReply: ${userDetails.canReply}, limitTime: ${userDetails.limitTime}, windowCount: ${userDetails.windowCount}`);
-        if (userDetails.canReply && userDetails.windowCount >= _tg_parked_constants__WEBPACK_IMPORTED_MODULE_30__.MAIN_WINDOW_COUNT_MAX) {
-            logger.log(`window-count kind=max-messages chat=****${String(chatId).slice(-4)} windowCount=${userDetails.windowCount} max=${_tg_parked_constants__WEBPACK_IMPORTED_MODULE_30__.MAIN_WINDOW_COUNT_MAX}`);
+        if (userDetails.canReply && userDetails.windowCount >= _tg_parked_constants__WEBPACK_IMPORTED_MODULE_32__.MAIN_WINDOW_COUNT_MAX) {
+            logger.log(`window-count kind=max-messages chat=****${String(chatId).slice(-4)} windowCount=${userDetails.windowCount} max=${_tg_parked_constants__WEBPACK_IMPORTED_MODULE_32__.MAIN_WINDOW_COUNT_MAX}`);
         }
-        (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_29__.markInbound)(event, "ignored", !userDetails.canReply ? "canReply=0" : userDetails.windowCount >= _tg_parked_constants__WEBPACK_IMPORTED_MODULE_30__.MAIN_WINDOW_COUNT_MAX ? `max-messages (windowCount=${userDetails.windowCount})` : "limited");
+        (0,_inbound_inbound_decision__WEBPACK_IMPORTED_MODULE_31__.markInbound)(event, "ignored", !userDetails.canReply ? "canReply=0" : userDetails.windowCount >= _tg_parked_constants__WEBPACK_IMPORTED_MODULE_32__.MAIN_WINDOW_COUNT_MAX ? `max-messages (windowCount=${userDetails.windowCount})` : "limited");
     }
 }
 // Re-export sendTpMsg from helpers
-const sendTpMsg = _tp_messages__WEBPACK_IMPORTED_MODULE_26__.sendTpMsg;
+const sendTpMsg = _tp_messages__WEBPACK_IMPORTED_MODULE_28__.sendTpMsg;
 // Re-export functions from replier module
 
 // Export state management functions for use in patterns (now using UserState)
@@ -85569,7 +85637,7 @@ __webpack_require__.r(__webpack_exports__);
 // runtime objects of this process, not chat history.
 const MOMENTS = new Set([
     'user', 'returned', 'replied', 'pitch', 'pitchSent', 'demo', 'fullShow', 'priceAsked', 'greeting', 'autoCall', 'paymentPhoto', 'paymentJudged', 'paymentVerdict', 'paymentCredited', 'payClaim', 'fraudWarned',
-    'fraudReminder', 'demoPricePrompt', 'callRequestBlockedUntil', 'callPausedUntil', 'callDeclined', 'usedUpAnswered', 'owedReminder', 'queued',
+    'fraudReminder', 'demoPricePrompt', 'callRequestBlockedUntil', 'callPausedUntil', 'callDeclined', 'usedUpAnswered', 'owedReminder', 'queued', 'noMoneyAnswered',
 ]);
 const MAX_CHATS = 5000;
 /** Matches the UserState TTL: nothing here is consulted after a day. */
@@ -87249,7 +87317,7 @@ async function answerCallRequestDuringDetailsAsk(event, chatId, source) {
  * any other paid message). Within UPSELL_QUIET_MS of the last answer: one soft line, no second price list.
  */
 async function answerUsedUpCallRequest(event, userDetails, text, source) {
-    if (!(0,_pattern_handlers_regex_callRequestRegex__WEBPACK_IMPORTED_MODULE_8__.isCallRequest)(text))
+    if (!(0,_pattern_handlers_regex_callRequestRegex__WEBPACK_IMPORTED_MODULE_8__.isOwedCallAsk)(text))
         return false;
     const chatId = String(userDetails.chatId);
     if (await answerCallRequestDuringDetailsAsk(event, chatId, source))
@@ -90525,7 +90593,7 @@ async function OutEventPrint(event) {
                 await floodSafeSend(event.client, chatId, {
                     message: "Pay to my UPI Adress\n\nCopy paste full Msg👇🏻👇🏻👇🏻👇🏻"
                 });
-                await floodSafeSend(event.client, chatId, { message: _conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.upiID });
+                await floodSafeSend(event.client, chatId, { message: _conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_5__.upiID() });
                 await (0,_telegram_delete_messages__WEBPACK_IMPORTED_MODULE_8__.deleteMessage)(event);
             }
             else if (`link` === text) {
@@ -104863,6 +104931,8 @@ const hornyPatterns = [
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   PAY_BEFORE_REFUSAL: () => (/* binding */ PAY_BEFORE_REFUSAL),
+/* harmony export */   WHEN_MONEY: () => (/* binding */ WHEN_MONEY),
 /* harmony export */   openingAndFallbackPatterns: () => (/* binding */ openingAndFallbackPatterns)
 /* harmony export */ });
 /* harmony import */ var _conversation_text_match__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../../conversation/text-match */ "./src/conversation/text-match.ts");
@@ -104876,6 +104946,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _greetings_generate_init_msg__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ../../greetings/generate-init-msg */ "./src/greetings/generate-init-msg.ts");
 /* harmony import */ var _pattern_helpers__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ./pattern-helpers */ "./src/pattern-handlers/common/pattern-helpers.ts");
 /* harmony import */ var _conversation_state_upsell_quiet__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ../../conversation/state/upsell-quiet */ "./src/conversation/state/upsell-quiet.ts");
+/* harmony import */ var _conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ../../conversation/state/chat-moments */ "./src/conversation/state/chat-moments.ts");
 /** Common patterns, part of commonPatterns (order matters within equal priorities): Refund, greetings, ready-to-pay, yes / off-domain / generic-question fallbacks, trust reassurance. */
 
 
@@ -104889,6 +104960,46 @@ __webpack_require__.r(__webpack_exports__);
 
 
 
+
+// Unpaid stray messages that are about paying, answered instead of the random question (owner 2026-12-26).
+const NOT_WORKING_ONLY = /^(?:it'?s |its |it is |still |but )?not working(?: baby| yaar| dear| ji)?[\s.!?]*$/;
+const PAY_WORD = /\b(?:pay\w*|paise|paisa|pese|money)\b/;
+const LATER_WORD = /\b(?:later|baad|badme|baadme|bad me|kal|tomorrow|tmrw)\b/;
+// "jab money hoga toh bhej dunga": he pays later (also kept out of the unpaid demo price ask).
+const WHEN_MONEY = /\b(?:jab|jb)\b.{0,15}\b(?:money|paisa|paise|pese|cash|salary)\b/;
+const NO_MONEY = /\b(?:no|not|haven'?t|have not|dont have|don't have|nahi|nhi|nai)\b.{0,12}\b(?:money|paisa|paise|pese|cash)\b|\b(?:money|paisa|paise|pese|cash)\b.{0,12}\b(?:nahi|nhi|nai)\b|\b(?:not|no|wont|won'?t|nahi|nhi)\s+pay\b|\bpay\s+(?:nahi|nhi)\b(?!\s+(?:ho|hu)\s+rah)/;
+const WILL_SEND = /\b(?:bhej|send|pay|dal|daal|kar|kr)\s*(?:dunga|doonga|dungi|karunga|krunga|dalunga|bhejunga)\b|\b(?:bhejunga|dalunga)\b/;
+/** "I will not pay before video/call": a refusal to pay first (also kept out of the unpaid call ask). */
+const PAY_BEFORE_REFUSAL = /\b(?:not|no|wont|won'?t|nahi|nhi)\s+pay\b.{0,20}\b(?:before|first|pehle)\b/;
+const SEND_WORD = /\b(?:bhej\s*d[ou]+nga|bhejunga|send|pay\w*|paise|paisa|money|turant)\b/;
+// "no call no pay" / "no boobs and no pay" is a condition, not "no money": it keeps the old reply ("no baby no pay" is not).
+const NO_X_NO_PAY = /\bno\s+(?!(?:baby|babu|babe|yaar|dear|princess)\b)\w+\s+(?:and\s+)?no\s+pay\b/;
+/** "not working" alone, "bad me payment", "i haven't money" / "not pay", "aap confirm kariye main turant bhej dunga". */
+function unpaidStrayAnswer(text, chatId) {
+    if (NO_X_NO_PAY.test(text))
+        return null;
+    if (NOT_WORKING_ONLY.test(text))
+        return { text: `What is **not working** baby?? 🙈\nThe **Link** or the **Call**??`, payAsk: false };
+    if ((LATER_WORD.test(text) && PAY_WORD.test(text)) || (WHEN_MONEY.test(text) && !NO_MONEY.test(text)))
+        return { text: `Ok baby 😘\nMsg me when you are **Ready!!**`, payAsk: false };
+    // "without confirmation i will not pay" is a trust doubt, not "no money": it gets the reassure.
+    // "jb nhi pay karunga" (I will not pay) is no money, not a promise.
+    const reassure = (WILL_SEND.test(text) && SEND_WORD.test(text) && !NO_MONEY.test(text)) || (/\bconfirm/.test(text) && PAY_WORD.test(text));
+    // The soft line goes out once per chat; a repeat gets the old reply (the catch-all question), never the reassure push.
+    if (!reassure && NO_MONEY.test(text)) {
+        if ((0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_11__.momentAt)(chatId, 'noMoneyAnswered') !== undefined)
+            return null;
+        (0,_conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_11__.noteMoment)(chatId, 'noMoneyAnswered');
+        // "I will not pay before video" refuses to pay first: accept it (no price, no pay ask, no video or call promise).
+        if (PAY_BEFORE_REFUSAL.test(text))
+            return { text: `No problem baby 🙈\nIt's your choice 😘`, payAsk: false };
+        return { text: `It's ok baby 🙈\nCome back when you can, I will be **waiting for you** 😘`, payAsk: false };
+    }
+    if (reassure) {
+        return { text: `**100% Confirm** baby!! 😘\nI am **Real**, I do **Video Call** right after payment!!\n\n**Video Call** is just 👉🏻 **𝟱𝟬₹!!**\n**Pay nd Msg!!**`, payAsk: true };
+    }
+    return null;
+}
 const openingAndFallbackPatterns = [
     // ===== PRIORITY 95-100: CRITICAL PATTERNS =====
     {
@@ -104999,6 +105110,11 @@ const openingAndFallbackPatterns = [
             if (trimmed.length < 2 || (0,_pattern_helpers__WEBPACK_IMPORTED_MODULE_9__.isOnlyDigits)(trimmed)) {
                 return false;
             }
+            const unpaidAnswer = context.isPaidUser ? null : unpaidStrayAnswer(trimmed.toLowerCase(), context.chatId);
+            if (unpaidAnswer) {
+                await (0,_conversation_respond__WEBPACK_IMPORTED_MODULE_1__.respond)(event, unpaidAnswer.text, true, undefined, unpaidAnswer.payAsk);
+                return true;
+            }
             await (0,_conversation_respond__WEBPACK_IMPORTED_MODULE_1__.respond)(event, (0,_greetings_generate_init_msg__WEBPACK_IMPORTED_MODULE_8__.getCoreInitMsg)(context.chatId), true, undefined, undefined, true);
             return true;
         }
@@ -105106,11 +105222,14 @@ const openingAndFallbackPatterns = [
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   BODY_PART_TERMS: () => (/* binding */ BODY_PART_TERMS),
+/* harmony export */   asksForUpiId: () => (/* binding */ asksForUpiId),
 /* harmony export */   containsAtWordStart: () => (/* binding */ containsAtWordStart),
 /* harmony export */   containsBodyTerm: () => (/* binding */ containsBodyTerm),
 /* harmony export */   containsPadded: () => (/* binding */ containsPadded),
+/* harmony export */   fullMeansPictureRequest: () => (/* binding */ fullMeansPictureRequest),
 /* harmony export */   hasPaymentFailureIntent: () => (/* binding */ hasPaymentFailureIntent),
 /* harmony export */   hasRepeatRecoveryIntent: () => (/* binding */ hasRepeatRecoveryIntent),
+/* harmony export */   hasWordOrPhrase: () => (/* binding */ hasWordOrPhrase),
 /* harmony export */   isBotAccusation: () => (/* binding */ isBotAccusation),
 /* harmony export */   isCanShowPrivatePartsQuestion: () => (/* binding */ isCanShowPrivatePartsQuestion),
 /* harmony export */   isDickQuestion: () => (/* binding */ isDickQuestion),
@@ -105119,6 +105238,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   isOnlyDigits: () => (/* binding */ isOnlyDigits),
 /* harmony export */   isPaymentAccessIssue: () => (/* binding */ isPaymentAccessIssue),
 /* harmony export */   isServiceDescriptionQuestion: () => (/* binding */ isServiceDescriptionQuestion),
+/* harmony export */   payLinkOrQrFails: () => (/* binding */ payLinkOrQrFails),
 /* harmony export */   paymentPendingReplyPool: () => (/* binding */ paymentPendingReplyPool),
 /* harmony export */   processReplyPool: () => (/* binding */ processReplyPool),
 /* harmony export */   refundReplyPool: () => (/* binding */ refundReplyPool),
@@ -105131,12 +105251,35 @@ __webpack_require__.r(__webpack_exports__);
 
 
 const BODY_PART_TERMS = ['boob', 'pussy', 'dick', 'ass', 'nipple', 'body'];
+/** A picture, in the "full" picture-request check below (one list, so the patterns that read it cannot disagree). */
+const PICTURE_WORDS = ['pic', 'pik', 'photo', 'foto', 'image', 'img', 'selfie', 'snap'];
+const PRICE_WORDS = ['price', 'pric', 'prce', 'rate', 'list', 'kitna', 'kitne', 'kitni', 'kitn', 'how much', 'hw much', 'cost', 'charge'];
+const SERVICE_WORDS = ['video', 'call', 'vc', 'service', 'serv'];
+/**
+ * "full" in a picture request ("full body pic plz", "full hd pic", "show me full pic", "full pik bhejo"): the picture
+ * handlers answer it, not the full-service price list. With a price word ("full body pic price") or a service word
+ * ("full body video call", "full show") it stays a full-service / price ask.
+ */
+function fullMeansPictureRequest(text) {
+    return (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, ['full']) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, PICTURE_WORDS) && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, PRICE_WORDS) && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, SERVICE_WORDS);
+}
 function trimPunctuation(value) {
     let result = value.trim().toLowerCase();
     while (result.endsWith('.') || result.endsWith('?') || result.endsWith('!')) {
         result = result.slice(0, -1).trim();
     }
     return result;
+}
+/** A whole word ("do" is not "done") or, for a term with a space or dot, the phrase anywhere. */
+function hasWordOrPhrase(text, terms) {
+    const normalized = text.toLowerCase();
+    const padded = ` ${trimPunctuation(text)} `;
+    return terms.some((term) => {
+        const needle = term.toLowerCase();
+        return needle.includes(' ') || needle.includes('.')
+            ? normalized.includes(needle)
+            : padded.includes(` ${needle} `);
+    });
 }
 /**
  * "ai bot", "😒\nbot", "robot ho kya": the bare accusation, with emoji / newlines / no question mark. Word-level (so "about",
@@ -105471,6 +105614,61 @@ function isGoodbyeIntent(text) {
         ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(trimmed, SEE_YOU) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(trimmed, SEE_YOU_TAIL)) ||
         ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(trimmed, ['take']) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(trimmed, ['care'])));
 }
+/**
+ * The user asks for the UPI id ("your upi id", "upi id or number give me", "upi id do", "no links pls give number").
+ * Not a price / time question, a "which app" question, or a payment claim ("paid to upi").
+ */
+function asksForUpiId(text) {
+    const trimmed = trimPunctuation(text);
+    const padded = ` ${trimmed} `;
+    const UPI_WORDS = [' upi '];
+    const DETAIL_WORDS = [' id ', ' address ', ' adress ', ' number ', ' detail ', ' details '];
+    const REQUEST_ACTION_TEXT = ['send', 'give', 'share', 'bhej', 'bejo', 'copy paste'];
+    const REQUEST_ACTION_WORDS = [' do ', ' dedo ', ' de do '];
+    const METHOD_QUESTION_TEXT = ['which', 'konsa', 'kaunsa', 'what', 'pay by', 'pay with', 'through', 'using'];
+    const METHOD_QUESTION_WORDS = [' pe ', ' se '];
+    const CONFIRMATION_ACTION = ['paid', 'done', 'bhej diya', 'kar diya', 'sent'];
+    const FAILURE_CONTEXT = [
+        'not working', 'not work', 'failed', 'fail', 'error', 'problem', 'issue',
+        'invalid', 'wrong', 'pending', 'stuck', 'limit', 'expired', 'blocked',
+        'not going', 'nahi ho', 'nhi ho',
+    ];
+    const PRICE_TIME_CONTEXT = [
+        'how much', 'kitna', 'kitne', 'rate', 'price', 'cost',
+        'time', 'minute', 'minutes', 'mins', 'der', 'long',
+    ];
+    const hasUpi = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(padded, UPI_WORDS);
+    const hasDetail = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(padded, DETAIL_WORDS) || (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, ['up id']);
+    const hasRequestAction = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, REQUEST_ACTION_TEXT) || (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(padded, REQUEST_ACTION_WORDS);
+    // "phone pay no dedo", "paytm no bhejo": the app's number asked for, not a "sent it" claim.
+    // GPay is left out: "gpay number do" keeps the "I Dont have GPay" reply.
+    const appNumberAsk = hasRequestAction && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, CONFIRMATION_ACTION) &&
+        /\b(?:phone ?pe|phone ?pay|fone ?pe|fone ?pay|paytm) (?:ka )?(?:no|num|number|nmbr)\b/.test(trimmed);
+    const isUpiIdRequest = (hasUpi && (hasDetail || hasRequestAction)) || appNumberAsk ||
+        (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, ['up id']) ||
+        ['upi', 'id'].includes(trimmed) ||
+        // "no links pls give number": the links are refused, the number (UPI) is asked for.
+        (/\blinks?\b/.test(trimmed) && /\bnumber\b/.test(trimmed));
+    if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, PRICE_TIME_CONTEXT))
+        return false;
+    if (hasUpi && ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, METHOD_QUESTION_TEXT) || (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(padded, METHOD_QUESTION_WORDS)) && !hasDetail && !hasRequestAction)
+        return false;
+    if (hasUpi && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, CONFIRMATION_ACTION))
+        return false;
+    if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, FAILURE_CONTEXT) && !isUpiIdRequest)
+        return false;
+    return isUpiIdRequest;
+}
+const PAY_LINK_OR_QR = /\b(?:links?|qr|scanner)\b/;
+// "not working", "not opening", "link nh open hona", "open nahi", "chalu nahin", "nahi khul raha", "can't open".
+const DOES_NOT_OPEN = /not ?work|(?:does|did)n'?t work|not ?open|\b(?:nh|nhi|nahi|nahin|nai)\s+(?:open|khul|chal)|\b(?:open|khul\w*|chal\w*)\s+(?:nh|nhi|nahi|nahin|nai)\b|\bcan'?t open/;
+// The call link (zomcall) is about the call, not the payment.
+const CALL_CONTEXT = /\bcall|video|\bvc\b|connect|demo/;
+/** The pay link or QR does not open or work ("link nh open hona", "yah link chalu nahin ho rahi hai", "your qr code not working"). */
+function payLinkOrQrFails(text) {
+    const t = (text ?? '').toLowerCase();
+    return PAY_LINK_OR_QR.test(t) && DOES_NOT_OPEN.test(t) && !CALL_CONTEXT.test(t);
+}
 
 
 /***/ },
@@ -105578,48 +105776,12 @@ const paymentMethodPatterns = [
         scope: 'all',
         description: 'UPI ID request',
         handler: async (event, text, allMsg, userDetails, context) => {
-            const normalized = text.toLowerCase();
-            let trimmed = normalized.trim();
-            while (trimmed.endsWith('.') || trimmed.endsWith('?') || trimmed.endsWith('!')) {
-                trimmed = trimmed.slice(0, -1).trim();
-            }
-            const padded = ` ${trimmed} `;
-            const UPI_WORDS = [' upi '];
-            const DETAIL_WORDS = [' id ', ' address ', ' adress ', ' number ', ' detail ', ' details '];
-            const REQUEST_ACTION_TEXT = ['send', 'give', 'share', 'bhej', 'bejo', 'copy paste'];
-            const REQUEST_ACTION_WORDS = [' do ', ' dedo ', ' de do '];
-            const METHOD_QUESTION_TEXT = ['which', 'konsa', 'kaunsa', 'what', 'pay by', 'pay with', 'through', 'using'];
-            const METHOD_QUESTION_WORDS = [' pe ', ' se '];
-            const CONFIRMATION_ACTION = ['paid', 'done', 'bhej diya', 'kar diya', 'sent'];
-            const FAILURE_CONTEXT = [
-                'not working', 'not work', 'failed', 'fail', 'error', 'problem', 'issue',
-                'invalid', 'wrong', 'pending', 'stuck', 'limit', 'expired', 'blocked',
-                'not going', 'nahi ho', 'nhi ho',
-            ];
-            const PRICE_TIME_CONTEXT = [
-                'how much', 'kitna', 'kitne', 'rate', 'price', 'cost',
-                'time', 'minute', 'minutes', 'mins', 'der', 'long',
-            ];
-            const hasUpi = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(padded, UPI_WORDS);
-            const hasDetail = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(padded, DETAIL_WORDS) || (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, ['up id']);
-            const hasRequestAction = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, REQUEST_ACTION_TEXT) || (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(padded, REQUEST_ACTION_WORDS);
-            const isUpiIdRequest = (hasUpi && (hasDetail || hasRequestAction)) ||
-                (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, ['up id']) ||
-                ['upi', 'id'].includes(trimmed);
-            if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, PRICE_TIME_CONTEXT))
-                return false;
-            if (hasUpi && ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, METHOD_QUESTION_TEXT) || (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(padded, METHOD_QUESTION_WORDS)) && !hasDetail && !hasRequestAction)
-                return false;
-            if (hasUpi && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, CONFIRMATION_ACTION))
-                return false;
-            if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, FAILURE_CONTEXT) && !isUpiIdRequest)
-                return false;
-            if (!isUpiIdRequest)
+            if (!(0,_pattern_helpers__WEBPACK_IMPORTED_MODULE_11__.asksForUpiId)(text))
                 return false;
             await sendMessageWithTimeout(event.client, context.chatId, {
                 message: `Pay to my UPI Adress\n\nCopy paste full Msg👇🏻👇🏻👇🏻👇🏻\n\n`
             });
-            (0,_conversation_patterns_pattern_followup__WEBPACK_IMPORTED_MODULE_10__.schedulePatternFollowup)(event, context, 5000, { kind: 'send', message: _conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_6__.upiID }, { label: 'common.upi.id' });
+            (0,_conversation_patterns_pattern_followup__WEBPACK_IMPORTED_MODULE_10__.schedulePatternFollowup)(event, context, 5000, { kind: 'send', message: _conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_6__.upiID() }, { label: 'common.upi.id' });
             return true;
         }
     },
@@ -107042,18 +107204,19 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../../conversation/messages/pick-one */ "./src/conversation/messages/pick-one.ts");
 /* harmony import */ var _conversation_messages_objection_handling__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ../../conversation/messages/objection-handling */ "./src/conversation/messages/objection-handling.ts");
 /* harmony import */ var _conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ../../conversation/messages/standard-messages */ "./src/conversation/messages/standard-messages.ts");
-/* harmony import */ var _conversation_messages_upsell_messages__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ../../conversation/messages/upsell-messages */ "./src/conversation/messages/upsell-messages.ts");
-/* harmony import */ var _conversation_messages_post_show_resell__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../../conversation/messages/post-show-resell */ "./src/conversation/messages/post-show-resell.ts");
-/* harmony import */ var _replier__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ../../replier */ "./src/replier/index.ts");
-/* harmony import */ var _calls_proof_moment__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ../../calls/proof-moment */ "./src/calls/proof-moment.ts");
-/* harmony import */ var _conversation_patterns_pattern_followup__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ../../conversation/patterns/pattern-followup */ "./src/conversation/patterns/pattern-followup.ts");
-/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
-/* harmony import */ var _conversation_patterns_number_intent__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ../../conversation/patterns/number-intent */ "./src/conversation/patterns/number-intent.ts");
-/* harmony import */ var _pattern_helpers__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ./pattern-helpers */ "./src/pattern-handlers/common/pattern-helpers.ts");
-/* harmony import */ var _payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../../payments/screenshot/paid-to-us */ "./src/payments/screenshot/paid-to-us.ts");
-/* harmony import */ var _payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../../payments/proof-check/upi-ownership */ "./src/payments/proof-check/upi-ownership.ts");
-/* harmony import */ var _payments_upi__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../../payments/upi */ "./src/payments/upi.ts");
-/* harmony import */ var _payments_ladder__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../../payments/ladder */ "./src/payments/ladder.ts");
+/* harmony import */ var _conversation_messages_price_card__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ../../conversation/messages/price-card */ "./src/conversation/messages/price-card.ts");
+/* harmony import */ var _conversation_messages_upsell_messages__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../../conversation/messages/upsell-messages */ "./src/conversation/messages/upsell-messages.ts");
+/* harmony import */ var _conversation_messages_post_show_resell__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ../../conversation/messages/post-show-resell */ "./src/conversation/messages/post-show-resell.ts");
+/* harmony import */ var _replier__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ../../replier */ "./src/replier/index.ts");
+/* harmony import */ var _calls_proof_moment__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ../../calls/proof-moment */ "./src/calls/proof-moment.ts");
+/* harmony import */ var _conversation_patterns_pattern_followup__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ../../conversation/patterns/pattern-followup */ "./src/conversation/patterns/pattern-followup.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _conversation_patterns_number_intent__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../../conversation/patterns/number-intent */ "./src/conversation/patterns/number-intent.ts");
+/* harmony import */ var _pattern_helpers__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ./pattern-helpers */ "./src/pattern-handlers/common/pattern-helpers.ts");
+/* harmony import */ var _payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../../payments/screenshot/paid-to-us */ "./src/payments/screenshot/paid-to-us.ts");
+/* harmony import */ var _payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../../payments/proof-check/upi-ownership */ "./src/payments/proof-check/upi-ownership.ts");
+/* harmony import */ var _payments_upi__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../../payments/upi */ "./src/payments/upi.ts");
+/* harmony import */ var _payments_ladder__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ../../payments/ladder */ "./src/payments/ladder.ts");
 /** Common patterns, part of commonPatterns (order matters within equal priorities): Interests, what-are-you-doing, how-are-you, hmm, DP / QR / demo / voice-call / full-service questions. */
 
 
@@ -107073,7 +107236,8 @@ __webpack_require__.r(__webpack_exports__);
 
 
 
-const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_10__.Logger("tg-aut:common-patterns");
+
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_11__.Logger("tg-aut:common-patterns");
 const smallTalkPatterns = [
     {
         id: 'user_personal_interests_lifestyle_question',
@@ -107087,7 +107251,7 @@ const smallTalkPatterns = [
             const SLEEP_CONTEXT = ['you', 'your', 'ur ', 'going', 'not'];
             const isEating = ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, EATING_WORDS) || /\b(ate|eaten)\b/i.test(text)) &&
                 (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, PERSONAL_CONTEXT) &&
-                !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, _pattern_helpers__WEBPACK_IMPORTED_MODULE_12__.BODY_PART_TERMS) &&
+                !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, _pattern_helpers__WEBPACK_IMPORTED_MODULE_13__.BODY_PART_TERMS) &&
                 !/\b(cook|cooking|suck|sucking|lick|licking)\b/i.test(text);
             const isSleeping = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, SLEEP_WORDS) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, SLEEP_CONTEXT);
             if (isEating) {
@@ -107167,7 +107331,7 @@ const smallTalkPatterns = [
         scope: 'all',
         description: 'How are you queries',
         handler: async (event, text, allMsg, userDetails, context) => {
-            const EXCLUDED_CONTEXT = ['how are your', 'old', 'age', 'years', 'yrs', 'good', 'pay', ..._pattern_helpers__WEBPACK_IMPORTED_MODULE_12__.BODY_PART_TERMS];
+            const EXCLUDED_CONTEXT = ['how are your', 'old', 'age', 'years', 'yrs', 'good', 'pay', ..._pattern_helpers__WEBPACK_IMPORTED_MODULE_13__.BODY_PART_TERMS];
             const trimmed = text.trim().toLowerCase();
             const HOW_EXACT = [
                 'how are you', 'how are you?', 'how are you!', 'how r u', 'how r u?', 'hru?',
@@ -107247,8 +107411,8 @@ const smallTalkPatterns = [
         scope: 'all',
         description: 'QR code/scanner requests',
         handler: async (event, text, allMsg, userDetails, context) => {
-            if (!(0,_pattern_helpers__WEBPACK_IMPORTED_MODULE_12__.isPaymentAccessIssue)(text) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['scan', 'qr', 'barcode', 'bar code'])) {
-                await (0,_replier__WEBPACK_IMPORTED_MODULE_7__.pushToReplies)(event, context.chatId, `${_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.qr}\n\n${_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.link}`, './QR.jpg');
+            if (!(0,_pattern_helpers__WEBPACK_IMPORTED_MODULE_13__.isPaymentAccessIssue)(text) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['scan', 'qr', 'barcode', 'bar code'])) {
+                await (0,_replier__WEBPACK_IMPORTED_MODULE_8__.pushToReplies)(event, context.chatId, `${_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.qr}\n\n${_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.link}`, './QR.jpg');
                 return true;
             }
             return false;
@@ -107303,7 +107467,7 @@ const smallTalkPatterns = [
             const EXCLUDED_CONTEXT = ['fake', 'frau', 'scam', 'reco', 'laxmi'];
             // "banking name ...?" is a question cue; an account counts only in full (our banking name or UPI id).
             const CONFIRMATION_CUES = ['banking', 'is this right', 'this one', 'is this correct', 'right account', 'right number', 'sahi hai', 'correct hai'];
-            const namesOurAccount = (0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_13__.hasOurPayeeName)(text) || (0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_13__.showsOurUpiId)(text, (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_14__.ourUpiIds)(_payments_upi__WEBPACK_IMPORTED_MODULE_15__.UpiIds));
+            const namesOurAccount = (0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_14__.hasOurPayeeName)(text) || (0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_14__.showsOurUpiId)(text, (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_15__.ourUpiIds)(_payments_upi__WEBPACK_IMPORTED_MODULE_16__.UpiIds));
             if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, EXCLUDED_CONTEXT))
                 return false;
             if (!namesOurAccount && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, CONFIRMATION_CUES) && !text.trim().startsWith('.'))
@@ -107332,8 +107496,8 @@ const smallTalkPatterns = [
                 '**Take a Demo na baby!!**\nThen you will understand reyy! 🙃',
                 'Just **try the Demo** once baby!\nYou\'ll see na... trust me! 🙈',
             ]));
-            (0,_conversation_patterns_pattern_followup__WEBPACK_IMPORTED_MODULE_9__.schedulePatternFollowup)(event, context, 15000, {
-                kind: 'respond', text: (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)((0,_conversation_messages_post_show_resell__WEBPACK_IMPORTED_MODULE_6__.resellOr)(userDetails, (0,_conversation_messages_upsell_messages__WEBPACK_IMPORTED_MODULE_5__.getUpsellMessage)(userDetails.payAmount))),
+            (0,_conversation_patterns_pattern_followup__WEBPACK_IMPORTED_MODULE_10__.schedulePatternFollowup)(event, context, 15000, {
+                kind: 'respond', text: (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)((0,_conversation_messages_post_show_resell__WEBPACK_IMPORTED_MODULE_7__.resellOr)(userDetails, (0,_conversation_messages_upsell_messages__WEBPACK_IMPORTED_MODULE_6__.getUpsellMessage)(userDetails.payAmount))),
             }, { label: 'common.really.upsell' });
             return true;
         }
@@ -107380,7 +107544,7 @@ const smallTalkPatterns = [
             const isGiveDemo = hasDemoAction && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, DEMO);
             if (isGiveDemo) {
                 await (0,_conversation_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)([`**Trust Me** Once and **Take Demo!!**\n\n${(0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)([_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.just50, _conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.just50two])}`]));
-                (0,_conversation_patterns_pattern_followup__WEBPACK_IMPORTED_MODULE_9__.schedulePatternFollowup)(event, context, 17000, { kind: 'reply', text: '', file: './fifty.mp3' }, { label: 'common.giveDemo.fifty' });
+                (0,_conversation_patterns_pattern_followup__WEBPACK_IMPORTED_MODULE_10__.schedulePatternFollowup)(event, context, 17000, { kind: 'reply', text: '', file: './fifty.mp3' }, { label: 'common.giveDemo.fifty' });
                 return true;
             }
             return false;
@@ -107476,10 +107640,10 @@ const smallTalkPatterns = [
                 logger.debug(`[VoiceCall] Detected voice call mention in: "${text}" (type: ${voiceType})`);
                 // Asked again for the voice (or proof): ring them and play it instead of another voice note.
                 // Falls back to the voice message below (first request, busy, limits, privacy, off).
-                const { placed } = await (0,_calls_proof_moment__WEBPACK_IMPORTED_MODULE_8__.deliverProof)({
+                const { placed } = await (0,_calls_proof_moment__WEBPACK_IMPORTED_MODULE_9__.deliverProof)({
                     chatId: context.chatId,
-                    reply: (text, file) => (0,_replier__WEBPACK_IMPORTED_MODULE_7__.pushToReplies)(event, context.chatId, text, file),
-                    followUp: (Number(userDetails.payAmount) || 0) < _payments_ladder__WEBPACK_IMPORTED_MODULE_16__.DEMO_GRANT_MIN,
+                    reply: (text, file) => (0,_replier__WEBPACK_IMPORTED_MODULE_8__.pushToReplies)(event, context.chatId, text, file),
+                    followUp: (Number(userDetails.payAmount) || 0) < _payments_ladder__WEBPACK_IMPORTED_MODULE_17__.DEMO_GRANT_MIN,
                 }, 'voice');
                 if (placed)
                     return true;
@@ -107511,7 +107675,7 @@ const smallTalkPatterns = [
                 }
                 // Send voice sample after delay
                 // Relative path - FileSender resolves it. A failure is logged by the follow-up job.
-                (0,_conversation_patterns_pattern_followup__WEBPACK_IMPORTED_MODULE_9__.schedulePatternFollowup)(event, context, 15000, { kind: 'reply', text: '', file: './voice.mp3' }, { label: 'common.voiceCall.sample' });
+                (0,_conversation_patterns_pattern_followup__WEBPACK_IMPORTED_MODULE_10__.schedulePatternFollowup)(event, context, 15000, { kind: 'reply', text: '', file: './voice.mp3' }, { label: 'common.voiceCall.sample' });
                 return true;
             }
             return false;
@@ -107530,7 +107694,7 @@ const smallTalkPatterns = [
             const PRICE_WORDS = ['pric', 'prce', 'prc', 'cost', 'cst', 'rate', 'charge', 'amount', 'how much', 'kitn'];
             const SERVICE_CONTEXT = ['vc', 'video', 'call', 'service', 'min', 'minute'];
             const hasHowMuchPrice = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['how', 'hw', 'hm']) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['much', 'mch']);
-            const hasDurationUnit = (0,_pattern_helpers__WEBPACK_IMPORTED_MODULE_12__.containsPadded)(text, ['min', 'mins', 'minute', 'minutes']);
+            const hasDurationUnit = (0,_pattern_helpers__WEBPACK_IMPORTED_MODULE_13__.containsPadded)(text, ['min', 'mins', 'minute', 'minutes']);
             const asksFullPrice = ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, FULL_SERVICE) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, PRICE_WORDS))
                 || (((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, PRICE_WORDS) || hasHowMuchPrice) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, SERVICE_CONTEXT));
             const HOW_MUCH_FULL_EXCLUSION = ['how much full', 'how much for full', 'how much is full', 'how much in full'];
@@ -107556,7 +107720,7 @@ const smallTalkPatterns = [
                 return true;
             }
             const specificDurationPriceAsk = (hasHowMuchPrice && hasDurationUnit) ||
-                ((0,_conversation_patterns_number_intent__WEBPACK_IMPORTED_MODULE_11__.firstNumberFromText)(text) > 0 && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(normalized, ['kitna', 'kitne', 'kitni', 'kitn', 'kithna', 'kithne', 'kithni', 'entha', 'ethra']) && hasDurationUnit);
+                ((0,_conversation_patterns_number_intent__WEBPACK_IMPORTED_MODULE_12__.firstNumberFromText)(text) > 0 && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(normalized, ['kitna', 'kitne', 'kitni', 'kitn', 'kithna', 'kithne', 'kithni', 'entha', 'ethra']) && hasDurationUnit);
             if (specificDurationPriceAsk) {
                 await (0,_conversation_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)([_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.pricelist, ..._conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.pricelistArray]));
                 return true;
@@ -107564,7 +107728,7 @@ const smallTalkPatterns = [
             // Duration question
             const DURATION = ['how long', 'how much time', 'kitna time', 'kitni der', 'duration', 'time milega', 'how many min'];
             const DURATION_Q = ['how', 'kitna', 'kitne', 'kitni', 'kithna', 'kithne', 'kithni', 'entha', 'ethra', 'how much'];
-            const hasTimeWord = hasDurationUnit || (0,_pattern_helpers__WEBPACK_IMPORTED_MODULE_12__.containsPadded)(text, ['time', 'duration', 'der', 'long']);
+            const hasTimeWord = hasDurationUnit || (0,_pattern_helpers__WEBPACK_IMPORTED_MODULE_13__.containsPadded)(text, ['time', 'duration', 'der', 'long']);
             const isDuration = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, DURATION)
                 || ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, DURATION_Q) && hasTimeWord);
             if (isDuration) {
@@ -107572,9 +107736,12 @@ const smallTalkPatterns = [
                 return true;
             }
             // Full service pricelist
-            const FULL_CONTEXT = ['full ', 'cost', 'serv', '1 hr', 'hour', 'hr ', 'what options', 'what plans'];
-            if (asksFullPrice || (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, FULL_CONTEXT)) {
-                await (0,_conversation_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_2__.pickOneMsg)([_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.pricelist, ..._conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.pricelistArray]));
+            const FULL_CONTEXT = ['cost', 'serv', '1 hr', 'hour', 'hr ', 'what options', 'what plans'];
+            // "full body pic plz" is a picture request (the picture handlers answer it), not the full service.
+            if (asksFullPrice || ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, ['full ']) && !(0,_pattern_helpers__WEBPACK_IMPORTED_MODULE_13__.fullMeansPictureRequest)(text)) || (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_1__.contains)(text, FULL_CONTEXT)) {
+                // Only a call, video or demo ask moves to the ₹50 demo offer; "full service" / "1 hour" keep the list.
+                const callOrDemoAsk = (0,_pattern_helpers__WEBPACK_IMPORTED_MODULE_13__.containsPadded)(text, ['call', 'cal', 'vc', 'video', 'vedio', 'demo']);
+                await (0,_conversation_respond__WEBPACK_IMPORTED_MODULE_0__.respond)(event, (0,_conversation_messages_price_card__WEBPACK_IMPORTED_MODULE_5__.priceCard)(userDetails, asksFullPrice || !callOrDemoAsk, [_conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.pricelist, ..._conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_4__.pricelistArray]));
                 return true;
             }
             // Bare price ask -> demo/price menu
@@ -107733,12 +107900,18 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   getCallRequestType: () => (/* binding */ getCallRequestType),
 /* harmony export */   isCallRequest: () => (/* binding */ isCallRequest),
 /* harmony export */   isCallRequestExcluded: () => (/* binding */ isCallRequestExcluded),
+/* harmony export */   isOwedCallAsk: () => (/* binding */ isOwedCallAsk),
+/* harmony export */   refusesCall: () => (/* binding */ refusesCall),
 /* harmony export */   videoCallRegex: () => (/* binding */ videoCallRegex)
 /* harmony export */ });
+// Words of the message; a dot at either end is punctuation ("call me." is "call me").
 const tokenized = (text) => text
     .toLowerCase()
     .split(/[^a-z0-9.]+/)
+    .map((t) => t.replace(/^\.+|\.+$/g, ""))
     .filter(Boolean);
+/** A stretched word reads as the word: "mee" / "meee" = "me", "karr" = "kar", "plss" = "pls". */
+const unstretched = (token) => token.replace(/([a-z])\1+/g, "$1");
 const contains = (text, words) => {
     const normalized = text.toLowerCase();
     const tokens = tokenized(text);
@@ -107747,10 +107920,13 @@ const contains = (text, words) => {
         if (needle.includes(" ") || needle.includes(".")) {
             return normalized.includes(needle);
         }
-        return tokens.includes(needle);
+        return tokens.some((t) => t === needle || unstretched(t) === needle);
     });
 };
-const LATER = ["later", "baad", "badme", "bad me", "tomorrow", "tmrw", "wait", "not now", "nt now"];
+// A pasted link ("https://t.me/keerthi_vc_2") is not an ask, whatever words are inside it.
+const LINK = /https?:\/\/|t\.me\//;
+// "baadme" / "baadmein" / "badmein" are one word for "later" (paid-patterns read these lists as substrings until 2026-12-26).
+const LATER = ["later", "baad", "badme", "baadme", "baadmein", "badmein", "bad me", "tomorrow", "tmrw", "wait", "not now", "nt now"];
 const NEGATIVE = ["no call", "not call", "dont call", "don't call", "do not call", "nahi call", "nhi call", "call nahi", "call nhi", "mat call"];
 // Call pause (calls/call-pause.ts): pause automatic calls ONLY when the user clearly says "not now". A complaint or an
 // ask ("still no call", "call nahi aaya", "you did not call me", "plz call back", "are you busy?") must never pause:
@@ -107759,6 +107935,20 @@ const NEGATIVE = ["no call", "not call", "dont call", "don't call", "do not call
 const spacedWords = (s) => ` ${s.toLowerCase().replace(/['’]/g, "").split(/[^a-z0-9]+/).filter(Boolean).join(" ")} `;
 const CALL_WORD = "(call|calls|cal|vc|video|video call)";
 const DURATION = "\\d+ ?(m|min|mins|minute|minutes|h|hr|hrs|hour|hours)";
+// He refuses the call: "i dont want call", "i want to cancel the call", "call krna nahi" (live 2026-12-26). Not a call ask.
+const REFUSAL = new RegExp(
+// "u dont wanna call me" is his complaint about her, not his refusal.
+`(?<! (you|u|ur)) (dont|do not|didnt|not|no) (want|need|wanna) (a |any |the |to )?(video )?${CALL_WORD} ` +
+    `| cancel (the |my |this |that )?(video )?${CALL_WORD} | ${CALL_WORD} cancel ` +
+    `| ${CALL_WORD} (krna|karna|karni|krni|karo|kro|chahiye|chaiye) (nahi|nhi|nai|nahin) `);
+// The whole message is "no video call" / "no vc" / "no vdo call", maybe with baby / pls: a refusal. With more words
+// ("no video call came yet") it stays a complaint.
+const BARE_NO_CALL = /^ no (video call|vdo call|vido call|vedio call|video|vdo|vc|call|calls)( (baby|babe|pls|plz|please|yaar|jaan|dear))* $/;
+/** He refuses the call (REFUSAL and BARE_NO_CALL above). */
+const refusesCall = (text) => {
+    const said = spacedWords(text);
+    return REFUSAL.test(said) || BARE_NO_CALL.test(said);
+};
 // "call me after 5 min" / "in 1 hour" / "call back in 5 minute": a later call, not a call now.
 const AFTER_A_WHILE = new RegExp(` (after|in) ${DURATION} `);
 // Unmistakable even inside a complaint: "don't call", "call mat karo".
@@ -107814,12 +108004,14 @@ function complainsOrAsksForCall(text) {
 function isCallRequestExcluded(text) {
     const FUTURE = ["will call", "going to call", "shall call"];
     const DURATION_CONTEXT = ["duration", "minute", "minutes", "mins", "min ", "how long", "kitni der", "kitna time", "call time", "vc minutes"];
-    const ACTION_NOW = ["now", "abhi", "kar", "karo", "lagao", "laga", "start"];
-    const PRICE_CONTEXT = ["price", "rate", "cost", "amount", "charge", "charges", "kitna", "how much"];
+    const ACTION_NOW = ["now", "abhi", "kar", "karo", "karogi", "karoge", "kro", "krogi", "lagao", "laga", "start"];
+    const PRICE_CONTEXT = ["price", "prices", "rate", "rates", "cost", "costly", "amount", "charge", "charges", "kitna", "how much"];
     const CUT_CONTEXT = ["call cut", "cut call", "network cut", "call dropped", "call drop", "call disconnect", "call disconnected", "call got disconnected", "network gaya call", "call ended", "call end", "call over", "call band", "call ruk", "call chala", "call not connecting", "video stopped", "video stuck", "voice stopped", "audio stopped", "screen froze", "screen freeze", "screen hang", "net issue call", "network problem call", "call lag", "call lagging", "lag in call", "no voice in call", "no video in call"];
     const REPEAT_CONTEXT = ["again", "one more", "once more", "repeat", "next call", "call again", "more call", "more vc", "another call", "aur call", "phirse call", "phir se call", "dobara call", "call dobara", "reconnect", "connect again", "again connect call", "continue call", "continue vc", "call continue", "restart call", "call restart", "resume call", "call resume", "start again"];
-    return (contains(text, LATER) ||
+    return (LINK.test(text.toLowerCase()) ||
+        contains(text, LATER) ||
         contains(text, NEGATIVE) ||
+        refusesCall(text) ||
         contains(text, FUTURE) ||
         contains(text, PRICE_CONTEXT) ||
         contains(text, CUT_CONTEXT) ||
@@ -107828,9 +108020,9 @@ function isCallRequestExcluded(text) {
 }
 function getCallRequestType(text) {
     const CALL = ["call", "cal", "coll", "voice call"];
-    const VIDEO = ["video", "vedio", "vid", "vc", "v.c.", "video call"];
-    const REQUEST = ["me", "mujhe", "muje", "kar", "karo", "lagao", "laga", "do", "start", "can you", "please", "pls", "plz", "now", "abhi"];
-    const EXPLICIT = ["pussy", "chut", "nude", "naked", "boob", "sex", "fuck", "hot"];
+    const VIDEO = ["video", "vedio", "vid", "vc", "v.c.", "vcl", "video call"];
+    const REQUEST = ["me", "mujhe", "muje", "kar", "karo", "karogi", "karoge", "kro", "krogi", "krna", "karna", "karta", "karte", "kijye", "kijiye", "lagao", "laga", "do", "forget", "come", "want", "start", "can you", "please", "pls", "plz", "now", "abhi"];
+    const EXPLICIT = ["pussy", "chut", "nude", "naked", "boob", "boobs", "sex", "sexy", "fuck", "hot"];
     const SEX_CHAT = ["sexting", "sext", "sex chat", "dirty chat", "naughty chat", "nude chat", "hot chat"];
     if (isCallRequestExcluded(text))
         return null;
@@ -107838,7 +108030,7 @@ function getCallRequestType(text) {
         return "sex_chat";
     if (contains(text, EXPLICIT) && (contains(text, VIDEO) || contains(text, CALL)))
         return "explicit_video";
-    if (contains(text, ["vc", "v.c.", "video call", "voice call"]) ||
+    if (contains(text, ["vc", "v.c.", "vcl", "video call", "voice call"]) ||
         (contains(text, VIDEO) && contains(text, CALL)) ||
         (contains(text, CALL) && contains(text, REQUEST)) ||
         isBareCallAsk(text, [...CALL, ...REQUEST])) {
@@ -107848,18 +108040,45 @@ function getCallRequestType(text) {
 }
 /**
  * The whole message is a call ask: a call word and nothing but ask words ("call", "call?", "call kab", "jaldi call",
- * "call baby"). A payer owed a show typed bare "call" three times and got catch-all lines (shruthi1 587721161,
- * 2026-10-24); longer text with "call" in it ("call cut ho gaya", "kal call karunga") is not an ask by itself.
+ * "call baby", "make a call", "call new"). A payer owed a show typed bare "call" three times and got catch-all lines
+ * (shruthi1 587721161, 2026-10-24); longer text with "call" in it ("call cut ho gaya", "kal call karunga") is not an ask
+ * by itself.
  */
 function isBareCallAsk(text, askWords) {
     const tokens = tokenized(text);
-    const ask = new Set([...askWords, "kab", "jaldi", "fast", "baby", "babe", "na", "yaar", "jaan", "dear", "ok", "okay"]);
+    const ask = new Set([...askWords, "kab", "jaldi", "fast", "baby", "babe", "na", "yaar", "jaan", "dear", "ok", "okay", "make", "a", "new"]);
     return tokens.length > 0 && tokens.length <= 4 && tokens.some((t) => t === "call" || t === "cal") && tokens.every((t) => ask.has(t));
 }
 /** A request for a (video) call: the one call-ask test every reply path uses. */
 function isCallRequest(text) {
     const type = getCallRequestType((text ?? "").toLowerCase());
     return type === "video_call" || type === "explicit_video";
+}
+// Spellings a payer owed a show used for his call (review R7, 2026-12-26): "vdo call koro", "call karen", "kariye call",
+// "u ferr vido call". Too loose for everyone (an unpaid "call karen?" is small talk), so only payer
+// paths read it.
+const OWED_CALL_WORDS = ["call", "cal", "coll"];
+const OWED_VIDEO_WORDS = ["vdo", "vido", "vidio", "vedeo", "video", "vedio", "vid"];
+const OWED_PRICE_WORDS = ["rs", "rupees", "rupee", "rupaye", "price", "rate", "cost", "kitna", "kitne", "how much", "paisa", "paise", "amount"];
+const OWED_ASK_WORDS = ["koro", "karo", "karen", "karein", "kare", "kariye", "kariya", "kijiye", "kijye", "kro", "kar"];
+/**
+ * A call ask from a payer (show still owed, or used up): every isCallRequest ask, plus the looser spellings above (a call word
+ * with a video spelling or a Hindi/Bengali ask word). Same exclusions: a refusal, "later", a price or a cut call is never
+ * an ask. Callers must be on a payer-only path; never use this for unpaid users.
+ */
+function isOwedCallAsk(text) {
+    const said = (text ?? "").toLowerCase();
+    if (isCallRequest(said))
+        return true;
+    // The refusal test reads "video": "cancel the vdo call" is "cancel the video call".
+    const asVideo = said.replace(/\b(vdo|vido|vidio|vedeo|vedio)\b/g, "video");
+    if (isCallRequestExcluded(said) || refusesCall(asVideo))
+        return false;
+    // The loose spellings are short asks: a price question ("one photo sur 100 rs vidio call") or a long message (a
+    // complaint about a recorded show) is not one.
+    if (tokenized(said).length > 6 || contains(said, OWED_PRICE_WORDS) || /\d ?₹|₹ ?\d/.test(said))
+        return false;
+    return contains(said, OWED_CALL_WORDS) && (contains(said, OWED_VIDEO_WORDS) || contains(said, OWED_ASK_WORDS));
 }
 const callRequestExclusionRegex = { test: isCallRequestExcluded };
 const videoCallRegex = { test: (text) => getCallRequestType(text) === "video_call" };
@@ -108030,9 +108249,12 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   explicitContentMediaRegex: () => (/* binding */ explicitContentMediaRegex),
 /* harmony export */   getContentRequestType: () => (/* binding */ getContentRequestType),
 /* harmony export */   numberedContentRegex: () => (/* binding */ numberedContentRegex),
+/* harmony export */   refusesPicOrMeansPaymentProof: () => (/* binding */ refusesPicOrMeansPaymentProof),
 /* harmony export */   showSendRegex: () => (/* binding */ showSendRegex)
 /* harmony export */ });
-/* harmony import */ var _commonPatterns__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ./commonPatterns */ "./src/pattern-handlers/regex/commonPatterns.ts");
+/* harmony import */ var _tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/core/utils/contains */ "../../packages/tg-core/src/utils/contains.ts");
+/* harmony import */ var _common_pattern_helpers__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../common/pattern-helpers */ "./src/pattern-handlers/common/pattern-helpers.ts");
+/* harmony import */ var _commonPatterns__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ./commonPatterns */ "./src/pattern-handlers/regex/commonPatterns.ts");
 /**
  * Content Request Regex Patterns
  *
@@ -108044,37 +108266,135 @@ __webpack_require__.r(__webpack_exports__);
  * 2. Only if no exclusions match, run positive match regexes
  */
 
+
+
 // Loosened: Match if keywords exist without strict ordering
-const showSendRegex = new RegExp(`(${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.showSendWords}.*?(${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.picWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.videoWords})|(${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.picWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.videoWords}).*?${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.showSendWords})`, 'i');
-const numberedContentRegex = new RegExp(`(one|ek).{0,15}(${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.picWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.videoWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.demoWords}|boob|bob)`, 'i');
-const directContentRegex = new RegExp(`(${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.picWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.videoWords}|demo|dmo|demu|sample|sampl|trail|tril|trial)|(${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.yourWords}).{0,15}(${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.picWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.videoWords})`, 'i');
+const showSendRegex = new RegExp(`(${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.showSendWords}.*?(${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.picWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.videoWords})|(${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.picWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.videoWords}).*?${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.showSendWords})`, 'i');
+const numberedContentRegex = new RegExp(`(one|ek).{0,15}(${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.picWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.videoWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.demoWords}|boob|bob)`, 'i');
+const directContentRegex = new RegExp(`(${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.picWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.videoWords}|demo|dmo|demu|sample|sampl|trail|tril|trial)|(${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.yourWords}).{0,15}(${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.picWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.videoWords})`, 'i');
 // Loosened: Match if keywords exist without strict ordering
-const explicitContentMediaRegex = new RegExp(`(${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.explicitWords}.*?(${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.picWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.videoWords})|(${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.picWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.videoWords}).*?${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.explicitWords})`, 'i');
-const pricePattern = `${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.priceWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.fullWords}|hour|complete|night|${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.giveWords}.{0,10}${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.meWords}.{0,10}${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.demoWords}`;
+const explicitContentMediaRegex = new RegExp(`(${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.explicitWords}.*?(${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.picWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.videoWords})|(${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.picWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.videoWords}).*?${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.explicitWords})`, 'i');
+const pricePattern = `${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.priceWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.fullWords}|hour|complete|night|${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.giveWords}.{0,10}${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.meWords}.{0,10}${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.demoWords}`;
 const profilePattern = `\\b(dp|profile|prof)\\b|display.{0,10}(pic|pik)|\\b(who|is|are|that|this)\\b.{0,20}\\b(you|u|your|ur|yor|yur)\\b.{0,20}\\b(pic|photo|image|dp|profile)?\\b`;
-const descriptiveMediaPattern = `(this|that).{0,8}(${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.picWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.videoWords}|image|img).{0,15}(show|shows|showing|contains|has|is|was)`;
-const negativeMediaPattern = `(no|not|dont|don't|do\\s+not|nahi|nhi|nai|interest|interested).{0,15}(${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.picWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.videoWords}|demo|sample)|(${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.picWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.videoWords}|demo|sample).{0,15}(no|not|dont|don't|do\\s+not|nahi|nhi|nai|interest|interested)`;
-const contentRequestExclusionRegex = new RegExp(`(${pricePattern}|${profilePattern}|${descriptiveMediaPattern}|${negativeMediaPattern}|\\b${_commonPatterns__WEBPACK_IMPORTED_MODULE_0__.familyWords}\\b)`, 'i');
+const descriptiveMediaPattern = `(this|that).{0,8}(${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.picWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.videoWords}|image|img).{0,15}(show|shows|showing|contains|has|is|was)`;
+const negativeMediaPattern = `(no|not|dont|don't|do\\s+not|nahi|nhi|nai|interest|interested).{0,15}(${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.picWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.videoWords}|demo|sample)|(${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.picWords}|${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.videoWords}|demo|sample).{0,15}(no|not|dont|don't|do\\s+not|nahi|nhi|nai|interest|interested)`;
+const contentRequestExclusionRegex = new RegExp(`(${pricePattern}|${profilePattern}|${descriptiveMediaPattern}|${negativeMediaPattern}|\\b${_commonPatterns__WEBPACK_IMPORTED_MODULE_2__.familyWords}\\b)`, 'i');
 const contentRequestRegex = new RegExp(`(${showSendRegex.source})|(${numberedContentRegex.source})|(${directContentRegex.source})|(${explicitContentMediaRegex.source})`, 'i');
+/** A picture, for the short pic asks below ("pic do", "photo bejo", "more pics", "pic please"). */
+const PICTURE = ['pic', 'pics', 'picture', 'pictures', 'photo', 'photos', 'image', 'img', 'snap', 'selfie'];
+/** Whole words: "do" is not "done"/"dont", "more" is not "moreover". */
+const PIC_ASK = ['do', 'bejo', 'more', 'please', 'pls', 'plz'];
+/** A picture or video word, as a whole token. */
+const MEDIA_TOKENS = [...PICTURE, 'video', 'videos', 'vid', 'vids'];
+/** Before a media word: "no more pics", "dont send pics", "stop sending pics", "enough pics", "nahi chahiye pic". */
+const REFUSE_BEFORE = ['no', 'not', 'dont', "don't", 'dnt', 'stop', 'enough', 'nahi', 'nhi', 'mat', 'never'];
+/** After a media word: "pic mat bhejo", "pics nahi chahiye". */
+const REFUSE_AFTER = ['mat', 'mt', 'nahi', 'nhi'];
+/** Words that may stand between a refusal and the media word. */
+const REFUSE_GAP = ['more', 'any', 'the', 'extra', 'chahiye', 'chaiye', 'need', 'want'];
+/** "dont send pics", "stop sending pics": only these refusals may take a send verb ("no send pic 1st" is an ask). */
+const REFUSE_SEND = ['dont', "don't", 'dnt', 'stop'];
+const SEND_GAP = [...REFUSE_GAP, 'send', 'sending'];
+/** An ask verb right after the media word turns "no photo bejo" / "nahi photo dalo" into an ask. */
+const ASK_AFTER_MEDIA = ['bejo', 'bhejo', 'bhej', 'send', 'kar', 'karo', 'do', 'dalo', 'dedo', 'de', 'give', 'share', 'dikha', 'dikhao'];
+/** "you not send pic", "you send me voice not pic": a complaint about her, when "you" comes up to 4 words before. */
+const YOU = ['you', 'u', 'ur', 'tum', 'tu'];
+/** "agar pic nahi dogi to": a condition, not a refusal. */
+const CONDITION = ['agar', 'if', 'warna', 'varna'];
+/** A payment proof word: "photo of payment", "payment screenshot pic" is the receipt, not a pic ask. */
+const PAYMENT_PROOF = ['payment', 'payments', 'paymnt', 'pymnt', 'upi', 'gpay', 'phonepe', 'paytm', 'receipt', 'transaction', 'txn', 'utr', 'screenshot', 'ss'];
+/** Words that may join a media word and a payment word: "photo of the payment", "payment ka photo". */
+const PROOF_GAP = ['of', 'for', 'the', 'my', 'ka', 'ki', 'ke'];
+function tokens(text) {
+    return text.toLowerCase().split(/[^a-z0-9']+/).filter(Boolean);
+}
+/** True when `from` reaches a word in `targets` going `step` (+1/-1), skipping only `gap` words, within 3 tokens. */
+function reaches(words, from, step, targets, gap) {
+    for (let i = from + step, n = 0; i >= 0 && i < words.length && n < 3; i += step, n++) {
+        if (targets.includes(words[i]))
+            return true;
+        if (!gap.includes(words[i]))
+            return false;
+    }
+    return false;
+}
+/** Index of the first media word after `from`, skipping only `gap` words, within 3 tokens; -1 when none. */
+function mediaAfter(words, from, gap) {
+    for (let i = from + 1; i < words.length && i <= from + 3; i++) {
+        if (MEDIA_TOKENS.includes(words[i]))
+            return i;
+        if (!gap.includes(words[i]))
+            return -1;
+    }
+    return -1;
+}
+/** "No more pics", "no pic", "pic mat bhejo": the user refuses pictures. Not "no photo bejo" (an ask verb follows the
+ *  picture), "you not send pic" (a complaint about her) or "agar pic nahi dogi to" (a condition). */
+function refusesMedia(words) {
+    if (words.some((w) => CONDITION.includes(w)))
+        return false;
+    return words.some((w, i) => {
+        if (REFUSE_BEFORE.includes(w)) {
+            const m = mediaAfter(words, i, REFUSE_SEND.includes(w) ? SEND_GAP : REFUSE_GAP);
+            if (m < 0 || ASK_AFTER_MEDIA.includes(words[m + 1]))
+                return false;
+            return !words.slice(Math.max(0, i - 4), i).some((x) => YOU.includes(x));
+        }
+        return MEDIA_TOKENS.includes(w) && REFUSE_AFTER.includes(words[i + 1]);
+    });
+}
+/** "do you need photo of payment", "send payment pic?": the payment proof, not a pic ask. */
+function mediaOfPayment(words) {
+    return words.some((w, i) => MEDIA_TOKENS.includes(w) &&
+        (reaches(words, i, 1, PAYMENT_PROOF, PROOF_GAP) || reaches(words, i, -1, PAYMENT_PROOF, PROOF_GAP)));
+}
+/** A pic refusal ("No more pics") or the payment proof ("photo of payment"): never a pic ask, paid or unpaid. */
+function refusesPicOrMeansPaymentProof(text) {
+    const words = tokens(text);
+    return refusesMedia(words) || mediaOfPayment(words);
+}
 /**
- * Nested classifier for media/pic content requests. Returns the matched sub-type, or
- * null when excluded / not a content request. Mirrors the inline checks in
- * paidPatterns.ts:paid_user_pic_photo_request EXACTLY (exclusion first, then the same
- * OR-combination), so its match decision is behavior-identical to that handler:
- *   match = (showSend OR (numbered AND direct) OR explicitMedia) AND NOT exclusion.
- * (hasPicWithAction = directContent AND showSend is subsumed by showSend alone, so it is
- * not a separate branch.)
+ * The one media/pic request classifier (paid_user_pic_photo_request reads it). Returns the sub-type, or null when
+ * excluded / not a content request. Exclusions first: a price, profile or family question, a refusal ("no pic",
+ * "no more pics"), the payment proof ("photo of payment"), a description ("this pic is ..."), and "full" unless it is a
+ * picture request ("full body pic plz").
  */
 function getContentRequestType(text) {
-    if (contentRequestExclusionRegex.test(text)) {
+    const MEDIA = ['pic', 'pics', 'photo', 'photos', 'image', 'img', 'snap', 'selfie', 'video', 'media'];
+    const PIC_VIDEO = ['pic', 'pics', 'photo', 'photos', 'image', 'img', 'snap', 'selfie', 'video'];
+    const DEMO = ['demo', 'dmo', 'demu', 'sample', 'sampl', 'trail', 'tril', 'trial'];
+    const SHOW_SEND = ['send', 'show', 'bhej', 'bhejo', 'dikha', 'give', 'dedo', 'de do', 'share'];
+    const EXPLICIT = ['nude', 'naked', 'pussy', 'chut', 'boob', 'bob', 'tits', 'ass', 'sex', 'explicit'];
+    const PRICE = ['price', 'prc', 'prce', 'pric', 'cost', 'rate', 'amount', 'charge', 'hour', 'complete', 'night'];
+    const PROFILE = ['dp', 'profile', 'prof', 'display pic', 'display pik', 'who are you', 'who is you', 'is that you', 'are that you'];
+    const FAMILY = ['mother', 'father', 'sister', 'brother', 'family'];
+    const NEGATIVE_MEDIA = ['no pic', 'not pic', 'dont pic', "don't pic", 'no video', 'not video', 'dont video', 'not demo', 'no demo'];
+    if ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, PRICE) ||
+        // "full" is the full service, except in a picture request ("full body pic plz").
+        ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, ['full']) && !(0,_common_pattern_helpers__WEBPACK_IMPORTED_MODULE_1__.fullMeansPictureRequest)(text)) ||
+        (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, PROFILE) ||
+        (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, FAMILY) ||
+        (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, NEGATIVE_MEDIA) ||
+        refusesPicOrMeansPaymentProof(text) ||
+        ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, ['this', 'that']) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, MEDIA) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, ['show', 'shows', 'showing', 'contains', 'has', 'is', 'was']))) {
         return null;
     }
-    if (showSendRegex.test(text))
+    const showSend = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, SHOW_SEND) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, PIC_VIDEO);
+    // A short pic ask ("pic do", "more pics"): whole words ("spicy" is not "pic"); a demo or explicit ask keeps its reply.
+    const picAsk = (0,_common_pattern_helpers__WEBPACK_IMPORTED_MODULE_1__.hasWordOrPhrase)(text, PIC_ASK) && (0,_common_pattern_helpers__WEBPACK_IMPORTED_MODULE_1__.hasWordOrPhrase)(text, PICTURE) && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, DEMO);
+    const numbered = (0,_common_pattern_helpers__WEBPACK_IMPORTED_MODULE_1__.hasWordOrPhrase)(text, ['one', 'ek', '1']) && ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, PIC_VIDEO) || (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, DEMO) || (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, ['boob', 'bob']));
+    const direct = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, [...MEDIA, ...DEMO]) || ((0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, ['your', 'ur']) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, PIC_VIDEO));
+    const explicitMedia = (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, EXPLICIT) && (0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_0__.contains)(text, PIC_VIDEO);
+    if (showSend)
         return 'show_send';
-    if (numberedContentRegex.test(text) && directContentRegex.test(text))
+    if (numbered && direct)
         return 'numbered';
-    if (explicitContentMediaRegex.test(text))
+    if (explicitMedia)
         return 'explicit_media';
+    if (picAsk)
+        return 'show_send';
+    if ((0,_common_pattern_helpers__WEBPACK_IMPORTED_MODULE_1__.fullMeansPictureRequest)(text))
+        return 'show_send';
     return null;
 }
 /**
@@ -108446,6 +108766,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   isDirtyTalkRequest: () => (/* reexport safe */ _sexualActsRegex__WEBPACK_IMPORTED_MODULE_19__.isDirtyTalkRequest),
 /* harmony export */   isDurationExcluded: () => (/* reexport safe */ _durationRegex__WEBPACK_IMPORTED_MODULE_15__.isDurationExcluded),
 /* harmony export */   isHornyStatus: () => (/* reexport safe */ _sexualActsRegex__WEBPACK_IMPORTED_MODULE_19__.isHornyStatus),
+/* harmony export */   isOwedCallAsk: () => (/* reexport safe */ _callRequestRegex__WEBPACK_IMPORTED_MODULE_13__.isOwedCallAsk),
 /* harmony export */   isServiceDescriptionQuestion: () => (/* reexport safe */ _serviceDescriptionRegex__WEBPACK_IMPORTED_MODULE_18__.isServiceDescriptionQuestion),
 /* harmony export */   isUrgencyExcluded: () => (/* reexport safe */ _urgencyRegex__WEBPACK_IMPORTED_MODULE_20__.isUrgencyExcluded),
 /* harmony export */   isUrgencyRequest: () => (/* reexport safe */ _urgencyRegex__WEBPACK_IMPORTED_MODULE_20__.isUrgencyRequest),
@@ -108495,6 +108816,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   profileSimpleArray: () => (/* reexport safe */ _utilityPatterns__WEBPACK_IMPORTED_MODULE_11__.profileSimpleArray),
 /* harmony export */   profileWords: () => (/* reexport safe */ _utilityPatterns__WEBPACK_IMPORTED_MODULE_11__.profileWords),
 /* harmony export */   questionWords: () => (/* reexport safe */ _utilityPatterns__WEBPACK_IMPORTED_MODULE_11__.questionWords),
+/* harmony export */   refusesCall: () => (/* reexport safe */ _callRequestRegex__WEBPACK_IMPORTED_MODULE_13__.refusesCall),
+/* harmony export */   refusesPicOrMeansPaymentProof: () => (/* reexport safe */ _contentRequestRegex__WEBPACK_IMPORTED_MODULE_14__.refusesPicOrMeansPaymentProof),
 /* harmony export */   serviceArray: () => (/* reexport safe */ _servicePatterns__WEBPACK_IMPORTED_MODULE_3__.serviceArray),
 /* harmony export */   serviceContextRegex: () => (/* reexport safe */ _durationRegex__WEBPACK_IMPORTED_MODULE_15__.serviceContextRegex),
 /* harmony export */   serviceDescriptionExclusionRegex: () => (/* reexport safe */ _serviceDescriptionRegex__WEBPACK_IMPORTED_MODULE_18__.serviceDescriptionExclusionRegex),
@@ -110624,6 +110947,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   cycleStartUpdate: () => (/* binding */ cycleStartUpdate),
 /* harmony export */   cycleVideos: () => (/* binding */ cycleVideos),
 /* harmony export */   demoDeliveredUpdate: () => (/* binding */ demoDeliveredUpdate),
+/* harmony export */   demoOfferDue: () => (/* binding */ demoOfferDue),
 /* harmony export */   fullShowSpacingPassed: () => (/* binding */ fullShowSpacingPassed),
 /* harmony export */   fullTierShowAllowed: () => (/* binding */ fullTierShowAllowed),
 /* harmony export */   hasPendingPaidService: () => (/* binding */ hasPendingPaidService),
@@ -110853,6 +111177,17 @@ function hasPendingPaidService(user) {
     if (s.highest >= HIGH_TIER_PAY)
         return true;
     return nextOwedRung(user) !== null;
+}
+/**
+ * The demo is still the next step to sell: the highest payment bought pictures only (demo band, under PAID_MIN), and
+ * there was no demo and no call. Owner rule: demo first, then the second show, then full, so a call or "full" ask from
+ * this user gets the demo offer, not the full price list. From PAID_MIN the demo is paid for: never offered for sale.
+ */
+function demoOfferDue(user) {
+    if (!user || isBlocked(user))
+        return false;
+    const s = ladderState(user);
+    return tierFor(s.highest) === 'demo' && s.highest < PAID_MIN && !s.demoGiven && amountOf(user.callTime) === 0 && lengthOf(user.videos) === 0;
 }
 /** A paying user: a balance of PAID_USER_MIN or more, or more than PAID_USER_MIN_PAYMENTS payments (paidCount). */
 function isPaidUser(user) {
@@ -128968,7 +129303,7 @@ function buildRouteMessages() {
         just50two: _conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_7__.just50two,
         link: _conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_7__.link,
         dir: _conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_7__.dir,
-        upiID: _conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_7__.upiID,
+        upiID: _conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_7__.upiID(),
         pricelist: _conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_7__.pricelist,
         pricelistArray: _conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_7__.pricelistArray,
         botArray: _conversation_messages_standard_messages__WEBPACK_IMPORTED_MODULE_7__.botArray,
