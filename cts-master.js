@@ -1497,6 +1497,7 @@ const payment_health_module_1 = __webpack_require__(/*! ./components/payment-hea
 const file_module_1 = __webpack_require__(/*! ./components/files/file.module */ "./src/components/files/file.module.ts");
 const client_channels_module_1 = __webpack_require__(/*! ./components/client-channels/client-channels.module */ "./src/components/client-channels/client-channels.module.ts");
 const web_push_module_1 = __webpack_require__(/*! ./components/web-push/web-push.module */ "./src/components/web-push/web-push.module.ts");
+const review_alerts_module_1 = __webpack_require__(/*! ./components/review-alerts/review-alerts.module */ "./src/components/review-alerts/review-alerts.module.ts");
 const web_chat_module_1 = __webpack_require__(/*! ./components/web-chat/web-chat.module */ "./src/components/web-chat/web-chat.module.ts");
 const app_service_1 = __webpack_require__(/*! ./app.service */ "./src/app.service.ts");
 const runtime_config_service_1 = __webpack_require__(/*! ./control-plane/config/runtime-config.service */ "./src/control-plane/config/runtime-config.service.ts");
@@ -1545,6 +1546,7 @@ exports.AppModule = AppModule = __decorate([
             collection_insights_module_1.CollectionInsightsModule,
             client_channels_module_1.ClientChannelsModule,
             web_push_module_1.WebPushModule,
+            review_alerts_module_1.ReviewAlertsModule,
             web_chat_module_1.WebChatModule,
             file_module_1.FileModule.register(),
         ],
@@ -48642,7 +48644,7 @@ function summaryOf(r) {
 
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.MIN_UTR_LENGTH = exports.RISK = exports.MIN_CLIENT_CREDITS = exports.DEFAULT_REVIEW_OPTIONS = exports.FAKE_REASON_CODES = exports.FAKE_OUTCOMES = exports.FLAGGED_OUTCOMES = exports.REVIEW_FAKE_SCORE = exports.COUNT_STATES = exports.PROOF_STATES = void 0;
+exports.MIN_UTR_LENGTH = exports.RISK = exports.MIN_CLIENT_CREDITS = exports.DEFAULT_REVIEW_OPTIONS = exports.PROOF_RESULTS = exports.FAKE_REASON_CODES = exports.FAKE_OUTCOMES = exports.FLAGGED_OUTCOMES = exports.REVIEW_FAKE_SCORE = exports.COUNT_STATES = exports.PROOF_STATES = void 0;
 exports.isFakeReason = isFakeReason;
 exports.proofIdOf = proofIdOf;
 exports.moneyCredited = moneyCredited;
@@ -48651,6 +48653,7 @@ exports.deriveLegacyOutcome = deriveLegacyOutcome;
 exports.stampOf = stampOf;
 exports.classify = classify;
 exports.inState = inState;
+exports.hasResult = hasResult;
 exports.emptyCounts = emptyCounts;
 exports.addToCounts = addToCounts;
 exports.reviewOptionsFromEnv = reviewOptionsFromEnv;
@@ -48765,6 +48768,22 @@ function inState(c, marked, state) {
         case 'marked': return marked;
         case 'reviewed': return c.reviewed;
         case 'all': return true;
+    }
+}
+const RESULT_OUTCOMES = {
+    details: ['old_time'],
+    fake: ['fraud_ask', 'fake_blocked', 'model_blocked'],
+    not_ours: ['not_ours', 'cross_client'],
+    repeat: ['repeat'],
+    not_receipt: ['not_receipt'],
+};
+exports.PROOF_RESULTS = ['credited', 'not_credited', 'never_credited', 'details', 'fake', 'not_ours', 'repeat', 'not_receipt'];
+function hasResult(c, result, chatCredited) {
+    switch (result) {
+        case 'credited': return c.credited;
+        case 'not_credited': return !c.credited;
+        case 'never_credited': return !c.credited && !chatCredited;
+        default: return RESULT_OUTCOMES[result].includes(c.outcome);
     }
 }
 function emptyCounts() {
@@ -49076,7 +49095,7 @@ __decorate([
         summary: 'Every payment screenshot (state=all, newest first): filtered, cursor-paged, with counts and userData/client join',
         description: 'Since 2026-11-07 the only state is all and the only sort time; the per-state lists and the risk order were removed ' +
             '(the views replace them). counts: flagged, not_credited, credited, marked, reviewed, all. ' +
-            'Items carry risk (0-100), atRiskAmount, strong, repeat, reusedFrom (signals from the whole 7-day window; ' +
+            'Items carry risk (0-100), atRiskAmount, strong, repeat, reusedFrom (signals from the whole 15-day window; ' +
             'strong: fake reason code, fakeScore >= 40, fakeSignals, chat sent a fake receipt, same image in another chat, reused ' +
             'UTR of an earlier receipt, same receipt credited before, payer of a marked-fake chat). Not sent since 2026-11-08 ' +
             '(no reader): reviewModel, riskReasons, imageSha256, ocr, time. ' +
@@ -49087,10 +49106,11 @@ __decorate([
             'the chat (same amount within 48 h; not two different real UTRs, not two printed clocks > 1 min apart), else null. ' +
             'A signal for a human check only: nothing is uncredited.',
     }),
-    (0, swagger_1.ApiQuery)({ name: 'since', required: false, description: 'ISO date; default now - 7 days (rows live 60 days)' }),
+    (0, swagger_1.ApiQuery)({ name: 'since', required: false, description: 'ISO date; default now - 15 days (older rows are deleted by the createdAt TTL)' }),
     (0, swagger_1.ApiQuery)({ name: 'client', required: false, description: 'clientId' }),
     (0, swagger_1.ApiQuery)({ name: 'chat', required: false, description: 'chatId: only this chat (counts too)' }),
     (0, swagger_1.ApiQuery)({ name: 'state', required: false, enum: payment_proofs_classify_1.PROOF_STATES, description: 'default all' }),
+    (0, swagger_1.ApiQuery)({ name: 'result', required: false, enum: payment_proofs_classify_1.PROOF_RESULTS, description: 'only proofs with this result, echoed as `result`; counts ignore it. never_credited = not credited and the chat has no credited proof in the window' }),
     (0, swagger_1.ApiQuery)({ name: 'minAmount', required: false, description: 'creditAmount (else amount read) >= n' }),
     (0, swagger_1.ApiQuery)({ name: 'limit', required: false, description: `default 50, max ${payment_proofs_service_1.MAX_LIMIT}` }),
     (0, swagger_1.ApiQuery)({ name: 'cursor', required: false, description: 'nextCursor from the previous page (same sort)' }),
@@ -49300,6 +49320,66 @@ exports.DOUBLE_CREDIT_PROJECTION = {
 
 /***/ },
 
+/***/ "./src/components/payment-proofs/payment-proofs.fake-chance.ts"
+/*!*********************************************************************!*\
+  !*** ./src/components/payment-proofs/payment-proofs.fake-chance.ts ***!
+  \*********************************************************************/
+(__unused_webpack_module, exports) {
+
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.OWN_ID_FACTOR = exports.START_WEIGHT = exports.START_CHANCE = void 0;
+exports.countAnswers = countAnswers;
+exports.fakeChance = fakeChance;
+exports.fakeCutoff = fakeCutoff;
+exports.START_CHANCE = {
+    own_hard: 0.85,
+    own_code: 0.6,
+    model: 0.5,
+    id_credited_elsewhere: 0.8,
+    id_seen_elsewhere: 0.1,
+    image_elsewhere: 0.6,
+    amount_changed: 0.7,
+    amount_misread: 0.25,
+    edited_copies: 0.55,
+    sibling_hard: 0.7,
+    sibling_soft: 0.25,
+};
+const ID_WEAKENS = new Set(['sibling_soft']);
+exports.START_WEIGHT = 8;
+exports.OWN_ID_FACTOR = 0.5;
+function countAnswers(answers) {
+    const out = new Map();
+    for (const a of answers) {
+        for (const k of a.keys) {
+            const c = out.get(k) ?? { fake: 0, fine: 0 };
+            c[a.fake ? 'fake' : 'fine'] += 1;
+            out.set(k, c);
+        }
+    }
+    return out;
+}
+function fakeChance(signs, counts, ownIds) {
+    const best = new Map();
+    for (const s of signs) {
+        const c = counts.get(s.key) ?? { fake: 0, fine: 0 };
+        const learned = ((s.chance ?? exports.START_CHANCE[s.key]) * exports.START_WEIGHT + c.fake) / (exports.START_WEIGHT + c.fake + c.fine);
+        const p = ownIds && ID_WEAKENS.has(s.key) ? learned * exports.OWN_ID_FACTOR : learned;
+        best.set(s.key, Math.max(best.get(s.key) ?? 0, p));
+    }
+    let genuine = 1;
+    for (const p of best.values())
+        genuine *= 1 - p;
+    return Math.round((1 - genuine) * 100) / 100;
+}
+function fakeCutoff(amount) {
+    const share = Math.min(1, Math.max(0, (amount - 100) / 400));
+    return Math.round((0.5 - 0.2 * share) * 100) / 100;
+}
+
+
+/***/ },
+
 /***/ "./src/components/payment-proofs/payment-proofs.module.ts"
 /*!****************************************************************!*\
   !*** ./src/components/payment-proofs/payment-proofs.module.ts ***!
@@ -49374,7 +49454,7 @@ const payment_proofs_double_credit_1 = __webpack_require__(/*! ./payment-proofs.
 const payment_proofs_views_1 = __webpack_require__(/*! ./payment-proofs.views */ "./src/components/payment-proofs/payment-proofs.views.ts");
 exports.DEFAULT_LIMIT = 50;
 exports.MAX_LIMIT = 100;
-exports.DEFAULT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+exports.DEFAULT_WINDOW_MS = 15 * 24 * 60 * 60 * 1000;
 exports.MAX_WINDOW_ROWS = 20_000;
 const USERDATA_IN_CHUNK = 1_000;
 const CLIENT_HOST_TTL_MS = 5 * 60 * 1000;
@@ -49441,6 +49521,9 @@ let PaymentProofsService = PaymentProofsService_1 = class PaymentProofsService {
         const state = (q.state === undefined || q.state === '' ? 'all' : String(q.state));
         if (!payment_proofs_classify_1.PROOF_STATES.includes(state))
             throw new common_1.BadRequestException(`state must be one of ${payment_proofs_classify_1.PROOF_STATES.join('|')}`);
+        const result = (q.result === undefined || q.result === '' ? null : String(q.result));
+        if (result && !payment_proofs_classify_1.PROOF_RESULTS.includes(result))
+            throw new common_1.BadRequestException(`result must be one of ${payment_proofs_classify_1.PROOF_RESULTS.join('|')}`);
         let minAmount = null;
         if (q.minAmount !== undefined && q.minAmount !== '') {
             minAmount = Number(q.minAmount);
@@ -49463,7 +49546,7 @@ let PaymentProofsService = PaymentProofsService_1 = class PaymentProofsService {
             if (!cursor)
                 throw new common_1.BadRequestException('invalid cursor');
         }
-        return { since, client, chat, state, minAmount, limit, cursor, sort };
+        return { since, client, chat, state, result, minAmount, limit, cursor, sort };
     }
     async list(q, now = Date.now()) {
         const p = this.parseQuery(q, now);
@@ -49473,11 +49556,16 @@ let PaymentProofsService = PaymentProofsService_1 = class PaymentProofsService {
             && (!p.client || row.clientId === p.client)
             && (!p.chat || String(row.chatId) === p.chat)
             && (p.minAmount === null || (c.amount !== null && c.amount >= p.minAmount)));
+        const creditedChats = p.result === 'never_credited'
+            ? new Set(everything.filter(({ c }) => c.credited).map(({ row }) => String(row.chatId)))
+            : null;
         const counts = (0, payment_proofs_classify_1.emptyCounts)();
         const inPage = [];
         for (const x of classified) {
             const marked = isMarked(String(x.row.chatId));
             (0, payment_proofs_classify_1.addToCounts)(counts, x.c, marked);
+            if (p.result && !(0, payment_proofs_classify_1.hasResult)(x.c, p.result, !!creditedChats?.has(String(x.row.chatId))))
+                continue;
             const t = new Date(x.row.createdAt).getTime();
             if (p.cursor && !(0, payment_proofs_classify_1.isAfterCursor)(t, String(x.row._id), p.cursor))
                 continue;
@@ -49527,7 +49615,7 @@ let PaymentProofsService = PaymentProofsService_1 = class PaymentProofsService {
             await this.markDoubleCredits(p.chat, p.since, items);
         const last = page[page.length - 1];
         const nextCursor = more && last ? (0, payment_proofs_classify_1.encodeCursor)({ t: last.t, id: String(last.row._id) }) : null;
-        return { items, nextCursor, counts, truncated };
+        return { items, nextCursor, counts, truncated, ...(p.result ? { result: p.result } : {}) };
     }
     async markDoubleCredits(chatId, since, items) {
         try {
@@ -49542,6 +49630,12 @@ let PaymentProofsService = PaymentProofsService_1 = class PaymentProofsService {
         catch (e) {
             this.logger.warn(`double-credit check failed for chat ${chatId}: ${e?.message ?? e}`);
         }
+    }
+    async alertSnapshot(now = Date.now()) {
+        const w = await this.window(now - exports.DEFAULT_WINDOW_MS, now);
+        const users = new Map([...w.chats].map(([chatId, e]) => [chatId, [...e.rows.values()]]));
+        const marked = new Set([...w.chats].filter(([, e]) => e.marked).map(([chatId]) => chatId));
+        return { loadedAt: w.loadedAt, items: w.everything, users, marked, check: w.views.check };
     }
     async window(since, now) {
         const wide = since < now - exports.DEFAULT_WINDOW_MS;
@@ -49786,7 +49880,7 @@ let PaymentProofsService = PaymentProofsService_1 = class PaymentProofsService {
         const filtered = all ? mine : open;
         const counts = { check: open.check.length, muted: open.muted.length, refused: open.refused.length };
         if (view === 'check' && (q.count === '1' || q.count === 'true')) {
-            return { view, count: (0, payment_proofs_views_1.checkTodayCount)(filtered.check, now), day: (0, payment_proofs_classify_1.istDay)(now), counts, truncated: w.truncated };
+            return { view, count: (0, payment_proofs_views_1.checkTodayCount)(filtered.check.filter((e) => e.group === 'fake'), now), day: (0, payment_proofs_classify_1.istDay)(now), counts, truncated: w.truncated };
         }
         const hosts = await this.clientHostMap(now);
         const withHost = (c) => ({ ...c, clientHost: hosts.get(c.clientId) ?? null });
@@ -49863,13 +49957,14 @@ exports.PaymentProofsService = PaymentProofsService = PaymentProofsService_1 = _
 
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.ASK_UNANSWERED_MS = exports.REVIEW_VIEWS = void 0;
+exports.NOT_A_MISSED_CREDIT_CODES = exports.ASK_UNANSWERED_MS = exports.REVIEW_VIEWS = void 0;
 exports.isRealFakeReason = isRealFakeReason;
 exports.isHiddenEntry = isHiddenEntry;
 exports.checkTodayCount = checkTodayCount;
 exports.proofCard = proofCard;
 exports.buildViews = buildViews;
 const payment_proofs_classify_1 = __webpack_require__(/*! ./payment-proofs.classify */ "./src/components/payment-proofs/payment-proofs.classify.ts");
+const payment_proofs_fake_chance_1 = __webpack_require__(/*! ./payment-proofs.fake-chance */ "./src/components/payment-proofs/payment-proofs.fake-chance.ts");
 const REAL_FAKE_CODES = new Set([
     'PERSONA_PAYEE', 'LAXMI_PAYEE', 'UPI_NOT_OURS', 'FAKE_TEXT', 'EDITED_PICTURE', 'AI_WATERMARK', 'DATE_IN_FUTURE',
 ]);
@@ -49877,6 +49972,8 @@ const REAL_FAKE_PREFIXES = ['LLM_FAKE_', 'FUTURE_', 'DISCLAIMER_', 'BLOCKLIST_',
 function isRealFakeReason(code) {
     return REAL_FAKE_CODES.has(code) || REAL_FAKE_PREFIXES.some((p) => code.startsWith(p));
 }
+const HARD_FAKE_CODES = new Set(['LAXMI_PAYEE', 'FAKE_TEXT', 'EDITED_PICTURE', 'AI_WATERMARK']);
+const isHardFakeReason = (code) => HARD_FAKE_CODES.has(code) || code.startsWith('DISCLAIMER_') || code.startsWith('BLOCKLIST_');
 function isHiddenEntry(e) {
     return e.stamp !== null || e.noProofs === true;
 }
@@ -49900,7 +49997,7 @@ const askOpenedMs = (x) => {
 const FRESH_MS = 30 * MIN_MS;
 const SKEW_MS = 5 * MIN_MS;
 const NOT_A_MISSED_CREDIT_OUTCOMES = new Set(['not_receipt', 'over_limit', 'cross_client', 'not_ours', 'repeat']);
-const NOT_A_MISSED_CREDIT_CODES = new Set([
+exports.NOT_A_MISSED_CREDIT_CODES = new Set([
     'FAILED_PAYMENT_TO_SCREEN', 'FAILED_PAYMENT', 'NOT_FINISHED', 'STATUS_UNCLEAR', 'NO_AMOUNT', 'OVER_1000', 'NOT_PAID_TO_US',
 ]);
 const REFUSED_LABELS = {
@@ -49953,27 +50050,40 @@ function buildViews(items, users, options, now = Date.now()) {
     const usernameOf = (chat) => (users.get(chat) ?? []).map((u) => u.username).find((s) => !!s) ?? null;
     const nameOf = (chat) => (users.get(chat) ?? []).map((u) => u.name).find((s) => !!s) ?? null;
     const inMuted = (chat) => marked(chat) || (muted(chat) && (byChat.get(chat)?.length ?? 0) > 0);
+    const creditedById = new Map();
+    for (const x of asc) {
+        const utr = x.c.credited ? (0, payment_proofs_classify_1.normUtr)(x.row.utr) : null;
+        if (utr)
+            creditedById.set(utr, [...(creditedById.get(utr) ?? []), x]);
+    }
+    const creditsOfId = (x) => creditedById.get((0, payment_proofs_classify_1.normUtr)(x.row.utr) ?? '') ?? [];
+    const creditedElsewhere = (x) => creditsOfId(x).some((y) => String(y.row.chatId) !== String(x.row.chatId));
+    const creditedOtherAmountBefore = (x) => creditsOfId(x).some((y) => y !== x && String(y.row.chatId) === String(x.row.chatId)
+        && +new Date(y.row.createdAt) < +new Date(x.row.createdAt) && y.c.amount !== x.c.amount);
     const ownSigns = (x) => {
         const out = [];
         const codes = x.c.reasons.filter(isRealFakeReason);
         if (codes.length)
-            out.push(`Fake sign: ${codes.join(', ')}`);
+            out.push({ key: codes.some(isHardFakeReason) ? 'own_hard' : 'own_code', label: `Fake sign: ${codes.join(', ')}` });
         if (x.c.fakeScore !== null && x.c.fakeScore >= payment_proofs_classify_1.REVIEW_FAKE_SCORE)
-            out.push(`Fake score ${x.c.fakeScore}`);
+            out.push({ key: 'model', label: `Fake score ${x.c.fakeScore}`, chance: Math.min(x.c.fakeScore, 95) / 100 });
         const signals = Array.isArray(x.row.verdict?.fakeSignals) ? x.row.verdict.fakeSignals.filter((s) => typeof s === 'string' && s) : [];
         if (signals.length)
-            out.push(`Image model: ${signals.slice(0, 3).join(', ')}`);
+            out.push({ key: 'model', label: `Image model: ${signals.slice(0, 3).join(', ')}` });
         const from = x.c.reusedFrom;
         if (from && from.chatId !== String(x.row.chatId))
-            out.push('Reused UTR of another chat');
+            out.push({ key: creditedElsewhere(x) ? 'id_credited_elsewhere' : 'id_seen_elsewhere', label: 'Reused UTR of another chat' });
         else if (from && from.amount !== null && from.amount !== x.c.amount)
-            out.push(`Edited copy of an earlier receipt (₹${from.amount} before)`);
+            out.push({ key: creditedOtherAmountBefore(x) ? 'amount_changed' : 'amount_misread', label: `Edited copy of an earlier receipt (₹${from.amount} before)` });
         if (fromOtherChat(x))
-            out.push('Same image as another chat');
+            out.push({ key: 'image_elsewhere', label: 'Same image as another chat' });
         return out;
     };
+    const isFine = (x) => x.c.stamp?.decision === 'fine' || x.c.stamp?.decision === 'unblocked';
+    const isHardSibling = (f) => f.c.reasons.some(isHardFakeReason)
+        || (!!f.c.reusedFrom && f.c.reusedFrom.chatId !== String(f.row.chatId) && f.c.reasons.some((c) => c.startsWith('UTR_REUSED')));
     const siblingTamper = (x, f) => {
-        if (f === x)
+        if (f === x || isFine(f))
             return null;
         if (f.c.reusedFrom && f.c.reusedFrom.proofId === x.c.proofId)
             return null;
@@ -49986,9 +50096,17 @@ function buildViews(items, users, options, now = Date.now()) {
     };
     const fakeReasons = (x) => {
         const out = ownSigns(x);
-        const sib = (byChat.get(String(x.row.chatId)) ?? []).map((f) => siblingTamper(x, f)).find((s) => s !== null);
-        if (sib)
-            out.push(`Chat sent a fake receipt: ${sib}`);
+        const list = byChat.get(String(x.row.chatId)) ?? [];
+        const bad = list.map((f) => ({ f, codes: siblingTamper(x, f) })).filter((s) => s.codes !== null);
+        if (bad.length) {
+            const hard = bad.find((s) => isHardSibling(s.f));
+            out.push({ key: hard ? 'sibling_hard' : 'sibling_soft', label: `Chat sent a fake receipt: ${(hard ?? bad[0]).codes}` });
+        }
+        const utr = (0, payment_proofs_classify_1.normUtr)(x.row.utr);
+        const amounts = new Set(list.filter((f) => !!utr && f !== x && !f.c.credited && !isFine(f) && (0, payment_proofs_classify_1.normUtr)(f.row.utr) === utr && !!f.c.amount && f.c.amount !== x.c.amount)
+            .map((f) => f.c.amount));
+        if (amounts.size > 1)
+            out.push({ key: 'edited_copies', label: 'Fake sign: UTR_REUSED_OTHER_AMOUNT' });
         return out;
     };
     const fake = new Map();
@@ -50043,6 +50161,22 @@ function buildViews(items, users, options, now = Date.now()) {
             earlier: earlier.length, earlierAmount: earlier.reduce((s, x) => s + (x.c.amount ?? 0), 0),
         });
     }
+    const signsOf = (xs) => xs.flatMap((x) => fake.get(x) ?? []);
+    const answers = [];
+    for (const [chat, list] of byChat) {
+        const credited = list.filter((x) => x.c.credited);
+        const keys = new Set(signsOf(credited).map((s) => s.key));
+        if (!keys.size)
+            continue;
+        const mark = (users.get(chat) ?? []).find((u) => !!u.fakePaymentAt);
+        if (mark) {
+            if (mark.fakePaymentBy && !mark.fakePaymentBy.startsWith('system:'))
+                answers.push({ fake: true, keys });
+        }
+        else if (credited.every(isFine))
+            answers.push({ fake: false, keys });
+    }
+    const learned = (0, payment_proofs_fake_chance_1.countAnswers)(answers);
     const check = [];
     for (const [chat, list] of byChat) {
         if (inMuted(chat))
@@ -50053,7 +50187,7 @@ function buildViews(items, users, options, now = Date.now()) {
         const pending = creditedRows.filter((x) => !reviewedHere(x));
         const reasons = [];
         for (const x of creditedRows) {
-            for (const label of fake.get(x) ?? [])
+            for (const { label } of fake.get(x) ?? [])
                 reasons.push({ kind: 'fake', label, proofId: x.c.proofId });
             if (over.has(x))
                 reasons.push({ kind: 'high', label: `High value: ₹${x.c.amount} (over ₹${options.alwaysAmount})`, proofId: x.c.proofId });
@@ -50069,6 +50203,12 @@ function buildViews(items, users, options, now = Date.now()) {
         const sum = (xs) => xs.reduce((s, x) => s + x.c.atRiskAmount, 0);
         const reviewedCount = creditedRows.filter(reviewedHere).length;
         const history = list.filter((x) => x.c.credited || !x.c.repeat);
+        const judged = pending.length ? pending : creditedRows;
+        const ownIds = judged.every((x) => !!(0, payment_proofs_classify_1.normUtr)(x.row.utr) && !x.c.reusedFrom && !creditedElsewhere(x));
+        const chance = (0, payment_proofs_fake_chance_1.fakeChance)(signsOf(judged), learned, ownIds);
+        const cutoff = (0, payment_proofs_fake_chance_1.fakeCutoff)(sum(judged));
+        const group = chance >= cutoff ? 'fake'
+            : reasons.some((r) => r.kind === 'high') ? 'large' : asked ? 'details' : 'weak';
         check.push({
             chatId: chat,
             username: usernameOf(chat),
@@ -50078,6 +50218,9 @@ function buildViews(items, users, options, now = Date.now()) {
             reasons,
             fakeSignal: reasons.some((r) => r.kind === 'fake'),
             highValue: reasons.some((r) => r.kind === 'high'),
+            group,
+            fakeChance: chance,
+            fakeCutoff: cutoff,
             history: history.map(proofCard),
             totalCredited: sum(creditedRows),
             unreviewedCredited: sum(pending),
@@ -50094,7 +50237,7 @@ function buildViews(items, users, options, now = Date.now()) {
                 d.decision = 'stamped';
         }
     }
-    check.sort((a, b) => Number(b.fakeSignal) - Number(a.fakeSignal) || b.unreviewedCredited - a.unreviewedCredited || (a.chatId < b.chatId ? -1 : 1));
+    check.sort((a, b) => Number(b.group === 'fake') - Number(a.group === 'fake') || Number(b.fakeSignal) - Number(a.fakeSignal) || b.unreviewedCredited - a.unreviewedCredited || (a.chatId < b.chatId ? -1 : 1));
     const mutedEntries = [];
     for (const [chat, rows] of users) {
         const list = byChat.get(chat) ?? [];
@@ -50177,7 +50320,7 @@ function buildViews(items, users, options, now = Date.now()) {
 }
 function looksGenuine(x) {
     const r = x.row;
-    if (NOT_A_MISSED_CREDIT_OUTCOMES.has(String(x.c.outcome)) || x.c.reasons.some((code) => NOT_A_MISSED_CREDIT_CODES.has(code)))
+    if (NOT_A_MISSED_CREDIT_OUTCOMES.has(String(x.c.outcome)) || x.c.reasons.some((code) => exports.NOT_A_MISSED_CREDIT_CODES.has(code)))
         return false;
     if (r.verdict?.payee !== 'ours')
         return false;
@@ -53775,6 +53918,683 @@ exports.PromoteStatSchema.pre('save', function stripTgOwnedSave() {
         if (isTgOwnedPath(path))
             this.unmarkModified(path);
 });
+
+
+/***/ },
+
+/***/ "./src/components/review-alerts/review-alerts.controller.ts"
+/*!******************************************************************!*\
+  !*** ./src/components/review-alerts/review-alerts.controller.ts ***!
+  \******************************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+var __param = (this && this.__param) || function (paramIndex, decorator) {
+    return function (target, key) { decorator(target, key, paramIndex); }
+};
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.ReviewAlertsController = void 0;
+const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
+const swagger_1 = __webpack_require__(/*! @nestjs/swagger */ "@nestjs/swagger");
+const review_alerts_service_1 = __webpack_require__(/*! ./review-alerts.service */ "./src/components/review-alerts/review-alerts.service.ts");
+let ReviewAlertsController = class ReviewAlertsController {
+    constructor(service) {
+        this.service = service;
+    }
+    key() {
+        return this.service.publicKey();
+    }
+    subscribe(body) {
+        return this.service.subscribe(body);
+    }
+    unsubscribe(body) {
+        return this.service.unsubscribe(body);
+    }
+    test(body) {
+        return this.service.test(body);
+    }
+};
+exports.ReviewAlertsController = ReviewAlertsController;
+__decorate([
+    (0, common_1.Get)('key'),
+    (0, swagger_1.ApiOperation)({ summary: 'VAPID public key for the operator alert subscription' }),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", []),
+    __metadata("design:returntype", void 0)
+], ReviewAlertsController.prototype, "key", null);
+__decorate([
+    (0, common_1.Post)('subscribe'),
+    (0, common_1.HttpCode)(200),
+    (0, swagger_1.ApiOperation)({ summary: 'Turn review alerts on for this phone ({endpoint, keys:{p256dh, auth}})' }),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", void 0)
+], ReviewAlertsController.prototype, "subscribe", null);
+__decorate([
+    (0, common_1.Post)('unsubscribe'),
+    (0, common_1.HttpCode)(200),
+    (0, swagger_1.ApiOperation)({ summary: 'Turn review alerts off for this phone ({endpoint})' }),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", void 0)
+], ReviewAlertsController.prototype, "unsubscribe", null);
+__decorate([
+    (0, common_1.Post)('test'),
+    (0, common_1.HttpCode)(200),
+    (0, swagger_1.ApiOperation)({ summary: 'Send one test alert to this phone only ({endpoint})' }),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", void 0)
+], ReviewAlertsController.prototype, "test", null);
+exports.ReviewAlertsController = ReviewAlertsController = __decorate([
+    (0, swagger_1.ApiTags)('ReviewAlerts'),
+    (0, common_1.Controller)('review-alerts'),
+    __metadata("design:paramtypes", [review_alerts_service_1.ReviewAlertsService])
+], ReviewAlertsController);
+
+
+/***/ },
+
+/***/ "./src/components/review-alerts/review-alerts.module.ts"
+/*!**************************************************************!*\
+  !*** ./src/components/review-alerts/review-alerts.module.ts ***!
+  \**************************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.ReviewAlertsModule = void 0;
+const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
+const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
+const web_push_module_1 = __webpack_require__(/*! ../web-push/web-push.module */ "./src/components/web-push/web-push.module.ts");
+const payment_proofs_module_1 = __webpack_require__(/*! ../payment-proofs/payment-proofs.module */ "./src/components/payment-proofs/payment-proofs.module.ts");
+const payment_proof_schema_1 = __webpack_require__(/*! ../payment-proofs/schemas/payment-proof.schema */ "./src/components/payment-proofs/schemas/payment-proof.schema.ts");
+const review_alerts_schemas_1 = __webpack_require__(/*! ./schemas/review-alerts.schemas */ "./src/components/review-alerts/schemas/review-alerts.schemas.ts");
+const review_alerts_controller_1 = __webpack_require__(/*! ./review-alerts.controller */ "./src/components/review-alerts/review-alerts.controller.ts");
+const review_alerts_service_1 = __webpack_require__(/*! ./review-alerts.service */ "./src/components/review-alerts/review-alerts.service.ts");
+let ReviewAlertsModule = class ReviewAlertsModule {
+};
+exports.ReviewAlertsModule = ReviewAlertsModule;
+exports.ReviewAlertsModule = ReviewAlertsModule = __decorate([
+    (0, common_1.Module)({
+        imports: [
+            mongoose_1.MongooseModule.forFeature([
+                { name: review_alerts_schemas_1.OPERATOR_PUSH_SUBSCRIPTION_MODEL, schema: review_alerts_schemas_1.OperatorPushSubscriptionSchema },
+                { name: review_alerts_schemas_1.REVIEW_ALERT_MODEL, schema: review_alerts_schemas_1.ReviewAlertSchema },
+                { name: payment_proof_schema_1.PAYMENT_PROOF_MODEL, schema: payment_proof_schema_1.PaymentProofSchema, collection: payment_proof_schema_1.PAYMENT_PROOF_COLLECTION },
+            ]),
+            web_push_module_1.WebPushModule,
+            payment_proofs_module_1.PaymentProofsModule,
+        ],
+        controllers: [review_alerts_controller_1.ReviewAlertsController],
+        providers: [review_alerts_service_1.ReviewAlertsService],
+        exports: [review_alerts_service_1.ReviewAlertsService],
+    })
+], ReviewAlertsModule);
+
+
+/***/ },
+
+/***/ "./src/components/review-alerts/review-alerts.rules.ts"
+/*!*************************************************************!*\
+  !*** ./src/components/review-alerts/review-alerts.rules.ts ***!
+  \*************************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.SUMMARY_WINDOW_MS = exports.MAX_SINGLE_PER_WINDOW = exports.creditWaitMs = exports.alertKey = exports.DETAILS_ASK_CODES = exports.ALERT_FRESH_MS = exports.CREDIT_WAIT_LOW_MS = exports.CREDIT_WAIT_HIGH_MS = exports.CREDIT_HIGH_AMOUNT = exports.CREDIT_MAX_AMOUNT = exports.CREDIT_MIN_AMOUNT = void 0;
+exports.hasFakeSign = hasFakeSign;
+exports.isCreditCandidate = isCreditCandidate;
+exports.creditWhy = creditWhy;
+exports.pickCreditAlerts = pickCreditAlerts;
+exports.blockWhy = blockWhy;
+exports.pickBlockAlerts = pickBlockAlerts;
+exports.rankAlerts = rankAlerts;
+exports.alertPayload = alertPayload;
+exports.summaryPayload = summaryPayload;
+exports.splitForSummary = splitForSummary;
+const payment_proofs_classify_1 = __webpack_require__(/*! ../payment-proofs/payment-proofs.classify */ "./src/components/payment-proofs/payment-proofs.classify.ts");
+const payment_proofs_views_1 = __webpack_require__(/*! ../payment-proofs/payment-proofs.views */ "./src/components/payment-proofs/payment-proofs.views.ts");
+const MIN_MS = 60_000;
+exports.CREDIT_MIN_AMOUNT = 20;
+exports.CREDIT_MAX_AMOUNT = 1000;
+exports.CREDIT_HIGH_AMOUNT = 300;
+exports.CREDIT_WAIT_HIGH_MS = 3 * MIN_MS;
+exports.CREDIT_WAIT_LOW_MS = 10 * MIN_MS;
+exports.ALERT_FRESH_MS = 60 * MIN_MS;
+exports.DETAILS_ASK_CODES = new Set(['NO_UTR_VELOCITY', 'DETAILS_PAGE_AWAITED']);
+const msOf = (x) => new Date(x.row.createdAt).getTime();
+const shaOf = (x) => {
+    const s = x.row.imageSha256 || x.row.image?.sha256;
+    return typeof s === 'string' && s ? s : null;
+};
+const strings = (v) => (Array.isArray(v) ? v.filter((s) => typeof s === 'string' && s.length > 0) : []);
+const alertKey = (chatId, lane, day) => `${chatId}:${lane}:${day}`;
+exports.alertKey = alertKey;
+function codesOf(x) {
+    return [...new Set([...x.c.reasons, ...strings(x.row.ask?.reasons)])];
+}
+function hasFakeSign(x) {
+    if (codesOf(x).some((c) => (0, payment_proofs_classify_1.isFakeReason)(c) || (0, payment_proofs_views_1.isRealFakeReason)(c)))
+        return true;
+    if (x.c.fakeScore !== null && x.c.fakeScore >= payment_proofs_classify_1.REVIEW_FAKE_SCORE)
+        return true;
+    return strings(x.row.verdict?.fakeSignals).length > 0;
+}
+function isCreditCandidate(x) {
+    const { c, row } = x;
+    if (c.credited || c.repeat || c.reviewed || c.reusedFrom)
+        return false;
+    if (row.verdict?.payee !== 'ours')
+        return false;
+    if (c.amount === null || c.amount < exports.CREDIT_MIN_AMOUNT || c.amount >= exports.CREDIT_MAX_AMOUNT)
+        return false;
+    const codes = codesOf(x);
+    if (codes.some((code) => payment_proofs_views_1.NOT_A_MISSED_CREDIT_CODES.has(code)))
+        return false;
+    if (hasFakeSign(x))
+        return false;
+    if (c.outcome === 'other')
+        return true;
+    if (c.outcome === 'old_time')
+        return c.amount >= exports.CREDIT_HIGH_AMOUNT && codes.some((code) => exports.DETAILS_ASK_CODES.has(code));
+    return false;
+}
+const creditWaitMs = (amount) => (amount >= exports.CREDIT_HIGH_AMOUNT ? exports.CREDIT_WAIT_HIGH_MS : exports.CREDIT_WAIT_LOW_MS);
+exports.creditWaitMs = creditWaitMs;
+const CODE_WORDS = {
+    NO_UTR_VELOCITY: 'No UTR',
+    NO_UTR: 'No UTR',
+    DETAILS_PAGE_AWAITED: 'Details asked',
+    NO_REAL_REFERENCE: 'No real reference',
+    MODEL_DOUBT: 'Model doubt',
+};
+function creditWhy(codes) {
+    const known = codes.map((c) => CODE_WORDS[c]).filter((w) => !!w);
+    if (known.length)
+        return [...new Set(known)].slice(0, 2).join(', ');
+    const code = codes.find((c) => /^[A-Z0-9_]{2,40}$/.test(c));
+    return code ? code.toLowerCase().replace(/_/g, ' ') : 'Not credited';
+}
+function pickCreditAlerts(items, users, now, marked = new Set()) {
+    const byChat = new Map();
+    const creditedUtrs = new Set();
+    const shaChats = new Map();
+    for (const x of items) {
+        const chat = String(x.row.chatId);
+        byChat.set(chat, [...(byChat.get(chat) ?? []), x]);
+        const utr = x.c.credited ? (0, payment_proofs_classify_1.normUtr)(x.row.utr) : null;
+        if (utr)
+            creditedUtrs.add(utr);
+        const sha = shaOf(x);
+        if (sha)
+            shaChats.set(sha, (shaChats.get(sha) ?? new Set()).add(chat));
+    }
+    const best = new Map();
+    let nextDueAt = null;
+    for (const [chat, list] of byChat) {
+        const rows = users.get(chat) ?? [];
+        if (marked.has(chat) || rows.some((u) => !!u.fakePaymentAt || u.canReply === 0))
+            continue;
+        for (const x of list) {
+            const at = msOf(x);
+            if (!Number.isFinite(at) || now - at > exports.ALERT_FRESH_MS || !isCreditCandidate(x))
+                continue;
+            const utr = (0, payment_proofs_classify_1.normUtr)(x.row.utr);
+            if (utr && creditedUtrs.has(utr))
+                continue;
+            const sha = shaOf(x);
+            if (sha && (shaChats.get(sha)?.size ?? 0) > 1)
+                continue;
+            if (list.some((y) => y.c.credited && msOf(y) > at))
+                continue;
+            const dueAt = at + (0, exports.creditWaitMs)(x.c.amount);
+            if (dueAt > now) {
+                nextDueAt = nextDueAt === null ? dueAt : Math.min(nextDueAt, dueAt);
+                continue;
+            }
+            const day = (0, payment_proofs_classify_1.istDay)(at);
+            const key = (0, exports.alertKey)(chat, 'credit', day);
+            const prev = best.get(key);
+            if (prev && (prev.amount > x.c.amount || (prev.amount === x.c.amount && prev.at >= at)))
+                continue;
+            const codes = codesOf(x);
+            best.set(key, {
+                key, lane: 'credit', chatId: chat, day, clientId: String(x.row.clientId), proofId: x.c.proofId,
+                amount: x.c.amount, reasons: codes, why: creditWhy(codes), at,
+            });
+        }
+    }
+    return { due: [...best.values()], nextDueAt };
+}
+function blockWhy(labels) {
+    const label = labels[0];
+    if (!label)
+        return 'Fake sign';
+    if (label.startsWith('Image model'))
+        return 'Image model doubt';
+    const codes = label.match(/^Fake sign: ([A-Z0-9_, ]+)$/);
+    if (codes)
+        return codes[1].split(',').map((s) => s.trim()).filter(Boolean).slice(0, 2).join(', ');
+    return label.replace(/[^A-Za-z0-9₹ ,.()_-]/g, '').slice(0, 60) || 'Fake sign';
+}
+function pickBlockAlerts(check, items, now) {
+    const byProof = new Map(items.map((x) => [x.c.proofId, x]));
+    const out = [];
+    for (const e of check) {
+        if (e.group !== 'fake' || e.stamp !== null || e.muted || e.marked)
+            continue;
+        const pending = e.pendingProofIds.map((id) => byProof.get(id)).filter((x) => !!x);
+        if (!pending.length)
+            continue;
+        const newest = pending.reduce((a, b) => (msOf(b) > msOf(a) ? b : a));
+        const at = msOf(newest);
+        if (!Number.isFinite(at) || now - at > exports.ALERT_FRESH_MS)
+            continue;
+        const pendingIds = new Set(e.pendingProofIds);
+        const labels = e.reasons.filter((r) => r.kind === 'fake' && pendingIds.has(r.proofId)).map((r) => r.label);
+        const all = labels.length ? labels : e.reasons.filter((r) => r.kind === 'fake').map((r) => r.label);
+        const day = (0, payment_proofs_classify_1.istDay)(at);
+        out.push({
+            key: (0, exports.alertKey)(e.chatId, 'block', day), lane: 'block', chatId: e.chatId, day, clientId: String(newest.row.clientId),
+            proofId: newest.c.proofId, amount: e.unreviewedCredited, reasons: [...new Set(all)], why: blockWhy(all), at,
+        });
+    }
+    return out;
+}
+function rankAlerts(xs) {
+    return [...xs].sort((a, b) => b.amount - a.amount || b.at - a.at || (a.key < b.key ? -1 : 1));
+}
+function alertPayload(c) {
+    const chat = encodeURIComponent(c.chatId);
+    if (c.lane === 'block') {
+        return {
+            type: 'review-alert', lane: 'block', title: `Block it? ₹${c.amount}`,
+            body: `₹${c.amount} credited · ${c.clientId} · ${c.why}`, url: `/review/check/${chat}`, tag: `review:block:${c.chatId}`,
+        };
+    }
+    return {
+        type: 'review-alert', lane: 'credit', title: `Credit it? ₹${c.amount}`,
+        body: `₹${c.amount} not credited · ${c.clientId} · ${c.why}`,
+        url: `/review?tab=all&result=not_credited&chat=${chat}`, tag: `review:credit:${c.chatId}`,
+    };
+}
+function summaryPayload(xs) {
+    const lane = xs.some((x) => x.lane === 'block') ? 'block' : 'credit';
+    const total = xs.reduce((s, x) => s + x.amount, 0);
+    return {
+        type: 'review-alert', lane, title: `${xs.length} to review`, body: `₹${total} in ${xs.length} screenshots`,
+        url: lane === 'block' ? '/review' : '/review?tab=all&result=not_credited', tag: 'review:summary',
+    };
+}
+exports.MAX_SINGLE_PER_WINDOW = 3;
+exports.SUMMARY_WINDOW_MS = 10 * MIN_MS;
+function splitForSummary(ranked, recentSingles) {
+    const room = Math.max(0, exports.MAX_SINGLE_PER_WINDOW - recentSingles);
+    if (ranked.length <= room)
+        return { singles: ranked, summary: [] };
+    const singles = ranked.slice(0, room);
+    const rest = ranked.slice(room);
+    return rest.length === 1 ? { singles: [...singles, ...rest], summary: [] } : { singles, summary: rest };
+}
+
+
+/***/ },
+
+/***/ "./src/components/review-alerts/review-alerts.service.ts"
+/*!***************************************************************!*\
+  !*** ./src/components/review-alerts/review-alerts.service.ts ***!
+  \***************************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+var __param = (this && this.__param) || function (paramIndex, decorator) {
+    return function (target, key) { decorator(target, key, paramIndex); }
+};
+var ReviewAlertsService_1;
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.ReviewAlertsService = exports.ALERT_PUSH_TTL_SECONDS = exports.MAX_SEND_ATTEMPTS = exports.STALE_CLAIM_MS = exports.REVIEW_ALERTS_LEASE_MS = exports.REVIEW_ALERTS_LEASE_ID = void 0;
+const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
+const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
+const mongoose_2 = __webpack_require__(/*! mongoose */ "mongoose");
+const crypto_1 = __webpack_require__(/*! crypto */ "crypto");
+const web_push_service_1 = __webpack_require__(/*! ../web-push/web-push.service */ "./src/components/web-push/web-push.service.ts");
+const web_push_crypto_1 = __webpack_require__(/*! ../web-push/web-push-crypto */ "./src/components/web-push/web-push-crypto.ts");
+const payment_proofs_service_1 = __webpack_require__(/*! ../payment-proofs/payment-proofs.service */ "./src/components/payment-proofs/payment-proofs.service.ts");
+const payment_proof_schema_1 = __webpack_require__(/*! ../payment-proofs/schemas/payment-proof.schema */ "./src/components/payment-proofs/schemas/payment-proof.schema.ts");
+const review_alerts_rules_1 = __webpack_require__(/*! ./review-alerts.rules */ "./src/components/review-alerts/review-alerts.rules.ts");
+const review_alerts_schemas_1 = __webpack_require__(/*! ./schemas/review-alerts.schemas */ "./src/components/review-alerts/schemas/review-alerts.schemas.ts");
+exports.REVIEW_ALERTS_LEASE_ID = 'review-alerts';
+exports.REVIEW_ALERTS_LEASE_MS = 3 * 60_000;
+exports.STALE_CLAIM_MS = 5 * 60_000;
+exports.MAX_SEND_ATTEMPTS = 5;
+exports.ALERT_PUSH_TTL_SECONDS = 3600;
+const isDuplicateKey = (e) => e?.code === 11000;
+const str = (v) => (typeof v === 'string' ? v.trim() : '');
+let ReviewAlertsService = ReviewAlertsService_1 = class ReviewAlertsService {
+    constructor(subModel, alertModel, proofModel, webPush, proofs) {
+        this.subModel = subModel;
+        this.alertModel = alertModel;
+        this.proofModel = proofModel;
+        this.webPush = webPush;
+        this.proofs = proofs;
+        this.logger = new common_1.Logger(ReviewAlertsService_1.name);
+        this.owner = `${process.env.HOSTNAME || 'cms'}:${process.pid}`;
+        this.seenUpTo = 0;
+        this.lanes = ['block'];
+        this.nextDueAt = null;
+    }
+    get subs() { return this.subModel.collection; }
+    get alerts() { return this.alertModel.collection; }
+    get proofRows() { return this.proofModel.collection; }
+    get runs() { return this.alertModel.db.collection('controlPlaneJobRuns'); }
+    async publicKey() {
+        return { publicKey: await this.webPush.getVapidPublicKey() };
+    }
+    async subscribe(body, now = Date.now()) {
+        const endpoint = str(body?.endpoint);
+        const keys = { p256dh: str(body?.keys?.p256dh), auth: str(body?.keys?.auth) };
+        if (!endpoint || !(0, web_push_crypto_1.isAllowedPushEndpoint)(endpoint) || !(0, web_push_crypto_1.isValidPushKeys)(keys))
+            throw new common_1.BadRequestException('endpoint and keys must be a browser push subscription');
+        await this.subs.updateOne({ endpoint }, { $set: { keys, updatedAt: new Date(now), consecutiveFailures: 0 }, $setOnInsert: { endpoint, createdAt: new Date(now) } }, { upsert: true });
+        return { ok: true };
+    }
+    async unsubscribe(body) {
+        const endpoint = str(body?.endpoint);
+        if (!endpoint)
+            throw new common_1.BadRequestException('endpoint is required');
+        await this.subs.deleteOne({ endpoint });
+        return { ok: true };
+    }
+    async test(body, now = Date.now()) {
+        const endpoint = str(body?.endpoint);
+        if (!endpoint)
+            throw new common_1.BadRequestException('endpoint is required');
+        const sub = await this.subs.findOne({ endpoint });
+        if (!sub)
+            return { ok: false };
+        const vapid = await this.webPush.getVapidConfig();
+        if (!vapid)
+            return { ok: false };
+        const ok = await this.sendTo(sub, {
+            type: 'review-alert', lane: 'block', title: 'Review alerts are on', body: 'This is a test alert', url: '/review', tag: 'review:test',
+        }, vapid, now);
+        return { ok };
+    }
+    async runOnce(now = Date.now()) {
+        const any = await this.subs.findOne({}, { projection: { _id: 1 } });
+        if (!any)
+            return { skipped: 'no_subscription' };
+        const token = await this.claimLease(now);
+        if (!token)
+            return { skipped: 'lease_held' };
+        try {
+            return await this.tick(now);
+        }
+        finally {
+            await this.runs.updateOne({ _id: exports.REVIEW_ALERTS_LEASE_ID, claimToken: token }, { $set: { leaseExpiresAt: new Date(0), lastRunAt: new Date(now) }, $unset: { leaseOwner: '' } });
+        }
+    }
+    async claimLease(now) {
+        const claimToken = (0, crypto_1.randomUUID)();
+        const set = { leaseOwner: this.owner, leaseExpiresAt: new Date(now + exports.REVIEW_ALERTS_LEASE_MS), startedAt: new Date(now), claimToken };
+        const r = await this.runs.updateOne({ _id: exports.REVIEW_ALERTS_LEASE_ID, $or: [{ leaseExpiresAt: { $lt: new Date(now) } }, { leaseExpiresAt: { $exists: false } }] }, { $set: set });
+        if (r.modifiedCount === 1)
+            return claimToken;
+        try {
+            await this.runs.insertOne({ _id: exports.REVIEW_ALERTS_LEASE_ID, ...set });
+            return claimToken;
+        }
+        catch (e) {
+            if (isDuplicateKey(e))
+                return null;
+            throw e;
+        }
+    }
+    retryFilter(now) {
+        return {
+            createdAt: { $gte: new Date(now - review_alerts_rules_1.ALERT_FRESH_MS) },
+            attempts: { $lt: exports.MAX_SEND_ATTEMPTS },
+            $or: [{ state: 'failed' }, { state: 'claimed', claimedAt: { $lt: new Date(now - exports.STALE_CLAIM_MS) } }],
+        };
+    }
+    async tick(now) {
+        const newest = await this.proofRows.findOne({}, { sort: { createdAt: -1 }, projection: { createdAt: 1 } });
+        const newestMs = newest?.createdAt ? new Date(newest.createdAt).getTime() : 0;
+        const retryable = await this.alerts.find(this.retryFilter(now), { projection: { _id: 1 } }).toArray();
+        const fresh = newestMs > this.seenUpTo;
+        const due = this.nextDueAt !== null && this.nextDueAt <= now;
+        if (!fresh && !due && !retryable.length)
+            return { skipped: 'nothing_new' };
+        const vapid = await this.webPush.getVapidConfig();
+        if (!vapid) {
+            this.logger.warn('review-alert kind=no_vapid: VAPID config is unavailable');
+            return { skipped: 'no_vapid' };
+        }
+        const snap = await this.proofs.alertSnapshot(now);
+        let seen = this.seenUpTo;
+        for (const x of snap.items) {
+            const t = new Date(x.row.createdAt).getTime();
+            if (Number.isFinite(t) && t > seen)
+                seen = t;
+        }
+        const credit = this.lanes.includes('credit') ? (0, review_alerts_rules_1.pickCreditAlerts)(snap.items, snap.users, now, snap.marked) : { due: [], nextDueAt: null };
+        this.nextDueAt = credit.nextDueAt;
+        const picks = (0, review_alerts_rules_1.rankAlerts)([...credit.due, ...(0, review_alerts_rules_1.pickBlockAlerts)(snap.check, snap.items, now)]);
+        const pickKeys = new Set(picks.map((p) => p.key));
+        let dropped = 0;
+        for (const r of retryable) {
+            if (pickKeys.has(r._id))
+                continue;
+            const res = await this.alerts.updateOne({ _id: r._id, ...this.retryFilter(now) }, { $set: { state: 'dropped' } });
+            dropped += res.modifiedCount;
+        }
+        const token = (0, crypto_1.randomUUID)();
+        const claimed = [];
+        for (const p of picks)
+            if (await this.claim(p, token, now))
+                claimed.push(p);
+        const result = { picked: picks.length, claimed: claimed.length, sent: 0, failed: 0, summary: 0, dropped };
+        if (!claimed.length) {
+            this.seenUpTo = seen;
+            return result;
+        }
+        const recentSingles = await this.alerts.countDocuments({ state: 'sent', summary: { $ne: true }, sentAt: { $gte: new Date(now - review_alerts_rules_1.SUMMARY_WINDOW_MS) } });
+        const { singles, summary } = (0, review_alerts_rules_1.splitForSummary)(claimed, recentSingles);
+        for (const c of singles)
+            await this.finish([c], await this.sendToAll((0, review_alerts_rules_1.alertPayload)(c), vapid, now), token, now, false, result);
+        if (summary.length) {
+            result.summary = summary.length;
+            await this.finish(summary, await this.sendToAll((0, review_alerts_rules_1.summaryPayload)(summary), vapid, now), token, now, true, result);
+        }
+        this.seenUpTo = seen;
+        return result;
+    }
+    async claim(c, claimToken, now) {
+        const set = {
+            chatId: c.chatId, lane: c.lane, day: c.day, clientId: c.clientId, proofId: c.proofId, amount: c.amount,
+            reasons: c.reasons, state: 'claimed', claimToken, claimedAt: new Date(now),
+        };
+        const r = await this.alerts.updateOne({
+            _id: c.key,
+            $or: [
+                { state: 'failed', attempts: { $lt: exports.MAX_SEND_ATTEMPTS } },
+                { state: 'claimed', claimedAt: { $lt: new Date(now - exports.STALE_CLAIM_MS) }, attempts: { $lt: exports.MAX_SEND_ATTEMPTS } },
+                { state: 'dropped' },
+                { state: 'sent', amount: { $lt: c.amount } },
+            ],
+        }, { $set: set });
+        if (r.modifiedCount === 1)
+            return true;
+        try {
+            const row = { _id: c.key, ...set, state: 'claimed', attempts: 0, answer: null, createdAt: new Date(now) };
+            await this.alerts.insertOne(row);
+            return true;
+        }
+        catch (e) {
+            if (isDuplicateKey(e))
+                return false;
+            throw e;
+        }
+    }
+    async finish(list, sent, token, now, summary, result) {
+        for (const c of list) {
+            if (sent.ok > 0) {
+                await this.alerts.updateOne({ _id: c.key, claimToken: token }, { $set: { state: 'sent', sentAt: new Date(now), sentTo: sent.ok, summary, attempts: 0 } });
+                result.sent += 1;
+                this.logger.log(`review-alert kind=sent lane=${c.lane} chat=****${c.chatId.slice(-4)} day=${c.day} amount=${c.amount} phones=${sent.ok}/${sent.total}${summary ? ' summary=1' : ''}`);
+            }
+            else {
+                await this.alerts.updateOne({ _id: c.key, claimToken: token }, { $set: { state: 'failed', lastError: sent.total ? 'every phone failed' : 'no phone' }, $inc: { attempts: 1 } });
+                result.failed += 1;
+                this.logger.error(`review-alert kind=all_failed lane=${c.lane} chat=****${c.chatId.slice(-4)} day=${c.day} phones=0/${sent.total}`);
+            }
+        }
+    }
+    async sendToAll(payload, vapid, now) {
+        const subs = await this.subs.find({}).toArray();
+        const oks = await Promise.all(subs.map((sub) => this.sendTo(sub, payload, vapid, now)));
+        return { ok: oks.filter(Boolean).length, total: subs.length };
+    }
+    async sendTo(sub, payload, vapid, now) {
+        const res = await this.webPush.sendOne(sub, { ...payload }, vapid, { ttlSeconds: exports.ALERT_PUSH_TTL_SECONDS, urgency: 'high' });
+        if (res.ok) {
+            await this.subs.updateOne({ _id: sub._id }, { $set: { lastOkAt: new Date(now), consecutiveFailures: 0 } });
+            return true;
+        }
+        if (res.gone) {
+            await this.subs.deleteOne({ _id: sub._id });
+            this.logger.warn(`review-alert kind=subscription_gone status=${res.status ?? '-'}`);
+        }
+        else {
+            await this.subs.updateOne({ _id: sub._id }, { $inc: { consecutiveFailures: 1 } });
+        }
+        return false;
+    }
+};
+exports.ReviewAlertsService = ReviewAlertsService;
+exports.ReviewAlertsService = ReviewAlertsService = ReviewAlertsService_1 = __decorate([
+    (0, common_1.Injectable)(),
+    __param(0, (0, mongoose_1.InjectModel)(review_alerts_schemas_1.OPERATOR_PUSH_SUBSCRIPTION_MODEL)),
+    __param(1, (0, mongoose_1.InjectModel)(review_alerts_schemas_1.REVIEW_ALERT_MODEL)),
+    __param(2, (0, mongoose_1.InjectModel)(payment_proof_schema_1.PAYMENT_PROOF_MODEL)),
+    __metadata("design:paramtypes", [mongoose_2.Model,
+        mongoose_2.Model,
+        mongoose_2.Model,
+        web_push_service_1.WebPushService,
+        payment_proofs_service_1.PaymentProofsService])
+], ReviewAlertsService);
+
+
+/***/ },
+
+/***/ "./src/components/review-alerts/schemas/review-alerts.schemas.ts"
+/*!***********************************************************************!*\
+  !*** ./src/components/review-alerts/schemas/review-alerts.schemas.ts ***!
+  \***********************************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.ReviewAlertSchema = exports.REVIEW_ALERT_TTL_DAYS = exports.REVIEW_ALERT_COLLECTION = exports.REVIEW_ALERT_MODEL = exports.OperatorPushSubscriptionSchema = exports.OPERATOR_PUSH_SUBSCRIPTION_COLLECTION = exports.OPERATOR_PUSH_SUBSCRIPTION_MODEL = void 0;
+const mongoose = __importStar(__webpack_require__(/*! mongoose */ "mongoose"));
+exports.OPERATOR_PUSH_SUBSCRIPTION_MODEL = 'OperatorPushSubscription';
+exports.OPERATOR_PUSH_SUBSCRIPTION_COLLECTION = 'operatorPushSubscriptions';
+exports.OperatorPushSubscriptionSchema = new mongoose.Schema({
+    endpoint: { type: String, required: true },
+    keys: { type: Object, required: true },
+    createdAt: Date,
+    updatedAt: Date,
+    lastOkAt: Date,
+    consecutiveFailures: { type: Number, default: 0 },
+}, { collection: exports.OPERATOR_PUSH_SUBSCRIPTION_COLLECTION, versionKey: false, autoIndex: true });
+exports.OperatorPushSubscriptionSchema.index({ endpoint: 1 }, { unique: true });
+exports.REVIEW_ALERT_MODEL = 'ReviewAlert';
+exports.REVIEW_ALERT_COLLECTION = 'reviewAlerts';
+exports.REVIEW_ALERT_TTL_DAYS = 60;
+exports.ReviewAlertSchema = new mongoose.Schema({
+    _id: { type: String, required: true },
+    chatId: String,
+    lane: String,
+    day: String,
+    clientId: String,
+    proofId: String,
+    amount: Number,
+    reasons: [String],
+    state: String,
+    claimToken: String,
+    claimedAt: Date,
+    attempts: Number,
+    sentAt: Date,
+    sentTo: Number,
+    summary: Boolean,
+    lastError: String,
+    answer: { type: String, default: null },
+    createdAt: Date,
+}, { collection: exports.REVIEW_ALERT_COLLECTION, versionKey: false, autoIndex: true, strict: false });
+exports.ReviewAlertSchema.index({ createdAt: 1 }, { expireAfterSeconds: exports.REVIEW_ALERT_TTL_DAYS * 24 * 60 * 60 });
+exports.ReviewAlertSchema.index({ state: 1, createdAt: 1 });
 
 
 /***/ },
@@ -72649,6 +73469,7 @@ const pool_snapshot_writer_1 = __webpack_require__(/*! ../../components/monitor/
 const payment_health_service_1 = __webpack_require__(/*! ../../components/payment-health/payment-health.service */ "./src/components/payment-health/payment-health.service.ts");
 const client_channel_posts_service_1 = __webpack_require__(/*! ../../components/client-channels/client-channel-posts.service */ "./src/components/client-channels/client-channel-posts.service.ts");
 const web_push_service_1 = __webpack_require__(/*! ../../components/web-push/web-push.service */ "./src/components/web-push/web-push.service.ts");
+const review_alerts_service_1 = __webpack_require__(/*! ../../components/review-alerts/review-alerts.service */ "./src/components/review-alerts/review-alerts.service.ts");
 const IST = 'Asia/Kolkata';
 exports.SWAP_MAINTENANCE_CLAIM_TTL_MS = 60 * 60 * 1000;
 exports.JOB_RUN_RESERVED_KEYS = ['_id', 'startedAt', 'completedAt', 'leaseOwner', 'leaseExpiresAt', 'claimToken', 'failedAt', 'error'];
@@ -72657,7 +73478,7 @@ exports.USER_DATA_RETENTION_CLAIM_TTL_MS = 2 * 60 * 60 * 1000;
 exports.DAILY_RESET_WINDOW_ABOVE = 30;
 exports.DAILY_RESET_WINDOW_VALUE = 10;
 let ScheduledJobsService = ScheduledJobsService_1 = class ScheduledJobsService {
-    constructor(config, appService, maintenance, clientService, activeChannelsService, stat1Service, connection, analyticsHealth, poolSnapshot, paymentHealth, channelPosts, webPushService) {
+    constructor(config, appService, maintenance, clientService, activeChannelsService, stat1Service, connection, analyticsHealth, poolSnapshot, paymentHealth, channelPosts, webPushService, reviewAlerts) {
         this.config = config;
         this.appService = appService;
         this.maintenance = maintenance;
@@ -72670,6 +73491,7 @@ let ScheduledJobsService = ScheduledJobsService_1 = class ScheduledJobsService {
         this.paymentHealth = paymentHealth;
         this.channelPosts = channelPosts;
         this.webPushService = webPushService;
+        this.reviewAlerts = reviewAlerts;
         this.logger = new common_1.Logger(ScheduledJobsService_1.name);
         this.jobs = [];
         this.startupTimers = [];
@@ -72691,12 +73513,14 @@ let ScheduledJobsService = ScheduledJobsService_1 = class ScheduledJobsService {
         for (const timer of this.startupTimers)
             clearTimeout(timer);
     }
-    register(name, cron, task) {
+    register(name, cron, task, options = {}) {
         const job = schedule.scheduleJob(name, cron, IST, async () => {
             try {
-                this.logger.log(`Starting scheduled job: ${name}`);
+                if (!options.quiet)
+                    this.logger.log(`Starting scheduled job: ${name}`);
                 await task();
-                this.logger.log(`Completed scheduled job: ${name}`);
+                if (!options.quiet)
+                    this.logger.log(`Completed scheduled job: ${name}`);
             }
             catch (error) {
                 this.logger.error(`Scheduled job failed: ${name}`, error instanceof Error ? error.stack : String(error));
@@ -72716,6 +73540,9 @@ let ScheduledJobsService = ScheduledJobsService_1 = class ScheduledJobsService {
         this.register('cms-web-push-reminders', '*/30 * * * *', async () => {
             await this.webPushService?.dispatchDueReminders();
         });
+        this.register('cms-review-alerts', '* * * * *', async () => {
+            await this.reviewAlerts?.runOnce();
+        }, { quiet: true });
         this.register('cms-buffer-check', '17 1,7,13,19 * * *', () => this.appService.checkBufferClients());
         this.register('cms-buffer-ready-rotation', '45 * * * *', async () => {
             await this.appService.rotateReadyBufferClients();
@@ -73149,6 +73976,7 @@ exports.ScheduledJobsService = ScheduledJobsService = ScheduledJobsService_1 = _
     __param(9, (0, common_1.Optional)()),
     __param(10, (0, common_1.Optional)()),
     __param(11, (0, common_1.Optional)()),
+    __param(12, (0, common_1.Optional)()),
     __metadata("design:paramtypes", [runtime_config_service_1.RuntimeConfigService,
         app_service_1.AppService,
         account_maintenance_service_1.AccountMaintenanceService,
@@ -73158,7 +73986,8 @@ exports.ScheduledJobsService = ScheduledJobsService = ScheduledJobsService_1 = _
         pool_snapshot_writer_1.PoolSnapshotWriter,
         payment_health_service_1.PaymentHealthService,
         client_channel_posts_service_1.ClientChannelPostsService,
-        web_push_service_1.WebPushService])
+        web_push_service_1.WebPushService,
+        review_alerts_service_1.ReviewAlertsService])
 ], ScheduledJobsService);
 
 
