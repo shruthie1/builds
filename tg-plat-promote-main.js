@@ -25181,39 +25181,84 @@ function isSendOutcomeUnknown(error) {
 
 /***/ },
 
-/***/ "../../packages/tg-core/src/telegram-utils/late-rpc-error-patch.ts"
-/*!*************************************************************************!*\
-  !*** ../../packages/tg-core/src/telegram-utils/late-rpc-error-patch.ts ***!
-  \*************************************************************************/
+/***/ "../../packages/tg-core/src/telegram-utils/rpc-container-patch.ts"
+/*!************************************************************************!*\
+  !*** ../../packages/tg-core/src/telegram-utils/rpc-container-patch.ts ***!
+  \************************************************************************/
 (__unused_webpack_module, __webpack_exports__, __webpack_require__) {
 
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   installLateRpcErrorPatch: () => (/* binding */ installLateRpcErrorPatch)
+/* harmony export */   installRpcContainerPatch: () => (/* binding */ installRpcContainerPatch),
+/* harmony export */   pickContainerError: () => (/* binding */ pickContainerError)
 /* harmony export */ });
 /* harmony import */ var telegram_network_MTProtoSender__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! telegram/network/MTProtoSender */ "telegram/network/MTProtoSender");
 /* harmony import */ var telegram_network_MTProtoSender__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(telegram_network_MTProtoSender__WEBPACK_IMPORTED_MODULE_0__);
 /* harmony import */ var _utils_logger__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
 
 
-const PATCHED = Symbol.for("tg-core.lateRpcErrorPatch");
+const PATCHED = Symbol.for("tg-core.rpcContainerPatch");
+const DEAD_LOGIN = new Set(["AUTH_KEY_UNREGISTERED", "SESSION_REVOKED"]);
 const logger = new _utils_logger__WEBPACK_IMPORTED_MODULE_1__.Logger("tg-rpc");
-function installLateRpcErrorPatch(log = (line) => logger.info(line), senderClass = telegram_network_MTProtoSender__WEBPACK_IMPORTED_MODULE_0__.MTProtoSender) {
+function rpcErrorMessage(error) {
+    const message = error?.errorMessage;
+    return typeof message === "string" ? message : undefined;
+}
+/** The error `_recvLoop` gets: a dead login first, else the first non-RPC error (it gets logged), else the first. */
+function pickContainerError(errors) {
+    const deadLogin = errors.find((e) => DEAD_LOGIN.has(rpcErrorMessage(e) ?? ""));
+    if (deadLogin !== undefined)
+        return deadLogin;
+    return errors.find((e) => rpcErrorMessage(e) === undefined) ?? errors[0];
+}
+/** Telegram error codes (no user data) or the error class name; never the error text. */
+function errorName(error) {
+    return rpcErrorMessage(error) ?? error?.constructor?.name ?? typeof error;
+}
+function installRpcContainerPatch(log = (line) => logger.warn(line), senderClass = telegram_network_MTProtoSender__WEBPACK_IMPORTED_MODULE_0__.MTProtoSender) {
     const proto = senderClass.prototype;
     if (proto[PATCHED])
         return false;
-    const original = proto._handleRPCResult;
-    if (typeof original !== "function")
+    const originalRpcResult = proto._handleRPCResult;
+    if (typeof originalRpcResult !== "function")
         throw new Error("MTProtoSender._handleRPCResult not found");
-    const patched = function (message) {
+    if (typeof proto._handleContainer !== "function")
+        throw new Error("MTProtoSender._handleContainer not found");
+    const handleRpcResult = function (message) {
         const result = message?.obj;
         if (result?.error && !this._pendingState.get(result.reqMsgId)) {
             log(`late error reply ignored: ${result.error.errorCode ?? "?"} ${result.error.errorMessage ?? "?"}`);
             return;
         }
-        return original.call(this, message);
+        return originalRpcResult.call(this, message);
     };
-    proto._handleRPCResult = patched;
+    const handleContainer = async function (message) {
+        const inner = message.obj.messages;
+        let errors = null;
+        let firstErrorAt = -1;
+        for (let i = 0; i < inner.length; i++) {
+            try {
+                await this._processMessage(inner[i]);
+            }
+            catch (error) {
+                if (!errors) {
+                    errors = [];
+                    firstErrorAt = i;
+                }
+                errors.push(error);
+            }
+        }
+        if (!errors)
+            return;
+        const kept = inner.length - 1 - firstErrorAt - (errors.length - 1);
+        if (kept > 0) {
+            const names = [...new Set(errors.map(errorName))].slice(0, 5).join(",");
+            log(`container: kept ${kept} of ${inner.length} messages after ${errors.length} error(s): ${names}`);
+        }
+        throw pickContainerError(errors);
+    };
+    proto._handleRPCResult = handleRpcResult;
+    proto._handleContainer = handleContainer;
     proto[PATCHED] = true;
     return true;
 }
@@ -56294,8 +56339,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "89d591f323871992769fb03ff9dd352a81182d37" : 0;
-    const builtAt =  true ? "2026-12-26T07:12:21.698Z" : 0;
+    const sha =  true ? "abb8964b19d52d66e63e66a6b2e82b97b8afc85e" : 0;
+    const builtAt =  true ? "2026-12-26T07:26:06.606Z" : 0;
     return { sha, builtAt };
 }
 
@@ -66898,7 +66943,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var url__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! url */ "url");
 /* harmony import */ var url__WEBPACK_IMPORTED_MODULE_3___default = /*#__PURE__*/__webpack_require__.n(url__WEBPACK_IMPORTED_MODULE_3__);
 /* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
-/* harmony import */ var _tg_core_telegram_utils_late_rpc_error_patch__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @tg/core/telegram-utils/late-rpc-error-patch */ "../../packages/tg-core/src/telegram-utils/late-rpc-error-patch.ts");
+/* harmony import */ var _tg_core_telegram_utils_rpc_container_patch__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @tg/core/telegram-utils/rpc-container-patch */ "../../packages/tg-core/src/telegram-utils/rpc-container-patch.ts");
 /* harmony import */ var _tg_core_utils_apiKey__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! @tg/core/utils/apiKey */ "../../packages/tg-core/src/utils/apiKey.ts");
 /* harmony import */ var _tg_core_utils_client_channel__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! @tg/core/utils/client-channel */ "../../packages/tg-core/src/utils/client-channel.ts");
 /* harmony import */ var _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! @tg/core/utils/TelegramBots.config */ "../../packages/tg-core/src/utils/TelegramBots.config.ts");
@@ -66916,8 +66961,8 @@ __webpack_require__.r(__webpack_exports__);
 const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_4__.Logger("index");
 // GramJS logs expected RPC refusals (CHANNEL_INVALID, ...) via console.error: route those to warn.
 _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_4__.Logger.downgradeExpectedConsoleErrors();
-// A late Telegram error reply must not drop the rest of its container (GramJS 2.26.22): before any client connects.
-(0,_tg_core_telegram_utils_late_rpc_error_patch__WEBPACK_IMPORTED_MODULE_5__.installLateRpcErrorPatch)();
+// One failed message in a Telegram container must not drop its other messages (GramJS 2.26.22): before any client connects.
+(0,_tg_core_telegram_utils_rpc_container_patch__WEBPACK_IMPORTED_MODULE_5__.installRpcContainerPatch)();
 dotenv__WEBPACK_IMPORTED_MODULE_0___default().config();
 const __filename = (0,url__WEBPACK_IMPORTED_MODULE_3__.fileURLToPath)("file:///home/runner/work/tg-plat/tg-plat/apps/promote-clients/src/main.ts");
 const __dirname = path__WEBPACK_IMPORTED_MODULE_2___default().dirname(__filename);
