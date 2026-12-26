@@ -67337,8 +67337,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "abb8964b19d52d66e63e66a6b2e82b97b8afc85e" : 0;
-    const builtAt =  true ? "2026-12-26T07:26:22.026Z" : 0;
+    const sha =  true ? "f4329c8b24dafe690384ac14254772ebf6efe58f" : 0;
+    const builtAt =  true ? "2026-12-26T07:56:12.083Z" : 0;
     return { sha, builtAt };
 }
 
@@ -136886,9 +136886,11 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _outbound_chat_voice__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../outbound/chat-voice */ "./src/outbound/chat-voice.ts");
 /* harmony import */ var _payments_payment_chat_guard__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../payments/payment-chat-guard */ "./src/payments/payment-chat-guard.ts");
 /* harmony import */ var _payments_open_ask__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../payments/open-ask */ "./src/payments/open-ask.ts");
-/* harmony import */ var _conversation_reply_switch__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../conversation/reply-switch */ "./src/conversation/reply-switch.ts");
-/* harmony import */ var _tg_core_utils_telegram_error_parser__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! @tg/core/utils/telegram-error-parser */ "../../packages/tg-core/src/utils/telegram-error-parser.ts");
-/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _tg_parked_constants__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! @tg/parked/constants */ "../../packages/tg-parked/src/constants.ts");
+/* harmony import */ var _tg_db_collections_user_data_repository__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! @tg/db/collections/user-data.repository */ "../../packages/tg-db/src/collections/user-data.repository.ts");
+/* harmony import */ var _conversation_reply_switch__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ../conversation/reply-switch */ "./src/conversation/reply-switch.ts");
+/* harmony import */ var _tg_core_utils_telegram_error_parser__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! @tg/core/utils/telegram-error-parser */ "../../packages/tg-core/src/utils/telegram-error-parser.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
 
 
 
@@ -136908,15 +136910,22 @@ __webpack_require__.r(__webpack_exports__);
 
 
 
-const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_18__.Logger("tg-aut:mark-as-read");
+
+
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_20__.Logger("tg-aut:mark-as-read");
 /**
  * Why the sweep must not send its canned opener to this chat, or null when it may: the user wrote less than a minute
- * ago (the live handler answers), or the chat is mid-payment (a screenshot, gate answer or credit in the last 30 min, or
+ * ago (the live handler answers), he never paid and is over the message limit (the bot ignores whatever he answers, so an
+ * opener only restarts the loop), or the chat is mid-payment (a screenshot, gate answer or credit in the last 30 min, or
  * an open fake-warning / details-page ask).
  */
-async function openerHoldReason(chatId, db) {
+async function openerHoldReason(chatId, user, db) {
     if (!(0,_outbound_chat_voice__WEBPACK_IMPORTED_MODULE_13__.decide)(chatId, 'nudge').send)
         return 'the user just wrote';
+    // lifetimePaid (isPayerRow) survives a reset; the two amounts do not.
+    const neverPaid = !(0,_tg_db_collections_user_data_repository__WEBPACK_IMPORTED_MODULE_17__.isPayerRow)(user) && !(Number(user?.highestPayAmount) > 0) && !(Number(user?.payAmount) > 0);
+    if (neverPaid && Number(user?.windowCount) >= _tg_parked_constants__WEBPACK_IMPORTED_MODULE_16__.MAIN_WINDOW_COUNT_MAX)
+        return 'over the message limit, never paid';
     if ((0,_payments_payment_chat_guard__WEBPACK_IMPORTED_MODULE_14__.recentPaymentActivity)(chatId))
         return 'mid-payment';
     if (await (0,_payments_open_ask__WEBPACK_IMPORTED_MODULE_15__.hasOpenPaymentAsk)(db, chatId))
@@ -136997,7 +137006,7 @@ async function sweepUnread(client, markAll, first, handleUnread) {
         logger.log(`Skipping markAsRead - local PEER_FLOOD backoff active for ${Math.ceil((markAsReadBackoffUntil - now) / 1000)}s.`);
         return;
     }
-    if (!_conversation_reply_switch__WEBPACK_IMPORTED_MODULE_16__.globalCanReply) {
+    if (!_conversation_reply_switch__WEBPACK_IMPORTED_MODULE_18__.globalCanReply) {
         logger.log("Skipping markAsRead - globalCanReply disabled.");
         return;
     }
@@ -137105,9 +137114,9 @@ async function sweepUnread(client, markAll, first, handleUnread) {
                     // 1. User exists AND can reply AND is not limited, OR
                     // 2. User doesn't exist (new user)
                     const shouldRespond = !user || (user.canReply !== 0 && user.limitTime < now);
-                    const hold = shouldRespond ? await openerHoldReason(chat.id.toString(), db) : null;
+                    const hold = shouldRespond ? await openerHoldReason(chat.id.toString(), user, db) : null;
                     if (hold) {
-                        logger.log(`[voice] ${chat.id}: sweep opener not sent: ${hold}`);
+                        logger.log(`[voice] ****${String(chat.id).slice(-4)}: sweep opener not sent: ${hold}`);
                     }
                     else if (shouldRespond) {
                         await (0,telegram_Helpers__WEBPACK_IMPORTED_MODULE_8__.sleep)(Math.floor(Math.random() * 3000) + 2000); // 2–5s
@@ -137148,7 +137157,7 @@ async function sweepUnread(client, markAll, first, handleUnread) {
                 await (0,telegram_Helpers__WEBPACK_IMPORTED_MODULE_8__.sleep)(Math.floor(Math.random() * 2000) + 3000); // 3–5s delay between chats
             }
             catch (err) {
-                const parsed = (0,_tg_core_utils_telegram_error_parser__WEBPACK_IMPORTED_MODULE_17__.parseTelegramError)(err);
+                const parsed = (0,_tg_core_utils_telegram_error_parser__WEBPACK_IMPORTED_MODULE_19__.parseTelegramError)(err);
                 if (parsed.type === 'PEER_FLOOD') {
                     const haltMs = 60 * 60 * 1000; // 1 hour
                     markAsReadBackoffUntil = Math.max(markAsReadBackoffUntil, Date.now() + haltMs);
