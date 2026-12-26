@@ -10124,11 +10124,18 @@ class ChannelIntelligenceService {
             .map((row) => ((0,_utils_guards__WEBPACK_IMPORTED_MODULE_6__.isRecord)(row) ? { ...row, messagePool: [] } : row))
             .filter(_channel_intelligence_schema__WEBPACK_IMPORTED_MODULE_0__.isChannelIntelligence);
     }
-    async batchGet(channelIds) {
+    /**
+     * Full docs. Default reads the primary. `readPreference: 'secondaryPreferred'` is for the promotion warm cache
+     * only (a cycle snapshot; send time re-reads the primary): 300 KB took 3.2 s on the primary, 0.06 s on a secondary.
+     */
+    async batchGet(channelIds, options = {}) {
         const safeChannelIds = (0,_utils_channel_id__WEBPACK_IMPORTED_MODULE_4__.normalizeChannelIds)(channelIds);
         if (safeChannelIds.length === 0)
             return [];
-        const rows = await readCursorArray(this.collection.find({ channelId: { $in: safeChannelIds } }));
+        const filter = { channelId: { $in: safeChannelIds } };
+        const rows = await readCursorArray(options.readPreference
+            ? this.collection.find(filter, { readPreference: options.readPreference })
+            : this.collection.find(filter));
         return rows.filter(_channel_intelligence_schema__WEBPACK_IMPORTED_MODULE_0__.isChannelIntelligence);
     }
     /** Recover blocked channels after their cooldown so current safety evidence can be retried. */
@@ -19359,7 +19366,9 @@ class BasePromotionEngine {
             for (const id of ids)
                 if (!cache.has(id))
                     cache.set(id, undefined);
-            const rawDocs = await account.intelligence.batchGet(ids);
+            // A secondary: the warm is a cycle snapshot (never updated by writes), the send re-reads the
+            // primary, and a doc a seed wrote meanwhile is kept below. Measured 2026-12-26: 3-6 s on the primary.
+            const rawDocs = await account.intelligence.batchGet(ids, { readPreference: 'secondaryPreferred' });
             const docs = rawDocs.filter(_channel_intelligence_channel_intelligence_schema__WEBPACK_IMPORTED_MODULE_15__.isChannelIntelligence);
             for (const doc of docs) {
                 const id = this.normalizeChannelId(doc.channelId);
@@ -67337,8 +67346,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "f4329c8b24dafe690384ac14254772ebf6efe58f" : 0;
-    const builtAt =  true ? "2026-12-26T07:56:12.083Z" : 0;
+    const sha =  true ? "6aed80e70c386b2ca8615feb561c11b9412fe0d6" : 0;
+    const builtAt =  true ? "2026-12-26T09:11:40.441Z" : 0;
     return { sha, builtAt };
 }
 
