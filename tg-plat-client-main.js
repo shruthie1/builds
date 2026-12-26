@@ -67361,8 +67361,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "96e1e51a14faf054ac4a6ec536a3c3b0ba4cec28" : 0;
-    const builtAt =  true ? "2026-12-26T14:55:13.302Z" : 0;
+    const sha =  true ? "5e3ae58ce53db55f06c6512a987ea073bdb2a70a" : 0;
+    const builtAt =  true ? "2026-12-26T16:03:23.759Z" : 0;
     return { sha, builtAt };
 }
 
@@ -95183,6 +95183,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   replyToTransactionList: () => (/* binding */ replyToTransactionList),
 /* harmony export */   resetUnservedCredits: () => (/* binding */ resetUnservedCredits),
 /* harmony export */   restoreHolds: () => (/* binding */ restoreHolds),
+/* harmony export */   runCreditIt: () => (/* binding */ runCreditIt),
 /* harmony export */   runFraudBlock: () => (/* binding */ runFraudBlock),
 /* harmony export */   runHoldRecheck: () => (/* binding */ runHoldRecheck),
 /* harmony export */   runImageFollowup: () => (/* binding */ runImageFollowup),
@@ -95236,14 +95237,16 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _payments_proof_gate_gate__WEBPACK_IMPORTED_MODULE_43__ = __webpack_require__(/*! ../payments/proof-gate/gate */ "./src/payments/proof-gate/gate.ts");
 /* harmony import */ var _payments_proof_gate_decide__WEBPACK_IMPORTED_MODULE_44__ = __webpack_require__(/*! ../payments/proof-gate/decide */ "./src/payments/proof-gate/decide.ts");
 /* harmony import */ var _payments_proof_gate_flow__WEBPACK_IMPORTED_MODULE_45__ = __webpack_require__(/*! ../payments/proof-gate/flow */ "./src/payments/proof-gate/flow.ts");
-/* harmony import */ var _payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_46__ = __webpack_require__(/*! ../payments/proof-gate/messages */ "./src/payments/proof-gate/messages.ts");
-/* harmony import */ var _payments_open_ask__WEBPACK_IMPORTED_MODULE_47__ = __webpack_require__(/*! ../payments/open-ask */ "./src/payments/open-ask.ts");
-/* harmony import */ var _payments_proof_gate_outcome__WEBPACK_IMPORTED_MODULE_48__ = __webpack_require__(/*! ../payments/proof-gate/outcome */ "./src/payments/proof-gate/outcome.ts");
-/* harmony import */ var _payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_49__ = __webpack_require__(/*! ../payments/proof-gate/signals */ "./src/payments/proof-gate/signals.ts");
-/* harmony import */ var _payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_50__ = __webpack_require__(/*! ../payments/screenshot/paid-to-us */ "./src/payments/screenshot/paid-to-us.ts");
-/* harmony import */ var _payments_upi__WEBPACK_IMPORTED_MODULE_51__ = __webpack_require__(/*! ../payments/upi */ "./src/payments/upi.ts");
-/* harmony import */ var _tg_vision__WEBPACK_IMPORTED_MODULE_52__ = __webpack_require__(/*! @tg/vision */ "../../packages/tg-vision/src/index.ts");
-/* harmony import */ var _jobs_delayed__WEBPACK_IMPORTED_MODULE_53__ = __webpack_require__(/*! ../jobs/delayed */ "./src/jobs/delayed.ts");
+/* harmony import */ var _payments_proof_gate_credit_it__WEBPACK_IMPORTED_MODULE_46__ = __webpack_require__(/*! ../payments/proof-gate/credit-it */ "./src/payments/proof-gate/credit-it.ts");
+/* harmony import */ var _payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_47__ = __webpack_require__(/*! ../payments/proof-gate/messages */ "./src/payments/proof-gate/messages.ts");
+/* harmony import */ var _payments_open_ask__WEBPACK_IMPORTED_MODULE_48__ = __webpack_require__(/*! ../payments/open-ask */ "./src/payments/open-ask.ts");
+/* harmony import */ var _payments_proof_gate_outcome__WEBPACK_IMPORTED_MODULE_49__ = __webpack_require__(/*! ../payments/proof-gate/outcome */ "./src/payments/proof-gate/outcome.ts");
+/* harmony import */ var _payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_50__ = __webpack_require__(/*! ../payments/proof-gate/signals */ "./src/payments/proof-gate/signals.ts");
+/* harmony import */ var _payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_51__ = __webpack_require__(/*! ../payments/screenshot/paid-to-us */ "./src/payments/screenshot/paid-to-us.ts");
+/* harmony import */ var _payments_upi__WEBPACK_IMPORTED_MODULE_52__ = __webpack_require__(/*! ../payments/upi */ "./src/payments/upi.ts");
+/* harmony import */ var _tg_vision__WEBPACK_IMPORTED_MODULE_53__ = __webpack_require__(/*! @tg/vision */ "../../packages/tg-vision/src/index.ts");
+/* harmony import */ var _jobs_delayed__WEBPACK_IMPORTED_MODULE_54__ = __webpack_require__(/*! ../jobs/delayed */ "./src/jobs/delayed.ts");
+
 
 
 
@@ -95324,7 +95327,7 @@ function scheduleProcessImageTask(callback, delayMs, context) {
 }
 function scheduleImageFollowup(event, chatId, kind, delayMs, extra = {}) {
     const msgId = Number(event.message?.id) || 0;
-    (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_53__.scheduleDelayed)(chatId, 'imageFollowup', { kind, msgId, ...extra }, delayMs);
+    (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_54__.scheduleDelayed)(chatId, 'imageFollowup', { kind, msgId, ...extra }, delayMs);
 }
 /** Delayed record 'imageFollowup'. Never throws (same reporting as the old timer wrapper). */
 async function runImageFollowup(client, chatId, params) {
@@ -95674,7 +95677,7 @@ async function holdForLaterAnalysis(event, chatId, held, cause = 'analysis') {
         if (holdTimer)
             holdTimer(() => { void runHoldRecheck(client, chatId, args); }, delay);
         else
-            (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_53__.scheduleDelayed)(chatId, 'holdRecheck', args, delay);
+            (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_54__.scheduleDelayed)(chatId, 'holdRecheck', args, delay);
     }
     // Ops hear about it only when the last re-check also failed (2026-10-19: one slow call fired "Analysis down" for a
     // screenshot the 3-min re-check then read fine). The holds before that are the log line above.
@@ -95685,7 +95688,7 @@ async function holdForLaterAnalysis(event, chatId, held, cause = 'analysis') {
             try {
                 const userDetails = await _data_user_data_crud__WEBPACK_IMPORTED_MODULE_0__.UserDataDtoCrud.getInstance().read(chatId);
                 if (userDetails?.canReply !== 0) {
-                    await sendMessageWithTimeout(event.client, chatId, { message: (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_14__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_46__.STORE_HOLD_MESSAGES) });
+                    await sendMessageWithTimeout(event.client, chatId, { message: (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_14__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_47__.STORE_HOLD_MESSAGES) });
                 }
             }
             catch (error) {
@@ -95871,7 +95874,7 @@ function reachesPaymentGate(imageDetails, sanitizedData, caption) {
         && !sanitizedData.isFailedPayment && (!!imageDetails.isSuccess || (0,_payments_screenshot_screen_verdict__WEBPACK_IMPORTED_MODULE_17__.statusUnknownToUs)(imageDetails, sanitizedData))
         && !imageDetails.isFailed && !(0,_payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_16__.isLocalFailed)(imageDetails)
         && (!captionCheckApplies(imageDetails, sanitizedData) || (0,_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_34__.isNotQuestionable)(caption?.toLowerCase()))
-        && !(0,_payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_49__.isPhonePePaymentToScreen)(imageDetails.text) // the original case: an OCR-glued "Payment toLAKSHMI" needs it
+        && !(0,_payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_50__.isPhonePePaymentToScreen)(imageDetails.text) // the original case: an OCR-glued "Payment toLAKSHMI" needs it
         && !(0,_tg_core_utils_contains__WEBPACK_IMPORTED_MODULE_2__.contains)(text, [`${process.env.name} connecting`, "failed to connect"]);
 }
 const fact = (label, value) => ({ label, value, code: false });
@@ -95978,7 +95981,7 @@ function paymentFlowWith(client, chatId, db, amountRead, proof) {
         // The 15-min block after a fake-payment warning: a delayed record (restart-safe; markAskBlocked is atomic).
         scheduleFraudBlock: (due, delayMs) => {
             const args = { profile: due.profile, msgId: due.msgId, ...(due.clientId ? { clientId: due.clientId } : {}), ...(due.mobile ? { mobile: due.mobile } : {}), label: due.label, amountRead, ...(due.openedAtMs ? { openedAtMs: due.openedAtMs } : {}) };
-            (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_53__.scheduleDelayed)(due.chatId, 'fraudBlock', args, delayMs, `pifraud::${due.chatId}::${due.msgId}`);
+            (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_54__.scheduleDelayed)(due.chatId, 'fraudBlock', args, delayMs, `pifraud::${due.chatId}::${due.msgId}`);
         },
         log: (m) => logger.log(m),
         warn: (m) => logger.warn(m),
@@ -96005,9 +96008,9 @@ function startProofRecord(event, chatId, db, photoBuffer, imageDetails) {
         vision: (0,_payments_vision_shadow__WEBPACK_IMPORTED_MODULE_18__.proofVisionOf)(imageDetails),
         store: () => (db.getRepositories?.()?.paymentProofs ?? null),
         // The same payee rules the payment branch applies (paid-to-us.ts), read only for the review's payee class.
-        payee: () => (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_20__.payeeClassOf)((0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_50__.payeeVerdict)(imageDetails, {
-            ownUpiIds: (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_21__.ourUpiIds)(_payments_upi__WEBPACK_IMPORTED_MODULE_51__.UpiIds),
-            upiListLoaded: (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_21__.ownIdsFrom)(_payments_upi__WEBPACK_IMPORTED_MODULE_51__.UpiIds).length > 0,
+        payee: () => (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_20__.payeeClassOf)((0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_51__.payeeVerdict)(imageDetails, {
+            ownUpiIds: (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_21__.ourUpiIds)(_payments_upi__WEBPACK_IMPORTED_MODULE_52__.UpiIds),
+            upiListLoaded: (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_21__.ownIdsFrom)(_payments_upi__WEBPACK_IMPORTED_MODULE_52__.UpiIds).length > 0,
             personaNames: [...db.getOwnClientNames(), ...db.getClientFirstNames()],
         })),
         paymentMs: () => printedPaymentMs(imageDetails),
@@ -96034,6 +96037,40 @@ function rejectOutcome(title) {
 function receivingMobile() {
     const mobile = String(process.env.mobile ?? "").trim();
     return mobile ? { mobile } : {};
+}
+/**
+ * Feature A (payments/proof-gate/credit-it.ts): a screenshot not credited with no clear fake sign gets the "Credit it?"
+ * notice CREDIT_IT_DELAY_MS later, re-checked then. Never throws.
+ */
+function scheduleCreditIt(proof, payAmount) {
+    try {
+        const s = proof.summary();
+        if (!s || !(0,_payments_proof_gate_credit_it__WEBPACK_IMPORTED_MODULE_46__.creditItAlertDue)(s.outcome, s.reasons))
+            return;
+        const args = { msgId: s.msgId, amount: s.amount, arrivalMs: s.receivedAtMs, ...(payAmount !== undefined ? { payAmount } : {}), reasons: s.reasons };
+        (0,_jobs_delayed__WEBPACK_IMPORTED_MODULE_54__.scheduleDelayed)(s.chatId, 'creditIt', args, _payments_proof_gate_credit_it__WEBPACK_IMPORTED_MODULE_46__.CREDIT_IT_DELAY_MS, (0,_payments_proof_gate_credit_it__WEBPACK_IMPORTED_MODULE_46__.creditItRecordId)(s.chatId, s.amount));
+    }
+    catch (error) {
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_23__.parseError)(error, "[ProcessImage] scheduling the credit-it notice failed", false);
+    }
+}
+/** Delayed record 'creditIt'. */
+async function runCreditIt(chatId, args) {
+    const db = _data_user_data_crud__WEBPACK_IMPORTED_MODULE_0__.UserDataDtoCrud.getInstance();
+    const gate = (0,_payments_proof_gate_gate__WEBPACK_IMPORTED_MODULE_43__.proofGateFrom)(() => db.getRepositories?.() ?? null);
+    await (0,_payments_proof_gate_credit_it__WEBPACK_IMPORTED_MODULE_46__.creditItDue)(chatId, {
+        msgId: Number(args.msgId) || 0,
+        amount: Number(args.amount) || 0,
+        arrivalMs: Number(args.arrivalMs) || 0,
+        ...(Number.isFinite(Number(args.payAmount)) && args.payAmount !== undefined ? { payAmount: Number(args.payAmount) } : {}),
+        reasons: Array.isArray(args.reasons) ? args.reasons.map(String) : [],
+    }, process.env.clientId || "", {
+        readUser: () => db.read(chatId),
+        fakeMark: () => db.fakePaymentMark(chatId),
+        creditedSince: (sinceMs) => gate.creditedSince(chatId, sinceMs),
+        notify: (notice) => (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_33__.notifyChat)(chatId, notice),
+        warn: (m) => logger.warn(m),
+    });
 }
 /** Delayed record 'fraudBlock'. */
 /**
@@ -96155,7 +96192,7 @@ function withCreditFields(row, fields) {
 }
 /** Payment moment as printed (no AM/PM correction): used where the time check did not run. */
 function printedPaymentMs(imageDetails) {
-    return (0,_payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_49__.phonePeTxnTimeMs)(imageDetails.text) ?? (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_22__.parsePaymentTime)(imageDetails.time || "", new Date(), imageDetails.text)?.getTime() ?? null;
+    return (0,_payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_50__.phonePeTxnTimeMs)(imageDetails.text) ?? (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_22__.parsePaymentTime)(imageDetails.time || "", new Date(), imageDetails.text)?.getTime() ?? null;
 }
 /**
  * A proof-blocked screenshot. True = handled here (never credited). False = a model-only block on a page that answers an
@@ -96221,15 +96258,15 @@ async function handleProofBlockedImage(event, chatId, db, imageDetails, photoBuf
  */
 function printedFakeReasons(event, db, imageDetails) {
     const payeeCtx = {
-        ownUpiIds: (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_21__.ourUpiIds)(_payments_upi__WEBPACK_IMPORTED_MODULE_51__.UpiIds),
-        upiListLoaded: (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_21__.ownIdsFrom)(_payments_upi__WEBPACK_IMPORTED_MODULE_51__.UpiIds).length > 0,
+        ownUpiIds: (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_21__.ourUpiIds)(_payments_upi__WEBPACK_IMPORTED_MODULE_52__.UpiIds),
+        upiListLoaded: (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_21__.ownIdsFrom)(_payments_upi__WEBPACK_IMPORTED_MODULE_52__.UpiIds).length > 0,
         personaNames: [...db.getOwnClientNames(), ...db.getClientFirstNames()],
     };
-    return (0,_payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_49__.fakeReasonsOf)({
+    return (0,_payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_50__.fakeReasonsOf)({
         fakeText: (0,_payments_screenshot_detect_fake__WEBPACK_IMPORTED_MODULE_39__.detectFakeScreenshot)(imageDetails.text),
         details: imageDetails,
         arrivalMs: pictureArrivalMs(event),
-        payee: (0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_50__.payeeVerdict)(imageDetails, payeeCtx),
+        payee: (0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_51__.payeeVerdict)(imageDetails, payeeCtx),
     });
 }
 /**
@@ -96241,7 +96278,7 @@ async function holdForStore(event, chatId, canReply, proof) {
     const firstHold = !pendingHolds.has(chatId);
     await holdForLaterAnalysis(event, chatId, undefined, 'store');
     if (firstHold && canReply !== 0) {
-        await sendMessageWithTimeout(event.client, chatId, { message: (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_14__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_46__.STORE_HOLD_MESSAGES) });
+        await sendMessageWithTimeout(event.client, chatId, { message: (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_14__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_47__.STORE_HOLD_MESSAGES) });
     }
 }
 /** Payment-related photo: the image with its analysis to CLIENT_UPDATES. */
@@ -96559,7 +96596,7 @@ async function creditAndAttributePayment(event, chatId, db, amount, gateIdentifi
     // nothing. A thrown write and an applied credit without a gate identity (a re-screenshot of the same payment has a
     // new message id) are left undefined: the legacy rise-over-highest rule, which never double-books.
     let credit;
-    if ((0,_tg_vision__WEBPACK_IMPORTED_MODULE_52__.isCreditableAmount)(amount)) {
+    if ((0,_tg_vision__WEBPACK_IMPORTED_MODULE_53__.isCreditableAmount)(amount)) {
         try {
             // lifetimePaid (2026-10-22): the amount paid, summed when the gate claimed this payment's identity; otherwise only
             // raised (a re-screenshot of the same payment has a new message id, so the key alone cannot stop a double count).
@@ -96612,7 +96649,7 @@ async function finishValidPaymentCredit(event, chatId, db, userDetails, amount, 
     // Read current payAmount from DB to ensure we have the latest value (may have been updated in code paths above)
     const currentUserDetails = await db.read(chatId);
     // Same-day unserved sum: the balance is the summed tier, not this screenshot alone.
-    if ((0,_tg_vision__WEBPACK_IMPORTED_MODULE_52__.isCreditableAmount)(amount) && tierAmount > currentUserDetails.payAmount) {
+    if ((0,_tg_vision__WEBPACK_IMPORTED_MODULE_53__.isCreditableAmount)(amount) && tierAmount > currentUserDetails.payAmount) {
         // Only update if amount is greater than current payAmount
         // This automatically skips if payAmount was already updated to a higher value (e.g., 50 for demo)
         userDetails = await db.update(chatId, {
@@ -96677,10 +96714,10 @@ async function replyToNonPaymentPicture(event, chatId, imageDetails, userDetails
  * invalid photo, never deleted.
  */
 async function replyToTransactionList(event, chatId, db) {
-    const open = (0,_payments_payment_chat_guard__WEBPACK_IMPORTED_MODULE_1__.fraudWarningOpen)(chatId) ? "fraud" : (await (0,_payments_open_ask__WEBPACK_IMPORTED_MODULE_47__.hasOpenPaymentAsk)(db, chatId)) ? "ask" : "none";
-    const message = open === "fraud" ? (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_14__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_46__.FRAUD_WARNING_OPEN_MESSAGES)
-        : open === "ask" ? (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_14__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_46__.ASK_FAMILY.again)
-            : (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_14__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_46__.TRANSACTION_LIST_ASK_MESSAGES);
+    const open = (0,_payments_payment_chat_guard__WEBPACK_IMPORTED_MODULE_1__.fraudWarningOpen)(chatId) ? "fraud" : (await (0,_payments_open_ask__WEBPACK_IMPORTED_MODULE_48__.hasOpenPaymentAsk)(db, chatId)) ? "ask" : "none";
+    const message = open === "fraud" ? (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_14__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_47__.FRAUD_WARNING_OPEN_MESSAGES)
+        : open === "ask" ? (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_14__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_47__.ASK_FAMILY.again)
+            : (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_14__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_47__.TRANSACTION_LIST_ASK_MESSAGES);
     logger.log(`[ProcessImage] ${chatId}: payment History list, open request=${open}: asked for the payment's page`);
     await sendMessageWithTimeout(event.client, chatId, { message });
     await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_33__.notifyChat)(chatId, { title: 'History list', summary: `Payment History list, not one payment (open request: ${open}). Asked for the payment's page.` });
@@ -96746,6 +96783,8 @@ async function processImage(event) {
     };
     // This screenshot's review record (payments/proof-archive); written in the finally below, after every reply.
     let proof;
+    // The user's payAmount as read for this screenshot (the "Credit it?" notice tells a later credit by it).
+    let payAmountSeen;
     const initiateCallKeepingClaim = async (...args) => {
         const started = await (0,_calls_call_initiation__WEBPACK_IMPORTED_MODULE_31__.initiateCall)(...args);
         serviceStarted();
@@ -96809,6 +96848,7 @@ async function processImage(event) {
             : { ...parsedImage, isPaymentRelated: false, isFinishedPayment: false, isFailedPayment: false, isPaymentMine: false };
         logger.log({ ...sanitizedData, category: category ?? "none", askFullScreenshot });
         let userDetails = await db.read(chatId);
+        payAmountSeen = Number(userDetails?.payAmount) || 0;
         // A blocked user's photo reaches here only while the fake-payment flow's block can still be answered (the real
         // payment page unblocks). Anything that is not a successful payment to us is ignored: no reply, no ops notice,
         // no invalid-photo count or ban (owner 2026-10-13: no notices for blocked users).
@@ -96820,9 +96860,9 @@ async function processImage(event) {
         }
         const processedAmount = (0,_payments_screenshot_normalise_amount__WEBPACK_IMPORTED_MODULE_30__.normalizeAmount)(imageDetails.amount, userDetails.payAmount);
         const amount = processedAmount;
-        if (blockedAnswering && !(amount > 11 && (0,_tg_vision__WEBPACK_IMPORTED_MODULE_52__.isCreditableAmount)(amount))) {
+        if (blockedAnswering && !(amount > 11 && (0,_tg_vision__WEBPACK_IMPORTED_MODULE_53__.isCreditableAmount)(amount))) {
             logger.warn(`[ProcessImage] blocked user ${chatId}: amount ${amount} out of range, ignored silently`);
-            proof.outcome((0,_tg_vision__WEBPACK_IMPORTED_MODULE_52__.isCreditableAmount)(amount) ? "other" : "over_limit", [(0,_tg_vision__WEBPACK_IMPORTED_MODULE_52__.isCreditableAmount)(amount) ? "AMOUNT_TOO_SMALL" : "OVER_1000", "BLOCKED_IGNORED"]);
+            proof.outcome((0,_tg_vision__WEBPACK_IMPORTED_MODULE_53__.isCreditableAmount)(amount) ? "other" : "over_limit", [(0,_tg_vision__WEBPACK_IMPORTED_MODULE_53__.isCreditableAmount)(amount) ? "AMOUNT_TOO_SMALL" : "OVER_1000", "BLOCKED_IGNORED"]);
             return;
         }
         const text = imageDetails.text.toLowerCase().replace(/(\r\n|\n|\r)/g, " ");
@@ -96862,7 +96902,7 @@ async function processImage(event) {
         const callOwed = !blockedAnswering && (0,_payments_service_eligibility__WEBPACK_IMPORTED_MODULE_3__.canProceedWithService)(userDetails);
         // A resend of a payment credited in this chat was answered from the chat's state (call requested / "call soon").
         let resendAnswered = false;
-        const judgePaymentFirst = callOwed && amount > 11 && (0,_tg_vision__WEBPACK_IMPORTED_MODULE_52__.isCreditableAmount)(amount)
+        const judgePaymentFirst = callOwed && amount > 11 && (0,_tg_vision__WEBPACK_IMPORTED_MODULE_53__.isCreditableAmount)(amount)
             && reachesPaymentGate(imageDetails, sanitizedData, event.message?.text);
         /** The call owed before this picture, after the picture was judged (the row is read again). */
         const owedCallAfterJudging = async () => {
@@ -96922,7 +96962,7 @@ async function processImage(event) {
                             // Owner 2026-10-25: a receipt of ₹1,000 or more is never credited, with or without UTR (the one threshold,
                             // @tg/vision isCreditableAmount). Same reply as the old 15,000 ceiling; no cheat / fraud mark (a misread of a
                             // genuine receipt must not punish the payer).
-                            if (!(0,_tg_vision__WEBPACK_IMPORTED_MODULE_52__.isCreditableAmount)(amount)) {
+                            if (!(0,_tg_vision__WEBPACK_IMPORTED_MODULE_53__.isCreditableAmount)(amount)) {
                                 proof.outcome("over_limit", ["OVER_1000"]);
                                 await (0,_telegram_delete_messages__WEBPACK_IMPORTED_MODULE_8__.deleteMessage)(event);
                                 await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_33__.notifyChat)(chatId, { title: 'Amount rejected', summary: 'Told user it seems fake.' });
@@ -96951,6 +96991,7 @@ async function processImage(event) {
                                         creditRules: () => (0,_payments_screenshot_helpers__WEBPACK_IMPORTED_MODULE_34__.handleMyPayment)(imageDetails, userDetails, session ? isWithinPastTenMinutesImage : (0,_payments_payment_time__WEBPACK_IMPORTED_MODULE_22__.withoutProofStore)(isWithinPastTenMinutesImage, arrivalMs), didPayOthers, arrivalMs),
                                         answerResend: async () => (resendAnswered = await answerResendFor(event, chatId, db)()),
                                         ...(statusUnknown ? { statusUnknown: true } : {}),
+                                        ...(fakeMark !== "none" ? { fakeMarked: true } : {}),
                                     });
                                     if ("hold" in judged && judged.hold) {
                                         // Store error / timeout: never credited. Bounded re-checks, then the ops notice (fail closed).
@@ -96965,8 +97006,9 @@ async function processImage(event) {
                                     const gateIdentified = Boolean(session && releaseClaim && (session.facts.utr || session.facts.dHash));
                                     // The gate won the claim of this screenshot (with or without a payment identity).
                                     const gateClaimed = Boolean(session && releaseClaim);
+                                    const repeatCredit = "repeatCredit" in judged && judged.repeatCredit === true;
                                     if (isPaymentProperlyMine?.isvalid)
-                                        proof.outcome("credited", statusUnknown ? [_payments_proof_gate_outcome__WEBPACK_IMPORTED_MODULE_48__.STATUS_UNKNOWN] : []);
+                                        proof.outcome("credited", [...(statusUnknown ? [_payments_proof_gate_outcome__WEBPACK_IMPORTED_MODULE_49__.STATUS_UNKNOWN] : []), ...(repeatCredit ? ["REPEAT_CREDIT"] : [])]);
                                     else if (isPaymentProperlyMine) {
                                         const [outcome, code] = rejectOutcome(isPaymentProperlyMine.title);
                                         proof.outcome(outcome, blockedAnswering ? [code, "BLOCKED_IGNORED"] : [code]);
@@ -96991,7 +97033,7 @@ async function processImage(event) {
                                         // ledger change). A failed cycle write is a definite failure: the claim is released, nothing is
                                         // credited, and the resend is judged again. A definite credit failure after it rolls the cycle
                                         // fields back. No recovery state: the credit never stands without its cycle.
-                                        const cycleFirst = usedUpBeforeCredit && !(tierAmount !== payAmount && tierAmount < _payments_ladder__WEBPACK_IMPORTED_MODULE_5__.PAID_MIN) && tierAmount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_5__.DEMO_GRANT_MIN && tierAmount <= _tg_vision__WEBPACK_IMPORTED_MODULE_52__.MAX_PAYMENT_AMOUNT;
+                                        const cycleFirst = usedUpBeforeCredit && !(tierAmount !== payAmount && tierAmount < _payments_ladder__WEBPACK_IMPORTED_MODULE_5__.PAID_MIN) && tierAmount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_5__.DEMO_GRANT_MIN && tierAmount <= _tg_vision__WEBPACK_IMPORTED_MODULE_53__.MAX_PAYMENT_AMOUNT;
                                         let cycleRow = null;
                                         const cycleBefore = cycleFirst ? cycleFieldsOf(userDetails) : null;
                                         if (cycleFirst) {
@@ -97082,7 +97124,7 @@ async function processImage(event) {
                                         if (tierAmount !== payAmount && tierAmount < _payments_ladder__WEBPACK_IMPORTED_MODULE_5__.PAID_MIN) {
                                             await handleLowAmountPayment(event, chatId, db, imageDetails, userDetails, tierAmount, payAmount, isWithinPastTenMinutesImage, userChatState, initiateCallKeepingClaim);
                                         }
-                                        else if (tierAmount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_5__.DEMO_GRANT_MIN && tierAmount <= _tg_vision__WEBPACK_IMPORTED_MODULE_52__.MAX_PAYMENT_AMOUNT) {
+                                        else if (tierAmount >= _payments_ladder__WEBPACK_IMPORTED_MODULE_5__.DEMO_GRANT_MIN && tierAmount <= _tg_vision__WEBPACK_IMPORTED_MODULE_53__.MAX_PAYMENT_AMOUNT) {
                                             if (usedUpBeforeCredit) {
                                                 // The new service cycle was written before the credit (cycleFirst, same condition).
                                                 logger.log(`[used-up-credit] ${chatId}: new service cycle at ₹${tierAmount}`);
@@ -97109,9 +97151,9 @@ async function processImage(event) {
                                     }
                                     else if (isPaymentProperlyMine) {
                                         // A doubt about the time is the details-page ask (outcome.ts rejectIsAsk), never a pay-again QR.
-                                        const timeDoubt = (0,_payments_proof_gate_outcome__WEBPACK_IMPORTED_MODULE_48__.rejectIsAsk)(isPaymentProperlyMine);
+                                        const timeDoubt = (0,_payments_proof_gate_outcome__WEBPACK_IMPORTED_MODULE_49__.rejectIsAsk)(isPaymentProperlyMine);
                                         await sendMessageWithTimeout(event.client, chatId, {
-                                            message: timeDoubt ? (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_14__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_46__.ASK_FAMILY.noTime) : (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_14__.pickOneMsg)([isPaymentProperlyMine.msg]),
+                                            message: timeDoubt ? (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_14__.pickOneMsg)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_47__.ASK_FAMILY.noTime) : (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_14__.pickOneMsg)([isPaymentProperlyMine.msg]),
                                         });
                                         if (!timeDoubt)
                                             await scheduleImageFollowup(event, chatId, 'paymentValidationQr', 20000);
@@ -97211,8 +97253,10 @@ async function processImage(event) {
     }
     finally {
         // After every reply / return above: never awaited, never throws (recorder.ts).
-        if (proof)
+        if (proof) {
             void proof.finish();
+            scheduleCreditIt(proof, payAmountSeen);
+        }
     }
 }
 
@@ -97337,6 +97381,7 @@ async function runDelayedRecord(record) {
         case "imageFollowup": return (0,_imageUtils_processImage__WEBPACK_IMPORTED_MODULE_9__.runImageFollowup)(liveClient(), chatId, args);
         case "holdRecheck": return (0,_imageUtils_processImage__WEBPACK_IMPORTED_MODULE_9__.runHoldRecheck)(liveClient(), chatId, args);
         case "fraudBlock": return (0,_imageUtils_processImage__WEBPACK_IMPORTED_MODULE_9__.runFraudBlock)(liveClient(), chatId, args);
+        case "creditIt": return (0,_imageUtils_processImage__WEBPACK_IMPORTED_MODULE_9__.runCreditIt)(chatId, args);
         case "failedMsg": return (0,_conversation_failed_message_followup__WEBPACK_IMPORTED_MODULE_10__.runFailedMsgFollowup)(liveClient(), chatId, args);
         case "greetingVoice": return (0,_greetings_send_greetings__WEBPACK_IMPORTED_MODULE_11__.runGreetingVoice)(liveClient(), chatId, args);
         case "vcLink": return (0,_routes_telegram_routes__WEBPACK_IMPORTED_MODULE_12__.runVcLinkFollowup)(liveClient(), chatId);
@@ -112533,6 +112578,16 @@ class ProofRecord {
     get current() {
         return this.result?.outcome ?? null;
     }
+    /** The outcome and the screenshot facts the "Credit it?" notice needs (proof-gate/credit-it.ts); null = no outcome. */
+    summary() {
+        if (!this.result)
+            return null;
+        const amount = Number(this.input.details.amount);
+        return {
+            chatId: this.input.chatId, msgId: this.input.msgId, amount: Number.isFinite(amount) ? amount : 0,
+            receivedAtMs: this.input.receivedAtMs, outcome: this.result.outcome, reasons: [...this.result.reasons],
+        };
+    }
     /**
      * Write the record once. Screenshots with no outcome are recorded only when the model called them a payment (or
      * the proof check blocked them); any other picture is not a payment proof and is never stored. Never throws.
@@ -114331,6 +114386,82 @@ function chatFakeHold(facts, open, rows, nowMs) {
 
 /***/ },
 
+/***/ "./src/payments/proof-gate/credit-it.ts"
+/*!**********************************************!*\
+  !*** ./src/payments/proof-gate/credit-it.ts ***!
+  \**********************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   CREDIT_IT_DELAY_MS: () => (/* binding */ CREDIT_IT_DELAY_MS),
+/* harmony export */   creditItAlertDue: () => (/* binding */ creditItAlertDue),
+/* harmony export */   creditItDue: () => (/* binding */ creditItDue),
+/* harmony export */   creditItRecordId: () => (/* binding */ creditItRecordId)
+/* harmony export */ });
+/** 10 min (owner 2026-12-26): time to answer the details-page ask; not 15, so it never looks like the fraud block timer. */
+const CREDIT_IT_DELAY_MS = 10 * 60000;
+const ALERT_REASONS = new Set([
+    'NO_UTR_VELOCITY', 'NAME_ONLY_HIGH_AMOUNT', 'STATUS_UNKNOWN', 'PRINTED_BEFORE_CALL_NO_UTR', 'MODEL_DOUBT',
+    'TIME_UNCONFIRMED', 'TIME_UNREADABLE', 'TIME_MISREAD',
+]);
+/** The screenshot's recorded outcome asks for the notice. */
+function creditItAlertDue(outcome, reasons) {
+    if (outcome !== 'old_time')
+        return false;
+    if (reasons.includes('BLOCKED_IGNORED'))
+        return false;
+    return reasons.length > 0 && reasons.every((r) => ALERT_REASONS.has(r));
+}
+/** One pending notice per chat and amount. */
+const creditItRecordId = (chatId, amount) => `picreditit::${chatId}::${amount}`;
+/** The notice when it is due: re-checks block, fake mark and credit first. Never throws. */
+async function creditItDue(chatId, args, clientId, io) {
+    const tag = `chat=••••${chatId.slice(-4)} msg=${args.msgId}`;
+    let result = 'unknown';
+    try {
+        const user = await io.readUser();
+        if (!user)
+            result = 'unknown';
+        else if (user.canReply === 0)
+            result = 'blocked';
+        else if ((await io.fakeMark()) !== 'none')
+            result = 'fake';
+        else {
+            const paidSince = (Number(user.lastPaidAt) || 0) >= args.arrivalMs
+                || (args.payAmount !== undefined && (Number(user.payAmount) || 0) > args.payAmount);
+            const credited = paidSince ? true : await io.creditedSince(args.arrivalMs);
+            if (credited === null)
+                result = 'unknown';
+            else if (credited)
+                result = 'credited';
+            else {
+                await io.notify({
+                    title: 'Credit it?',
+                    summary: 'Payment not credited and no fake sign. Check the bank, then credit it or leave it.',
+                    fields: [
+                        { label: 'Client', value: clientId || '-', code: false },
+                        { label: 'Amount', value: args.amount, code: false },
+                        { label: 'Held for', value: args.reasons.join(', ') || '-', code: false },
+                        { label: 'Msg', value: args.msgId, code: false },
+                    ],
+                });
+                result = 'sent';
+            }
+        }
+    }
+    catch (error) {
+        io.warn(`[payment-gate] kind=credit_it result=error err=${error?.name ?? 'Error'} ${tag}`);
+        return 'unknown';
+    }
+    io.warn(`[payment-gate] kind=credit_it result=${result} ${tag} amount=${args.amount}`);
+    return result;
+}
+
+
+/***/ },
+
 /***/ "./src/payments/proof-gate/decide.ts"
 /*!*******************************************!*\
   !*** ./src/payments/proof-gate/decide.ts ***!
@@ -115093,6 +115224,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _conversation_state_upsell_quiet__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ../../conversation/state/upsell-quiet */ "./src/conversation/state/upsell-quiet.ts");
 /* harmony import */ var _fingerprint__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../fingerprint */ "./src/payments/fingerprint.ts");
 /* harmony import */ var _proof_archive_verdict__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ../proof-archive/verdict */ "./src/payments/proof-archive/verdict.ts");
+/* harmony import */ var _repeat_credit__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ./repeat-credit */ "./src/payments/proof-gate/repeat-credit.ts");
+
 
 
 
@@ -115450,9 +115583,13 @@ class PaymentFlow {
             case 'fake':
                 await this.fraud(session, canReply, outcome.reasons);
                 return { handled: true };
-            case 'ask':
+            case 'ask': {
+                const repeated = outcome.wording === 'warned' ? null : await this.repeatCredit(session, evidence, args);
+                if (repeated)
+                    return repeated;
                 await this.ask(session, outcome, notify);
                 return { handled: true };
+            }
             case 'reject':
                 return { handled: false, verdict: outcome.verdict };
             case 'credit':
@@ -115460,6 +115597,74 @@ class PaymentFlow {
             default:
                 return { handled: false, verdict: evidence.rules ?? { isvalid: false, msg: '' } };
         }
+    }
+    /**
+     * Feature B (owner 2026-12-26, repeat-credit.ts): an ask for the same payment the user already sent 5 times, all
+     * clean. Judged again on the same rows without those sends, waiving only NO_UTR_VELOCITY / NAME_ONLY_HIGH_AMOUNT;
+     * credited (normal claim + credit) only when that decision is a credit. null = ask as usual.
+     */
+    async repeatCredit(session, evidence, args) {
+        if (evidence.blocked || args.fakeMarked || args.statusUnknown)
+            return null;
+        const recent = session.recentRead();
+        if (!recent)
+            return null;
+        const repeat = (0,_repeat_credit__WEBPACK_IMPORTED_MODULE_8__.repeatSends)(session.facts, recent, (r) => session.isOwnRow(r));
+        if (!repeat)
+            return null;
+        // By row key: the open asks are a separate read (other objects than the recent rows).
+        const keyOf = (r) => [r.chatId, r.profile, r.clientId ?? '', r.mobile ?? '', r.telegramMsgId].join('|');
+        const skip = new Set(repeat.rows.map(keyOf));
+        const again = session.historyWithout((r) => skip.has(keyOf(r)));
+        if (!again)
+            return null;
+        const ev = { facts: session.facts, history: again.verdict, holds: again.holds, blocked: false, waive: _repeat_credit__WEBPACK_IMPORTED_MODULE_8__.REPEAT_WAIVED, ...(evidence.rules ? { rules: evidence.rules } : {}) };
+        let outcome = (0,_outcome__WEBPACK_IMPORTED_MODULE_1__.decideGate)(ev);
+        if (outcome.kind === 'rules') {
+            ev.rules = await args.creditRules();
+            outcome = (0,_outcome__WEBPACK_IMPORTED_MODULE_1__.decideGate)(ev);
+        }
+        const f = session.facts;
+        if (outcome.kind !== 'credit' || !ev.rules?.isvalid) {
+            this.io.log(`[payment-gate] kind=repeat_credit result=not_clear outcome=${outcome.kind} sends=${repeat.sends} chat=••••${f.chatId.slice(-4)} msg=${f.msgId}`);
+            return null;
+        }
+        this.io.warn(`[payment-gate] kind=repeat_credit result=credit sends=${repeat.sends} chat=••••${f.chatId.slice(-4)} msg=${f.msgId} amount=${f.amount}`);
+        const notify = (n) => this.io.notifyOps(n);
+        const result = await this.credit(session, ev.rules, outcome.confirmed, args.canReply, args.answerResend, notify);
+        if (result.handled !== false)
+            return result;
+        const base = result.finalise;
+        const heldFor = (evidence.history.kind === 'needs-real-page' && evidence.history.ask === 'old_time' ? evidence.history.reasons : []).concat(repeat.rows.flatMap((r) => r.ask?.reasons ?? []));
+        return {
+            ...result,
+            repeatCredit: true,
+            finalise: async () => {
+                await base?.();
+                // The earlier sends' open details-page asks are answered by this credit.
+                for (const row of repeat.rows) {
+                    if (row.ask?.state !== 'open')
+                        continue;
+                    try {
+                        await session.resolve(row);
+                    }
+                    catch { /* the credit stands; a stale ask only words a later reply */ }
+                }
+                try {
+                    await this.io.notifyOps({
+                        title: 'Auto-credited',
+                        summary: `Same payment sent ${repeat.sends} times, no fake sign: credited automatically. Please review it later.`,
+                        fields: [
+                            { label: 'Client', value: session.key.clientId || '-', code: false },
+                            { label: 'Amount', value: f.amount, code: false },
+                            { label: 'Sends', value: repeat.sends, code: false },
+                            { label: 'Held for', value: [...new Set(heldFor)].join(', ') || '-', code: false },
+                        ],
+                    });
+                }
+                catch { /* the credit stands */ }
+            },
+        };
     }
     /** ASK: one details-page family (messages.ts ASK_FAMILY), or the fake-warning reminder (K3). Never credits, never blocks. */
     async ask(session, outcome, notify) {
@@ -115737,6 +115942,8 @@ class GateSession {
         this.holds = _history__WEBPACK_IMPORTED_MODULE_8__.NO_HOLDS;
         /** The open asks check() read (undefined = not read yet, null = the read failed). */
         this.openRows = undefined;
+        /** Every read of the last check() (repeat-credit.ts judges the same rows again; no second read). */
+        this.lastRows = null;
         /** When the last claim() started (claimState tells this claim's landed write from an earlier one). */
         this.claimStartedAt = null;
         /** This session's paymentProofs claim generation (servedClaim). */
@@ -115789,13 +115996,29 @@ class GateSession {
             this.readOpenAsks(),
         ]);
         this.openRows = open;
+        this.lastRows = { served, recent, credited, suspect, open };
         if (recent)
             this.logFraudShadow(recent);
-        const result = (0,_history__WEBPACK_IMPORTED_MODULE_8__.historyVerdict)(f, { served, recent, credited, suspect, open }, this.deps.now(), process.env.name ?? null);
+        const result = (0,_history__WEBPACK_IMPORTED_MODULE_8__.historyVerdict)(f, this.lastRows, this.deps.now(), process.env.name ?? null);
         if (result.reuseHit)
             logger.warn((0,_reference_reuse__WEBPACK_IMPORTED_MODULE_9__.reuseHitLine)(result.reuseHit, f.chatId));
         this.holds = result.holds;
         return result.verdict;
+    }
+    /** This user's rows (every persona, newest first) as the last check() read them; null when unread or failed. */
+    recentRead() {
+        return this.lastRows?.recent ?? null;
+    }
+    /**
+     * The history decision again on the rows the last check() read, without `skip` (repeat-credit.ts: the earlier
+     * unanswered sends of this same payment). Pure, no read; null when check() did not run or a read failed.
+     */
+    historyWithout(skip) {
+        const rows = this.lastRows;
+        if (!rows || rows.recent === null || rows.open === null)
+            return null;
+        const keep = (list) => list.filter((r) => !skip(r));
+        return (0,_history__WEBPACK_IMPORTED_MODULE_8__.historyVerdict)(this.facts, { ...rows, recent: keep(rows.recent), open: keep(rows.open) }, this.deps.now(), process.env.name ?? null);
     }
     /**
      * Fraud shadow checks (shadow.ts, owner 2026-11-14): LOG ONLY, over the rows check() already read. Never throws and
@@ -116914,9 +117137,9 @@ function decideGate(e) {
     // status-unknown screenshot is asked in neutral words, never as NO_UTR_VELOCITY.
     if (e.statusUnknown && !(0,_decide__WEBPACK_IMPORTED_MODULE_0__.isRealReference)(e.facts.utr))
         return holdAsk(STATUS_UNKNOWN);
-    if (e.holds.noUtrVelocity)
+    if (e.holds.noUtrVelocity && !e.waive?.has(_history__WEBPACK_IMPORTED_MODULE_1__.NO_UTR_VELOCITY))
         return holdAsk(_history__WEBPACK_IMPORTED_MODULE_1__.NO_UTR_VELOCITY);
-    if ((0,_history__WEBPACK_IMPORTED_MODULE_1__.isNameOnlyHighAmount)(e.facts))
+    if ((0,_history__WEBPACK_IMPORTED_MODULE_1__.isNameOnlyHighAmount)(e.facts) && !e.waive?.has(_history__WEBPACK_IMPORTED_MODULE_1__.NAME_ONLY_HIGH_AMOUNT))
         return holdAsk(_history__WEBPACK_IMPORTED_MODULE_1__.NAME_ONLY_HIGH_AMOUNT);
     // Same printed minute, other amount (owner 2026-11-15): looks like a credited receipt with its amount edited. Not proven
     // fake (owner: ask when unproven); the neutral details-page ask, which only a real reference answers.
@@ -117039,6 +117262,93 @@ function reuseHitLine(d, chatId) {
     const at = ms(o.servedAt ?? o.createdAt);
     return `payment-reuse kind=ref_hit by=${d.by} verdict=${d.verdict.kind} orig_client=${o.clientId ?? '-'} orig_chat=${tail(o.chatId)} `
         + `orig_at=${Number.isFinite(at) ? new Date(at).toISOString() : '-'} chat=${tail(chatId)}${d.downgraded ? ` downgraded=${d.downgraded}` : ''}`;
+}
+
+
+/***/ },
+
+/***/ "./src/payments/proof-gate/repeat-credit.ts"
+/*!**************************************************!*\
+  !*** ./src/payments/proof-gate/repeat-credit.ts ***!
+  \**************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   AUTO_CREDIT_SENDS: () => (/* binding */ AUTO_CREDIT_SENDS),
+/* harmony export */   REPEAT_WAIVED: () => (/* binding */ REPEAT_WAIVED),
+/* harmony export */   cleanSend: () => (/* binding */ cleanSend),
+/* harmony export */   repeatSends: () => (/* binding */ repeatSends),
+/* harmony export */   samePayment: () => (/* binding */ samePayment)
+/* harmony export */ });
+/* harmony import */ var _decide__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ./decide */ "./src/payments/proof-gate/decide.ts");
+/* harmony import */ var _history__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ./history */ "./src/payments/proof-gate/history.ts");
+/**
+ * Feature B (owner 2026-12-26): the same person sends the same payment (same amount, and the same screenshot file or
+ * picture hash, or the same UTR / PhonePe id) AUTO_CREDIT_SENDS times or more, never credited, with no fake sign on any
+ * send: it is credited through the normal claim + credit path, and ops are told to review it later.
+ *
+ * The count comes from the stored paymentProofs rows (GateSession.check() read, every persona, 7-day recent window, 50
+ * newest), so it survives restarts. Pure: flow.ts runs the decision.
+ *
+ * "No fake sign" is read narrowly (spec assumptions, do not widen): every earlier send of the payment was held only by
+ * an ask this file allows (ALLOWED_SEND_CODES), never credited, never a fake warning. The screenshot itself is then
+ * judged again by decideGate on the same rows without those earlier sends and with only NO_UTR_VELOCITY and
+ * NAME_ONLY_HIGH_AMOUNT waived: the credit rules (time, other client), the ₹1,000 limit, the payee rules, the copy /
+ * re-send / chat-fake holds, the status-unknown and lenient-time holds and the claim's dedupe all still apply.
+ */
+
+
+/** Sends of the same payment (this one included) that make it credited. */
+const AUTO_CREDIT_SENDS = 6;
+/** The holds the repeat waives (outcome.ts GateEvidence.waive). */
+const REPEAT_WAIVED = new Set([_history__WEBPACK_IMPORTED_MODULE_1__.NO_UTR_VELOCITY, _history__WEBPACK_IMPORTED_MODULE_1__.NAME_ONLY_HIGH_AMOUNT]);
+/**
+ * Codes an earlier send may carry: the two waived asks, and the "same screenshot again while the ask is open" reply
+ * (flow.ts: NO_REAL_REFERENCE + DETAILS_PAGE_AWAITED). Anything else (a fake code, a time doubt, a copy, a model doubt,
+ * not ours, a failed or unfinished page, over ₹1,000, a blocked user) bars the credit.
+ */
+const ALLOWED_SEND_CODES = new Set([_history__WEBPACK_IMPORTED_MODULE_1__.NO_UTR_VELOCITY, _history__WEBPACK_IMPORTED_MODULE_1__.NAME_ONLY_HIGH_AMOUNT, 'NO_REAL_REFERENCE', 'DETAILS_PAGE_AWAITED']);
+const codesOf = (v) => (Array.isArray(v) ? v.filter((c) => typeof c === 'string') : []);
+/** Same payment as this screenshot: same amount, and the same file, picture hash, UTR or PhonePe id. */
+function samePayment(f, r) {
+    if (!(0,_decide__WEBPACK_IMPORTED_MODULE_0__.sameAmount)(r.amount, f.amount))
+        return false;
+    if (f.sha256 && r.imageSha256 === f.sha256)
+        return true;
+    if (f.dHash && r.imageHash === f.dHash)
+        return true;
+    const utr = (0,_decide__WEBPACK_IMPORTED_MODULE_0__.normalizeUtr)(r.utr ?? null);
+    if (f.utr && utr === f.utr)
+        return true;
+    const txn = typeof r.ocr?.txnId === 'string' ? r.ocr.txnId.toUpperCase() : null;
+    return !!f.txnId && txn === f.txnId.toUpperCase();
+}
+/** An earlier send that shows no fake sign and was held only by an allowed ask. */
+function cleanSend(r) {
+    if (r.servedAt)
+        return false;
+    if (r.ask && r.ask.kind !== 'old_time')
+        return false;
+    const outcome = r.verdict?.outcome;
+    if (outcome !== undefined && outcome !== 'old_time')
+        return false;
+    const codes = [...codesOf(r.reasons), ...codesOf(r.verdict?.reasons), ...codesOf(r.ask?.reasons)];
+    return codes.every((c) => ALLOWED_SEND_CODES.has(c));
+}
+/**
+ * The earlier sends of this payment by this user (every persona), when there are enough of them and all are clean;
+ * null otherwise (too few, or any send with a fake sign: never credited, however many times).
+ */
+function repeatSends(f, recent, isOwnRow) {
+    const rows = recent.filter((r) => r.chatId === f.chatId && !isOwnRow(r) && samePayment(f, r));
+    const sends = rows.length + 1;
+    if (sends < AUTO_CREDIT_SENDS)
+        return null;
+    if (!rows.every(cleanSend))
+        return null;
+    return { rows, sends };
 }
 
 
