@@ -49321,7 +49321,7 @@ var __param = (this && this.__param) || function (paramIndex, decorator) {
 };
 var PaymentProofsService_1;
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.PaymentProofsService = exports.MAX_STAMP_IDS = exports.PROOF_SORTS = exports.MAX_CACHED_WINDOWS = exports.DEFAULT_LIST_CACHE_MS = exports.MAX_WINDOW_ROWS = exports.DEFAULT_WINDOW_MS = exports.MAX_LIMIT = exports.DEFAULT_LIMIT = void 0;
+exports.PaymentProofsService = exports.MAX_STAMP_IDS = exports.PROOF_SORTS = exports.MAX_CACHED_WINDOWS = exports.WINDOW_READ_PREFERENCE = exports.DEFAULT_LIST_CACHE_MS = exports.MAX_WINDOW_ROWS = exports.DEFAULT_WINDOW_MS = exports.MAX_LIMIT = exports.DEFAULT_LIMIT = void 0;
 exports.listCacheMs = listCacheMs;
 const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
 const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
@@ -49339,6 +49339,8 @@ const USERDATA_IN_CHUNK = 1_000;
 const CLIENT_HOST_TTL_MS = 5 * 60 * 1000;
 const CLIENT_ID_RE = /^[A-Za-z0-9_.-]{1,40}$/;
 exports.DEFAULT_LIST_CACHE_MS = 60_000;
+exports.WINDOW_READ_PREFERENCE = 'secondaryPreferred';
+const RECENT_WRITE_MS = 2 * 60_000;
 exports.MAX_CACHED_WINDOWS = 4;
 const DEFAULT_WINDOW_KEY = 'default';
 function listCacheMs(env = process.env) {
@@ -49372,6 +49374,7 @@ let PaymentProofsService = PaymentProofsService_1 = class PaymentProofsService {
         this.windows = new Map();
         this.loading = new Map();
         this.gen = 0;
+        this.recentWrites = new Map();
         this.askDecisions = new Map();
     }
     parseQuery(q, now = Date.now()) {
@@ -49539,20 +49542,44 @@ let PaymentProofsService = PaymentProofsService_1 = class PaymentProofsService {
             .find({ createdAt: { $gte: new Date(from) } }, CLASSIFY_PROJECTION)
             .sort({ createdAt: -1, _id: -1 })
             .limit(exports.MAX_WINDOW_ROWS + 1)
+            .read(exports.WINDOW_READ_PREFERENCE)
             .lean()
             .exec();
         const truncated = rows.length > exports.MAX_WINDOW_ROWS;
         if (truncated)
             rows.length = exports.MAX_WINDOW_ROWS;
-        const tgMarkedIds = (await this.userDataModel.distinct('chatId', { fakePaymentAt: { $ne: null } }).exec()).map(String);
+        const tgMarkedIds = (await this.userDataModel.distinct('chatId', { fakePaymentAt: { $ne: null } }).read(exports.WINDOW_READ_PREFERENCE).exec()).map(String);
         let webMarkedIds = [];
         if (typeof this.userDataModel.db?.collection === 'function') {
-            const rawWeb = await this.userDataModel.db.collection('webChatUsers').distinct('webChatId', { blocked: true, webChatId: { $exists: true, $ne: null } });
+            const rawWeb = await this.userDataModel.db.collection('webChatUsers').distinct('webChatId', { blocked: true, webChatId: { $exists: true, $ne: null } }, { readPreference: exports.WINDOW_READ_PREFERENCE });
             webMarkedIds = Array.isArray(rawWeb) ? rawWeb.filter((v) => typeof v === 'string' && v.length > 0) : [];
         }
         const markedIds = [...tgMarkedIds, ...webMarkedIds];
-        const chats = await this.chatInfo([...new Set([...rows.map((row) => String(row.chatId)), ...markedIds])]);
-        return this.derive({ loadedAt: now, rows, truncated, chats });
+        const chats = await this.chatInfo([...new Set([...rows.map((row) => String(row.chatId)), ...markedIds])], exports.WINDOW_READ_PREFERENCE);
+        return this.derive({ loadedAt: now, truncated, ...(await this.withRecentWrites(rows, chats)) });
+    }
+    async withRecentWrites(rows, chats) {
+        const cutoff = Date.now() - RECENT_WRITE_MS;
+        for (const [id, at] of this.recentWrites)
+            if (at < cutoff)
+                this.recentWrites.delete(id);
+        const ids = [...this.recentWrites.keys()];
+        if (!ids.length)
+            return { rows, chats };
+        const [written, info] = await Promise.all([
+            this.proofModel.find({ chatId: { $in: ids } }, CLASSIFY_PROJECTION).lean().exec(),
+            this.chatInfo(ids),
+        ]);
+        const fresh = new Map(written.map((r) => [String(r._id), r]));
+        const nextChats = new Map(chats);
+        for (const id of ids) {
+            const e = info.get(id);
+            if (e)
+                nextChats.set(id, e);
+            else
+                nextChats.delete(id);
+        }
+        return { rows: rows.map((r) => fresh.get(String(r._id)) ?? r), chats: nextChats };
     }
     derive(d) {
         const everything = d.rows.map((row) => ({ row, c: (0, payment_proofs_classify_1.classify)(row) }));
@@ -49580,8 +49607,9 @@ let PaymentProofsService = PaymentProofsService_1 = class PaymentProofsService {
             this.logger.log(`[review-ask] decision=gone chat=${chatId}`);
         }
     }
-    async patchWindows(what, apply) {
+    async patchWindows(what, chatId, apply) {
         this.gen++;
+        this.recentWrites.set(chatId, Date.now());
         if (!this.windows.size)
             return;
         try {
@@ -49599,11 +49627,11 @@ let PaymentProofsService = PaymentProofsService_1 = class PaymentProofsService {
     }
     async proofsChanged(chatId) {
         const id = String(chatId);
-        await this.patchWindows(`uncredit ${id}`, () => this.rereadChat(id));
+        await this.patchWindows(`uncredit ${id}`, id, () => this.rereadChat(id));
     }
     async chatChanged(chatId) {
         const id = String(chatId);
-        await this.patchWindows(`fake-payment ${id}`, async () => {
+        await this.patchWindows(`fake-payment ${id}`, id, async () => {
             const fresh = (await this.chatInfo([id])).get(id);
             return (w) => {
                 if (!fresh && !w.chats.has(id))
@@ -49617,16 +49645,17 @@ let PaymentProofsService = PaymentProofsService_1 = class PaymentProofsService {
             };
         });
     }
-    async chatInfo(chatIds) {
+    async chatInfo(chatIds, readPreference = 'primary') {
         const out = new Map();
         for (let i = 0; i < chatIds.length; i += USERDATA_IN_CHUNK) {
             const chunk = chatIds.slice(i, i + USERDATA_IN_CHUNK);
             const docs = await this.userDataModel
                 .find({ chatId: { $in: chunk } }, CHAT_USER_PROJECTION)
+                .read(readPreference)
                 .lean()
                 .exec();
             const handles = new Map((await this.proofModel.db.collection('userIdentity')
-                .find({ chatId: { $in: chunk } }, { projection: { _id: 0, chatId: 1, handle: 1 } }).toArray())
+                .find({ chatId: { $in: chunk } }, { projection: { _id: 0, chatId: 1, handle: 1 }, readPreference }).toArray())
                 .map((x) => [String(x.chatId), typeof x.handle === 'string' && x.handle ? x.handle : null]));
             for (const d of docs) {
                 const key = String(d.chatId);
@@ -49647,7 +49676,7 @@ let PaymentProofsService = PaymentProofsService_1 = class PaymentProofsService {
             const webIds = chunk.filter((id) => /^web_[A-Za-z0-9_]{1,64}$/.test(id));
             if (webIds.length > 0 && typeof this.proofModel.db?.collection === 'function') {
                 const webDocs = await this.proofModel.db.collection('webChatUsers')
-                    .find({ webChatId: { $in: webIds } }, { projection: { webChatId: 1, clientId: 1, blocked: 1, blockedAt: 1, blockedBy: 1, blockedReason: 1, updatedAt: 1, totalPaid: 1, highestPaid: 1 } })
+                    .find({ webChatId: { $in: webIds } }, { projection: { webChatId: 1, clientId: 1, blocked: 1, blockedAt: 1, blockedBy: 1, blockedReason: 1, updatedAt: 1, totalPaid: 1, highestPaid: 1 }, readPreference })
                     .toArray();
                 for (const w of webDocs) {
                     const key = String(w.webChatId || '');
@@ -49750,7 +49779,7 @@ let PaymentProofsService = PaymentProofsService_1 = class PaymentProofsService {
         const res = await this.proofModel.updateMany(filter, { $set: { review } }).exec();
         if (!res.matchedCount)
             throw new common_1.NotFoundException('no such proof of this chat');
-        await this.patchWindows(`stamp chat ${id}`, () => this.rereadChat(id));
+        await this.patchWindows(`stamp chat ${id}`, id, () => this.rereadChat(id));
         return { chatId: id, decision, stamped: res.matchedCount };
     }
     async closeFraudAsks(chatId, by, now = new Date()) {
@@ -49759,7 +49788,7 @@ let PaymentProofsService = PaymentProofsService_1 = class PaymentProofsService {
         if (!open.length)
             return { proofIds: [], blocked: 0 };
         await this.proofModel.updateMany({ _id: { $in: open.map((r) => r._id) }, 'ask.state': 'open' }, { $set: { 'ask.state': 'resolved', 'ask.resolvedAt': now, 'ask.closedAt': now, 'ask.closedBy': by } }).exec();
-        await this.patchWindows(`close fraud asks ${chatId}`, () => this.rereadChat(chatId));
+        await this.patchWindows(`close fraud asks ${chatId}`, chatId, () => this.rereadChat(chatId));
         return { proofIds: open.map((r) => (0, payment_proofs_classify_1.proofIdOf)(r)), blocked: open.filter((r) => !!r.ask?.blockedAt).length };
     }
     async rereadChat(chatId) {
