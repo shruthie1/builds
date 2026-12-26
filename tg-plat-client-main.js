@@ -31373,6 +31373,47 @@ function isSendOutcomeUnknown(error) {
 
 /***/ },
 
+/***/ "../../packages/tg-core/src/telegram-utils/late-rpc-error-patch.ts"
+/*!*************************************************************************!*\
+  !*** ../../packages/tg-core/src/telegram-utils/late-rpc-error-patch.ts ***!
+  \*************************************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   installLateRpcErrorPatch: () => (/* binding */ installLateRpcErrorPatch)
+/* harmony export */ });
+/* harmony import */ var telegram_network_MTProtoSender__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! telegram/network/MTProtoSender */ "telegram/network/MTProtoSender");
+/* harmony import */ var telegram_network_MTProtoSender__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(telegram_network_MTProtoSender__WEBPACK_IMPORTED_MODULE_0__);
+/* harmony import */ var _utils_logger__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+
+
+const PATCHED = Symbol.for("tg-core.lateRpcErrorPatch");
+const logger = new _utils_logger__WEBPACK_IMPORTED_MODULE_1__.Logger("tg-rpc");
+function installLateRpcErrorPatch(log = (line) => logger.info(line), senderClass = telegram_network_MTProtoSender__WEBPACK_IMPORTED_MODULE_0__.MTProtoSender) {
+    const proto = senderClass.prototype;
+    if (proto[PATCHED])
+        return false;
+    const original = proto._handleRPCResult;
+    if (typeof original !== "function")
+        throw new Error("MTProtoSender._handleRPCResult not found");
+    const patched = function (message) {
+        const result = message?.obj;
+        if (result?.error && !this._pendingState.get(result.reqMsgId)) {
+            log(`late error reply ignored: ${result.error.errorCode ?? "?"} ${result.error.errorMessage ?? "?"}`);
+            return;
+        }
+        return original.call(this, message);
+    };
+    proto._handleRPCResult = patched;
+    proto[PATCHED] = true;
+    return true;
+}
+
+
+/***/ },
+
 /***/ "../../packages/tg-core/src/telegram-utils/phonestate.ts"
 /*!***************************************************************!*\
   !*** ../../packages/tg-core/src/telegram-utils/phonestate.ts ***!
@@ -67251,8 +67292,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "195e6d4897d2f6b95a50b520e82d1a130f081073" : 0;
-    const builtAt =  true ? "2026-12-26T06:28:08.255Z" : 0;
+    const sha =  true ? "89d591f323871992769fb03ff9dd352a81182d37" : 0;
+    const builtAt =  true ? "2026-12-26T07:12:10.371Z" : 0;
     return { sha, builtAt };
 }
 
@@ -140518,6 +140559,17 @@ module.exports = require("telegram/extensions/Logger");
 
 /***/ },
 
+/***/ "telegram/network/MTProtoSender"
+/*!*************************************************!*\
+  !*** external "telegram/network/MTProtoSender" ***!
+  \*************************************************/
+(module) {
+
+"use strict";
+module.exports = require("telegram/network/MTProtoSender");
+
+/***/ },
+
 /***/ "telegram/network/MTProtoState"
 /*!************************************************!*\
   !*** external "telegram/network/MTProtoState" ***!
@@ -140911,11 +140963,13 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _payments_upi__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ./payments/upi */ "./src/payments/upi.ts");
 /* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
 /* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _tg_core_telegram_utils_late_rpc_error_patch__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! @tg/core/telegram-utils/late-rpc-error-patch */ "../../packages/tg-core/src/telegram-utils/late-rpc-error-patch.ts");
 
 
 
 // Static imports so webpack emits real externals; createRequire(import.meta.url) gets replaced
 // with a throwing context stub under target:'node', which broke bson/dotenv resolution at runtime.
+
 
 
 
@@ -140933,6 +140987,8 @@ const moduleDir =  true
 const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_11__.Logger("tg-aut:entry");
 // GramJS logs expected RPC refusals (CHANNEL_INVALID, ...) via console.error: route those to warn.
 _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_11__.Logger.downgradeExpectedConsoleErrors();
+// A late Telegram error reply must not drop the rest of its container (GramJS 2.26.22): before any client connects.
+(0,_tg_core_telegram_utils_late_rpc_error_patch__WEBPACK_IMPORTED_MODULE_12__.installLateRpcErrorPatch)();
 const DEFAULT_BSON_BUFFER_SIZE = 1024 * 1024 * 2;
 function configureDotenv(requireFn) {
     try {
