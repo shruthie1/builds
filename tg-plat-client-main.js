@@ -67361,8 +67361,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "5e3ae58ce53db55f06c6512a987ea073bdb2a70a" : 0;
-    const builtAt =  true ? "2026-12-26T16:03:23.759Z" : 0;
+    const sha =  true ? "8e3eb2eeb4deb5f1c12668cc0f2a855c6a50c572" : 0;
+    const builtAt =  true ? "2026-12-28T12:28:41.066Z" : 0;
     return { sha, builtAt };
 }
 
@@ -82134,7 +82134,7 @@ const menu150 = [
 const menu350 = [
     `**𝟯𝟬 𝗺𝗶𝗻𝘀 𝗠𝗲𝗻𝘂:**${(0,_demo_menu__WEBPACK_IMPORTED_MODULE_0__.buildDemoMenu)([{ label: "Full service", amount: "𝟯𝟱𝟬₹" }])}`,
     `**𝗢𝗽𝘁𝗶𝗼𝗻:**${(0,_demo_menu__WEBPACK_IMPORTED_MODULE_0__.buildDemoMenu)([{ label: "𝟯𝟬 mins Full Call", amount: "𝟯𝟱𝟬₹" }])}`,
-    `**𝗣𝗿𝗶𝗰𝗲:**${(0,_demo_menu__WEBPACK_IMPORTED_MODULE_0__.buildDemoMenu)([{ label: "𝟯𝟬 mins Video Call sex", amount: "𝟯𝟱𝟬₹" }])}`,
+    `**𝗣𝗿𝗶𝗰𝗲:**${(0,_demo_menu__WEBPACK_IMPORTED_MODULE_0__.buildDemoMenu)([{ label: "𝟯𝟬mins VideoCal sex", amount: "𝟯𝟱𝟬₹" }])}`,
 ];
 const menu600 = [
     `**𝟭 𝗵𝗼𝘂𝗿 𝗠𝗲𝗻𝘂:**${(0,_demo_menu__WEBPACK_IMPORTED_MODULE_0__.buildDemoMenu)([{ label: "Unlimited access", amount: "𝟲𝟬𝟬₹" }])}`,
@@ -114150,17 +114150,23 @@ const REAL_PSP_HANDLES = new Set([
     'yesbank', 'naviaxis', 'superyes', 'axis', 'ikwik', 'timecosmos', 'abfspay', 'jupiteraxis', 'slc', 'kbl', 'mahb', 'pnb',
     'barodampay', 'mairtel', 'airtelbank', 'paytmupi', 'jiomoney', 'paytm', 'airtel', 'jio', 'fbpe', 'postbank',
 ].flatMap((h) => FOLDS.map((pairs) => foldGlyphs(h, pairs))));
+/** Longer than a 10-digit phone number (anyone can hold that at another bank), with a digit (not just a name). */
+const UNIQUE_LOCAL_RE = /^(?=.*\d).{12,}$/;
 /**
  * The receipt's handle is one of ours as OCR shows it: equal, cut short ("@payt", "@f"), or one edit off ("@paytn",
  * "@aitrel" after folding). Never a longer handle ("@airtelbank", "@paytmupi", "@jiomoney" are real, different PSPs)
- * and never a listed real PSP handle that is not itself ours (@mairtel vs our @airtel).
+ * and never a listed real PSP handle that is not itself ours (@mairtel vs our @airtel), unless it is a cut of this id's
+ * handle beside this id's whole long local part (kavya2 2026-12-28: our "...@yesbankltd" shown as "...@yesbank").
  */
-function handleIsOurs(handle, ownHandle, ownHandles) {
+function handleIsOurs(p, own, ownHandles) {
+    const handle = p.handle;
+    const ownHandle = own.handle;
     if (!handle || !ownHandle)
         return false;
     if (handle === ownHandle)
         return true;
-    if (REAL_PSP_HANDLES.has(handle) && !ownHandles.has(handle))
+    const cutOfThisId = p.local === own.local && UNIQUE_LOCAL_RE.test(p.local) && ownHandle.startsWith(handle);
+    if (REAL_PSP_HANDLES.has(handle) && !ownHandles.has(handle) && !cutOfThisId)
         return false;
     return ownHandle.startsWith(handle) || osaDistance(handle, ownHandle) <= 1;
 }
@@ -114221,9 +114227,9 @@ function isOurPayeeVpa(payee, ownIds) {
             return false;
         const own = ownCanonical(ownIds, pairs);
         const ownHandles = new Set(own.map((id) => id.handle));
-        if (own.some((id) => handleIsOurs(p.handle, id.handle, ownHandles) && localMatches(p, id, pairs)))
+        if (own.some((id) => handleIsOurs(p, id, ownHandles) && localMatches(p, id, pairs)))
             return true;
-        return own.some((id) => id.local === p.local) && own.some((id) => handleIsOurs(p.handle, id.handle, ownHandles));
+        return own.some((id) => id.local === p.local) && own.some((id) => handleIsOurs(p, id, ownHandles));
     });
 }
 /** Strict form for "this IS one of our ids" (checkPayeeUpi): the same canonical local part on that id's handle. */
@@ -114234,7 +114240,7 @@ function isExactlyOurVpa(payee, ownIds) {
             return false;
         const own = ownCanonical(ownIds, pairs);
         const ownHandles = new Set(own.map((id) => id.handle));
-        return own.some((id) => id.local === p.local && handleIsOurs(p.handle, id.handle, ownHandles));
+        return own.some((id) => id.local === p.local && handleIsOurs(p, id, ownHandles));
     });
 }
 function ownCanonical(ownIds, pairs = true) {
@@ -116536,7 +116542,10 @@ function classicMatches(f, served, nowMs) {
  */
 const NO_UTR_VELOCITY_LIMIT = 300;
 const NO_UTR_VELOCITY = 'NO_UTR_VELOCITY';
-/** High-value name-only receipt (>= FULL_SHOW_MIN, no payee UPI ID or masked VPA in text): details page decides (2026-12-17). */
+/**
+ * High-value name-only receipt (>= FULL_SHOW_MIN, no payee UPI ID or masked VPA in text): details page decides (2026-12-17).
+ * Also with no payee name read and no UTR (2026-12-28, meghana1 ****5179 ₹200: our name only in the text).
+ */
 const NAME_ONLY_HIGH_AMOUNT = 'NAME_ONLY_HIGH_AMOUNT';
 const MASKED_VPA_RE = /[a-z0-9._*•·-]{3,}@[a-z]{2,15}\b/i;
 function isNameOnlyHighAmount(f) {
@@ -116546,7 +116555,7 @@ function isNameOnlyHighAmount(f) {
         return false;
     if (typeof f.timeText === 'string' && MASKED_VPA_RE.test(f.timeText))
         return false;
-    return typeof f.payeeName === 'string' && f.payeeName.trim().length > 0;
+    return (typeof f.payeeName === 'string' && f.payeeName.trim().length > 0) || !f.utr;
 }
 /** R2 (owner 2026-11-14): the same amount credited on another persona of this chat, printed within 2 min. */
 const COPY_WINDOW_MS = 2 * 60000;
