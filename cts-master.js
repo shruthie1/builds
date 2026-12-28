@@ -45048,7 +45048,7 @@ function foldUpiRevenueWithCredits(input) {
             a.tags.set(tag, (a.tags.get(tag) ?? 0) + 1);
         acc.set(key, a);
         const label = key === null ? undefined : labelOf.get(key);
-        counted.push({ key: upiRowKey(key), row: label ? (0, exports.upiLabelKey)(label) : upiRowKey(key), proof: r, rupees: amt, match: !placed ? 'none' : placed.rule === 'qr' ? 'name' : 'id', rule: placed?.rule ?? null, idOurs });
+        counted.push({ key: upiRowKey(key), row: label ? (0, exports.upiLabelKey)(label) : upiRowKey(key), proof: r, rupees: amt, match: !placed ? 'none' : placed.rule === 'qr' ? 'name' : 'id', rule: placed?.rule ?? null, ...(placed?.rule === 'text' ? { textId: placed.id } : {}), idOurs });
     }
     for (const id of qrOf.keys())
         if (!acc.has(id))
@@ -45141,8 +45141,8 @@ const iso = (v) => {
 function upiRowItems(credits, key, hosts = new Map()) {
     return credits
         .filter((c) => c.key === key || c.row === key)
-        .map(({ proof: r, rupees, match, rule, idOurs }) => {
-        const read = normUpi(r.payeeUpiId);
+        .map(({ proof: r, rupees, match, rule, textId, idOurs }) => {
+        const read = textId ?? normUpi(r.payeeUpiId);
         const tel = Number(r.telegramMsgId);
         return {
             proofId: typeof r.proofId === 'string' && r.proofId ? r.proofId : null,
