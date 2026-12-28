@@ -44514,8 +44514,10 @@ function presetOf(r, today) {
 
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.UPI_ROW_KEY = exports.upiLabelKey = exports.UPI_LAXMI_KEY = exports.UPI_OTHER_KEY = exports.UPI_PROOF_PROJECTION = exports.UPI_LABEL = exports.UPI_ACCOUNT_MIN_READS = exports.UPI_MAX_EDITS = exports.UPI_MIN_EDIT_LEN = exports.UPI_MIN_PIECE = exports.UPI_BIG_CREDIT = exports.UPI_WINDOWS = void 0;
+exports.UPI_ROW_KEY = exports.upiLabelKey = exports.UPI_LAXMI_KEY = exports.UPI_NOUPI_KEY = exports.UPI_OTHER_KEY = exports.UPI_PROOF_PROJECTION = exports.UPI_NAME_TAG = exports.UPI_LABEL = exports.UPI_RULES = exports.UPI_CLIENT_INFER_MS = exports.UPI_NAME_MIN_SHARE = exports.UPI_ACCOUNT_MIN_READS = exports.UPI_MAX_EDITS = exports.UPI_MIN_EDIT_LEN = exports.UPI_MIN_PIECE = exports.UPI_BIG_CREDIT = exports.UPI_WINDOWS = void 0;
 exports.isLaxmiName = isLaxmiName;
+exports.namesOfIds = namesOfIds;
+exports.sinceOfIds = sinceOfIds;
 exports.labelsOfIds = labelsOfIds;
 exports.normUpi = normUpi;
 exports.maskUpi = maskUpi;
@@ -44525,7 +44527,11 @@ exports.matchUpi = matchUpi;
 exports.mainQrIds = mainQrIds;
 exports.bankingTag = bankingTag;
 exports.accountsOfIds = accountsOfIds;
-exports.nameMatchedId = nameMatchedId;
+exports.seenReceipts = seenReceipts;
+exports.idNamesOf = idNamesOf;
+exports.upiRuleContext = upiRuleContext;
+exports.clientQrAt = clientQrAt;
+exports.ruleMatchedId = ruleMatchedId;
 exports.proofKeyOf = proofKeyOf;
 exports.upiRowsFromLedger = upiRowsFromLedger;
 exports.creditOf = creditOf;
@@ -44545,10 +44551,37 @@ const NAME_FORMS = OUR_BANKING_NAMES.map((name) => {
     return { tag: words.map((w) => w[0].toUpperCase()).join(''), forms: [words.join(''), [...words].reverse().join('')] };
 });
 exports.UPI_ACCOUNT_MIN_READS = 2;
+exports.UPI_NAME_MIN_SHARE = 0.8;
+exports.UPI_CLIENT_INFER_MS = 86_400_000;
+exports.UPI_RULES = ['id', 'qr', 'gpay', 'chat', 'configured'];
+const newRuleSums = () => ({ id: { rupees: 0, credits: 0 }, qr: { rupees: 0, credits: 0 }, gpay: { rupees: 0, credits: 0 }, chat: { rupees: 0, credits: 0 }, configured: { rupees: 0, credits: 0 } });
 function isLaxmiName(name) {
     return String(name ?? '').toLowerCase().split(/[^a-z]+/).some((w) => w.includes('laxm'));
 }
 exports.UPI_LABEL = /^[A-Z0-9]{1,8}$/;
+exports.UPI_NAME_TAG = /^[A-Z]{1,8}$/;
+function namesOfIds(rows) {
+    const out = new Map();
+    for (const r of rows ?? []) {
+        if (typeof r?.upiId !== 'string' || !r.upiId.includes('@') || !Array.isArray(r.names))
+            continue;
+        const tags = new Set(r.names.filter((v) => typeof v === 'string').map((v) => v.trim().toUpperCase()).filter((v) => exports.UPI_NAME_TAG.test(v)));
+        if (tags.size)
+            out.set(normUpi(r.upiId), tags);
+    }
+    return out;
+}
+function sinceOfIds(rows) {
+    const out = new Map();
+    for (const r of rows ?? []) {
+        if (typeof r?.upiId !== 'string' || !r.upiId.includes('@') || !(r.since instanceof Date))
+            continue;
+        const t = r.since.getTime();
+        if (Number.isFinite(t))
+            out.set(normUpi(r.upiId), t);
+    }
+    return out;
+}
 function labelsOfIds(rows) {
     const out = new Map();
     for (const r of rows ?? []) {
@@ -44578,10 +44611,11 @@ function upiRowKey(id) {
     return id === null ? exports.UPI_OTHER_KEY : `u${(0, crypto_1.createHash)('sha256').update(id).digest('hex').slice(0, 12)}`;
 }
 exports.UPI_OTHER_KEY = 'other';
+exports.UPI_NOUPI_KEY = 'noupi';
 exports.UPI_LAXMI_KEY = 'laxmi';
 const upiLabelKey = (label) => `l${label}`;
 exports.upiLabelKey = upiLabelKey;
-exports.UPI_ROW_KEY = /^(other|laxmi|u[0-9a-f]{12}|l[A-Z0-9]{1,8})$/;
+exports.UPI_ROW_KEY = /^(other|noupi|laxmi|u[0-9a-f]{12}|l[A-Z0-9]{1,8})$/;
 const compact = (s) => s.replace(/[^a-z0-9]/g, '');
 function editsWithin(a, b, max) {
     if (Math.abs(a.length - b.length) > max)
@@ -44719,16 +44753,96 @@ function accountsOfIds(proofs, known, minReads = exports.UPI_ACCOUNT_MIN_READS) 
     }
     return out;
 }
-function nameMatchedId(tag, client, accounts) {
-    for (const v of [client?.qrId, client?.gpayId]) {
-        if (typeof v !== 'string' || !v.includes('@'))
+const timeOf = (r) => {
+    const t = Date.parse(String(r.servedAt ?? r.createdAt ?? ''));
+    return Number.isFinite(t) ? t : NaN;
+};
+function seenReceipts(proofs, known) {
+    return proofs.map((r) => ({ t: timeOf(r), id: matchUpi(r.payeeUpiId, known), tag: bankingTag(r.payeeName), chat: String(r.chatId ?? ''), client: String(r.clientId ?? '') }));
+}
+function idNamesOf(seen, configured) {
+    const reads = new Map();
+    for (const x of seen) {
+        if (!x.id || !x.tag)
             continue;
-        const id = normUpi(v);
-        if (accounts.get(id) === tag)
-            return id;
+        const m = reads.get(x.id) ?? new Map();
+        m.set(x.tag, (m.get(x.tag) ?? 0) + 1);
+        reads.set(x.id, m);
     }
-    const ids = [...accounts.entries()].filter(([, t]) => t === tag).map(([id]) => id);
-    return ids.length === 1 ? ids[0] : null;
+    const out = new Map(configured);
+    for (const [id, m] of reads) {
+        if (out.has(id))
+            continue;
+        const total = [...m.values()].reduce((s, n) => s + n, 0);
+        const [tag, n] = [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
+        if (n >= exports.UPI_ACCOUNT_MIN_READS && n / total >= exports.UPI_NAME_MIN_SHARE)
+            out.set(id, new Set([tag]));
+    }
+    return out;
+}
+function upiRuleContext(seen, configured, clients, since = new Map()) {
+    const byClient = new Map();
+    const byChat = new Map();
+    const push = (m, k, x) => { const a = m.get(k); if (a)
+        a.push(x);
+    else
+        m.set(k, [x]); };
+    for (const x of seen) {
+        if (!x.id)
+            continue;
+        if (x.client)
+            push(byClient, x.client, x);
+        if (x.chat)
+            push(byChat, x.chat, x);
+    }
+    const byId = new Map();
+    for (const c of clients)
+        if (c.clientId)
+            byId.set(c.clientId, c);
+    return { names: idNamesOf(seen, configured), configured, byClient, byChat, clients: byId, since };
+}
+function clientQrAt(ctx, client, t) {
+    if (!Number.isFinite(t))
+        return null;
+    const hits = new Map();
+    for (const x of ctx.byClient.get(client) ?? []) {
+        const dt = Math.abs(x.t - t);
+        if (!(dt <= exports.UPI_CLIENT_INFER_MS))
+            continue;
+        const h = hits.get(x.id) ?? { n: 0, near: Infinity };
+        h.n++;
+        h.near = Math.min(h.near, dt);
+        hits.set(x.id, h);
+    }
+    return [...hits.entries()].sort((a, b) => b[1].n - a[1].n || a[1].near - b[1].near || a[0].localeCompare(b[0]))[0]?.[0] ?? null;
+}
+const idOf = (v) => (typeof v === 'string' && v.includes('@') ? normUpi(v) : null);
+function ruleMatchedId(ctx, tag, client, chat, t) {
+    const carries = (id) => id !== null && (ctx.names.get(id)?.has(tag) ?? false) && !(t < (ctx.since.get(id) ?? -Infinity));
+    const c = ctx.clients.get(client);
+    const qr = idOf(c?.qrId);
+    if (qr !== null && t >= (ctx.since.get(qr) ?? Infinity) && carries(qr))
+        return { id: qr, rule: 'qr' };
+    const inferred = clientQrAt(ctx, client, t);
+    if (carries(inferred))
+        return { id: inferred, rule: 'qr' };
+    if (carries(qr))
+        return { id: qr, rule: 'qr' };
+    const gpay = idOf(c?.gpayId);
+    if (carries(gpay))
+        return { id: gpay, rule: 'gpay' };
+    if (Number.isFinite(t)) {
+        let best = null;
+        for (const x of ctx.byChat.get(chat) ?? [])
+            if (x.tag === tag && x.t < t && (!best || x.t > best.t))
+                best = x;
+        if (best)
+            return { id: best.id, rule: 'chat' };
+    }
+    const onName = [...ctx.names.entries()].filter(([, s]) => s.has(tag)).map(([id]) => id);
+    if (onName.length === 1 && carries(onName[0]) && ctx.configured.get(onName[0])?.has(tag))
+        return { id: onName[0], rule: 'configured' };
+    return null;
 }
 function proofKeyOf(p) {
     if (typeof p.proofId === 'string' && p.proofId)
@@ -44786,7 +44900,11 @@ function creditOf(r) {
     const v = Number(r.creditAmount ?? r.amount ?? 0);
     return Number.isFinite(v) ? v : 0;
 }
-const newAcc = () => ({ rupees: 0, credits: 0, nameRupees: 0, nameCredits: 0, payers: new Set(), tags: new Map() });
+const newAcc = () => ({ rupees: 0, credits: 0, nameRupees: 0, nameCredits: 0, payers: new Set(), tags: new Map(), rules: newRuleSums() });
+const addRules = (into, from) => { for (const k of exports.UPI_RULES) {
+    into[k].rupees += from[k].rupees;
+    into[k].credits += from[k].credits;
+} };
 function foldUpiRevenue(input) {
     return foldUpiRevenueWithCredits(input).fold;
 }
@@ -44806,17 +44924,15 @@ function foldUpiRevenueWithCredits(input) {
         }
     }
     const mainQr = mainQrIds(input.upiDocs, input.clients);
-    const accounts = accountsOfIds(input.accountProofs ?? input.proofs, known);
     const suggestions = accountsOfIds(input.accountProofs ?? input.proofs, known, 1);
     const labelOf = labelsOfIds(input.labels);
-    const clientById = new Map();
-    for (const c of input.clients)
-        if (c.clientId)
-            clientById.set(c.clientId, c);
+    const ctx = upiRuleContext(seenReceipts(input.accountProofs ?? input.proofs, known), namesOfIds(input.labels), input.clients, sinceOfIds(input.labels));
     const nameMatched = { rupees: 0, credits: 0 };
+    const byRule = newRuleSums();
     const excluded = { fakeRupees: 0, fakeCredits: 0, bigRupees: 0, bigCredits: 0, voidedCredits: 0 };
     const acc = new Map();
     const laxmi = newAcc();
+    const noUpi = newAcc();
     const counted = [];
     const allPayers = new Set();
     let rupees = 0;
@@ -44846,27 +44962,42 @@ function foldUpiRevenueWithCredits(input) {
             laxmi.rupees += amt;
             laxmi.credits++;
             laxmi.payers.add(chat);
-            counted.push({ key: exports.UPI_LAXMI_KEY, row: exports.UPI_LAXMI_KEY, proof: r, rupees: amt, match: 'none', idOurs: ourId !== null });
+            counted.push({ key: exports.UPI_LAXMI_KEY, row: exports.UPI_LAXMI_KEY, proof: r, rupees: amt, match: 'none', rule: null, idOurs: ourId !== null });
             continue;
         }
         const tag = bankingTag(r.payeeName);
-        let key = ourId;
-        const byName = key === null && tag !== null && (key = nameMatchedId(tag, clientById.get(String(r.clientId ?? '')), accounts)) !== null;
+        const placed = ourId !== null
+            ? { id: ourId, rule: 'id' }
+            : tag !== null ? ruleMatchedId(ctx, tag, String(r.clientId ?? ''), chat, timeOf(r)) : null;
+        if (!placed && !normUpi(r.payeeUpiId)) {
+            noUpi.rupees += amt;
+            noUpi.credits++;
+            noUpi.payers.add(chat);
+            counted.push({ key: exports.UPI_NOUPI_KEY, row: exports.UPI_NOUPI_KEY, proof: r, rupees: amt, match: 'none', rule: null, idOurs: false });
+            continue;
+        }
+        const key = placed?.id ?? null;
         const a = acc.get(key) ?? newAcc();
         a.rupees += amt;
         a.credits++;
-        if (byName) {
-            a.nameRupees += amt;
-            a.nameCredits++;
-            nameMatched.rupees += amt;
-            nameMatched.credits++;
+        if (placed) {
+            a.rules[placed.rule].rupees += amt;
+            a.rules[placed.rule].credits++;
+            byRule[placed.rule].rupees += amt;
+            byRule[placed.rule].credits++;
+            if (placed.rule !== 'id') {
+                a.nameRupees += amt;
+                a.nameCredits++;
+                nameMatched.rupees += amt;
+                nameMatched.credits++;
+            }
         }
         a.payers.add(chat);
         if (tag)
             a.tags.set(tag, (a.tags.get(tag) ?? 0) + 1);
         acc.set(key, a);
         const label = key === null ? undefined : labelOf.get(key);
-        counted.push({ key: upiRowKey(key), row: label ? (0, exports.upiLabelKey)(label) : upiRowKey(key), proof: r, rupees: amt, match: key === null ? 'none' : byName ? 'name' : 'id', idOurs: ourId !== null });
+        counted.push({ key: upiRowKey(key), row: label ? (0, exports.upiLabelKey)(label) : upiRowKey(key), proof: r, rupees: amt, match: !placed ? 'none' : placed.rule === 'id' ? 'id' : 'name', rule: placed?.rule ?? null, idOurs: ourId !== null });
     }
     for (const id of qrOf.keys())
         if (!acc.has(id))
@@ -44878,6 +45009,8 @@ function foldUpiRevenueWithCredits(input) {
             key: upiRowKey(id),
             id: id === null ? null : maskUpi(id),
             kind: id === null ? 'other' : qrOf.has(id) ? 'qr' : gpayOf.has(id) ? 'gpay' : 'listed',
+            ...(id === null ? { reason: 'foreign' } : {}),
+            byRule: a.rules,
             tag: id !== null && mainQr.has(id) ? tag : null,
             label: id === null ? null : labelOf.get(id) ?? null,
             suggestedLabel: id === null || labelOf.has(id) ? null : suggestions.get(id) ?? null,
@@ -44919,24 +45052,35 @@ function foldUpiRevenueWithCredits(input) {
         const sum = (f) => g.subs.reduce((s, r) => s + f(r), 0);
         const rs = sum((r) => r.rupees);
         const union = (f) => [...new Set(g.subs.flatMap(f))].sort();
+        const rules = newRuleSums();
+        for (const r of g.subs)
+            if (r.byRule)
+                addRules(rules, r.byRule);
         top.push({
-            key: (0, exports.upiLabelKey)(label), id: null, kind: 'label', tag: label, label, suggestedLabel: null,
+            key: (0, exports.upiLabelKey)(label), id: null, kind: 'label', byRule: rules, tag: label, label, suggestedLabel: null,
             rupees: rs, payers: g.payers.size, credits: sum((r) => r.credits), nameRupees: sum((r) => r.nameRupees), nameCredits: sum((r) => r.nameCredits),
             share: share(rs), qrClients: union((r) => r.qrClients), gpayClients: union((r) => r.gpayClients), upis: [...g.subs].sort(byRs),
         });
     }
     if (laxmi.credits > 0) {
         top.push({
-            key: exports.UPI_LAXMI_KEY, id: null, kind: 'laxmi', tag: null, label: null, suggestedLabel: null, rupees: laxmi.rupees, payers: laxmi.payers.size,
+            key: exports.UPI_LAXMI_KEY, id: null, kind: 'laxmi', byRule: newRuleSums(), tag: null, label: null, suggestedLabel: null, rupees: laxmi.rupees, payers: laxmi.payers.size,
             credits: laxmi.credits, nameRupees: 0, nameCredits: 0, share: share(laxmi.rupees), qrClients: [], gpayClients: [],
         });
     }
-    const tail = (r) => (r.kind === 'other' ? 2 : r.kind === 'laxmi' ? 1 : 0);
+    if (noUpi.credits > 0) {
+        top.push({
+            key: exports.UPI_NOUPI_KEY, id: null, kind: 'other', reason: 'no_upi', byRule: newRuleSums(), tag: null, label: null, suggestedLabel: null, rupees: noUpi.rupees,
+            payers: noUpi.payers.size, credits: noUpi.credits, nameRupees: 0, nameCredits: 0, share: share(noUpi.rupees), qrClients: [], gpayClients: [],
+        });
+    }
+    const tail = (r) => (r.reason === 'no_upi' ? 3 : r.kind === 'other' ? 2 : r.kind === 'laxmi' ? 1 : 0);
     top.sort((x, y) => tail(x) - tail(y) || byRs(x, y));
     const fold = {
         rows: top,
         total: { rupees, payers: allPayers.size, credits },
         nameMatched,
+        byRule,
         excluded,
         idsWithCredits,
     };
@@ -44951,7 +45095,7 @@ const iso = (v) => {
 function upiRowItems(credits, key, hosts = new Map()) {
     return credits
         .filter((c) => c.key === key || c.row === key)
-        .map(({ proof: r, rupees, match, idOurs }) => {
+        .map(({ proof: r, rupees, match, rule, idOurs }) => {
         const read = normUpi(r.payeeUpiId);
         const tel = Number(r.telegramMsgId);
         return {
@@ -44964,6 +45108,7 @@ function upiRowItems(credits, key, hosts = new Map()) {
             createdAt: iso(r.createdAt),
             rupees,
             match,
+            rule,
             payeeUpi: read ? maskUpi(read) : null,
             payeeTag: bankingTag(r.payeeName),
             payeeNameRead: String(r.payeeName ?? '').trim() !== '',
@@ -45244,7 +45389,7 @@ function parseUpiRowKey(key) {
     const k = String(key ?? '').trim();
     if (monitor_upi_1.UPI_ROW_KEY.test(k))
         return k;
-    throw new common_1.BadRequestException('key must be a row key of /monitor/upi-revenue (other, laxmi, l + label, or u + 12 hex)');
+    throw new common_1.BadRequestException('key must be a row key of /monitor/upi-revenue (other, noupi, laxmi, l + label, or u + 12 hex)');
 }
 function parseDays(days) {
     if (days === undefined || days === '' || days === '7')
@@ -45520,7 +45665,7 @@ __decorate([
 __decorate([
     (0, common_1.Get)('upi-revenue/items'),
     (0, swagger_1.ApiQuery)({ name: 'window', required: false, enum: monitor_upi_1.UPI_WINDOWS }),
-    (0, swagger_1.ApiQuery)({ name: 'key', required: true, description: "row key from /monitor/upi-revenue ('other', 'laxmi', l + label, or u + 12 hex)" }),
+    (0, swagger_1.ApiQuery)({ name: 'key', required: true, description: "row key from /monitor/upi-revenue ('other', 'noupi', 'laxmi', l + label, or u + 12 hex)" }),
     __param(0, (0, common_1.Query)('window')),
     __param(1, (0, common_1.Query)('key')),
     __metadata("design:type", Function),
@@ -47907,7 +48052,8 @@ let MonitorService = MonitorService_1 = class MonitorService {
             noProof: snap.unmatched,
             notes: [
                 'Same credits as the revenue cards (Postgres payment_event_owner): excludes voided payments, every credit of chats marked fake, and any credit of ₹1,000 or more.',
-                "Name-matched: no UPI id read, so the banking name read picks the id (the client's qrId, else gpayId, on that account; else the account's one id).",
+                "Name-matched: no UPI id of ours read, so the banking name read picks the id: the client's QR at payment time (read from its own receipts that day), else its qrId, else its gpayId, carrying that name; else the chat's last earlier receipt with the same name; else the one id the name is configured on. byRule splits each row by rule.",
+                'UPI not shown: no UPI id read and no rule placed the credit. Other: an id read that is not ours.',
                 ...(snap.labelsFailed ? [exports.UPI_LABELS_FAILED_NOTE] : []),
             ],
         };
@@ -47946,7 +48092,7 @@ let MonitorService = MonitorService_1 = class MonitorService {
                     this.mongoFind('paymentProofs', { servedAt: { $gte: new Date((0, monitor_time_1.istDayStart)(from7)), $lt: end } }, monitor_upi_1.UPI_PROOF_PROJECTION, 'mongo.paymentProofs_upi', timings),
                     this.mongoFind('upi-ids', {}, {}, 'mongo.upiIds', timings),
                     this.mongoFind('clients', {}, { clientId: 1, qrId: 1, gpayId: 1, repl: 1 }, 'mongo.clients_upi', timings),
-                    this.mongoFind('upi-labels', {}, { upiId: 1, label: 1 }, 'mongo.upiLabels', timings).catch((err) => {
+                    this.mongoFind('upi-labels', {}, { upiId: 1, label: 1, names: 1, since: 1 }, 'mongo.upiLabels', timings).catch((err) => {
                         const msg = String(err?.message ?? err).replace(/mongodb(\+srv)?:\/\/\S+/gi, '<uri>').slice(0, 200);
                         this.logger.warn(`upi-labels kind=read_failed window=${window} err=${msg}`);
                         labelsFailed = true;
@@ -47974,6 +48120,9 @@ let MonitorService = MonitorService_1 = class MonitorService {
                 const unlabelled = fold.rows.filter((r) => r.kind !== 'label' && r.kind !== 'laxmi' && r.kind !== 'other').length;
                 const laxmiCredits = fold.rows.find((r) => r.kind === 'laxmi')?.credits ?? 0;
                 this.logger.log(`upi-labels kind=fold window=${window} labels=${labels.length} labelRows=${labelRows} unlabelled=${unlabelled} laxmiCredits=${laxmiCredits}`);
+                const rules = fold.byRule ? Object.entries(fold.byRule).map(([k, v]) => `${k}=${v.credits}`).join(' ') : '';
+                const noUpi = fold.rows.find((r) => r.reason === 'no_upi')?.credits ?? 0;
+                this.logger.log(`upi-revenue kind=rules window=${window} ${rules} noupi=${noUpi}`);
                 return { value: { fold, credits, hosts, labelsFailed, unmatched }, asOf, timings };
             }, (0, monitor_time_1.istDayStart)((0, monitor_time_1.addDays)(today, 1)));
             const v = res.value;
