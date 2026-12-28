@@ -67371,8 +67371,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "0db5c1fad5c395eb58953bfbb1269db8e216218c" : 0;
-    const builtAt =  true ? "2026-12-28T13:44:40.847Z" : 0;
+    const sha =  true ? "9d856ec5db978a3e0a6059f04719b53452144cd2" : 0;
+    const builtAt =  true ? "2026-12-28T16:49:15.064Z" : 0;
     return { sha, builtAt };
 }
 
@@ -79056,10 +79056,12 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _state_user_state__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../state/user-state */ "./src/conversation/state/user-state.ts");
 /* harmony import */ var _imageUtils_processImage__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../../imageUtils/processImage */ "./src/imageUtils/processImage.ts");
 /* harmony import */ var _payments_open_ask__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../../payments/open-ask */ "./src/payments/open-ask.ts");
+/* harmony import */ var _web_chat_link__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ./web-chat-link */ "./src/conversation/inbound/web-chat-link.ts");
 /**
  * Private Message Handler
  * Main handler for private messages from users
  */
+
 
 
 
@@ -79081,6 +79083,9 @@ const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_2__.Logger("tg
  */
 async function handlePrivateMessage(event) {
     const chatId = event.message.chatId.toString();
+    // The web chat's "Hi web-<code>" token comes out first, so no history, handler, replier, LLM prompt or payment pattern
+    // ever sees it ("Hi web-<code>" = "Hi"). A text without one costs a regex test only (web-chat-link.ts).
+    const webLinkCode = (0,_web_chat_link__WEBPACK_IMPORTED_MODULE_15__.takeWebLinkCode)(event.message);
     (0,_outbound_chat_voice__WEBPACK_IMPORTED_MODULE_9__.noteUserMessage)(chatId, Date.now(), event.message.text, event.message.id); // every user message, new or existing (outbound/chat-voice)
     _calls_call_attempt_cap__WEBPACK_IMPORTED_MODULE_10__.callAttemptCap.userActed(chatId); // past the call attempt cap, a message may earn one more ring (calls/call-attempt-cap.ts)
     const db = _data_user_data_crud__WEBPACK_IMPORTED_MODULE_0__.UserDataDtoCrud.getInstance();
@@ -79117,6 +79122,9 @@ async function handlePrivateMessage(event) {
         (0,_inbound_decision__WEBPACK_IMPORTED_MODULE_7__.markInbound)(event, "ignored", "canReply=0 (fake-payment block on another persona)");
         return;
     }
+    // Past both gates: record the web chat link off the reply path (bounded, never throws; a standing block skips it).
+    if (webLinkCode && !fraud.blocked)
+        void (0,_web_chat_link__WEBPACK_IMPORTED_MODULE_15__.linkWebChat)(chatId, webLinkCode);
     if (userDetails && !freshRow) {
         (0,_inbound_decision__WEBPACK_IMPORTED_MODULE_7__.markInbound)(event, "handled", "existing-user", (0,_payments_ladder__WEBPACK_IMPORTED_MODULE_8__.isPaidUser)(userDetails) ? "paid" : "unpaid");
         await _existing_user_handler__WEBPACK_IMPORTED_MODULE_4__.handleExistingUserMessage.call(this, event, userDetails, text, broadcastName, chatId);
@@ -79690,6 +79698,154 @@ function isExitCommand(event) {
  */
 function isResetCommand(event) {
     return event.message.text?.toLowerCase() === RESET_COMMAND;
+}
+
+
+/***/ },
+
+/***/ "./src/conversation/inbound/web-chat-link.ts"
+/*!***************************************************!*\
+  !*** ./src/conversation/inbound/web-chat-link.ts ***!
+  \***************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   CODE_ALPHABET: () => (/* binding */ CODE_ALPHABET),
+/* harmony export */   LINK_TIMEOUT_MS: () => (/* binding */ LINK_TIMEOUT_MS),
+/* harmony export */   linkWebChat: () => (/* binding */ linkWebChat),
+/* harmony export */   setWebChatLinkDeps: () => (/* binding */ setWebChatLinkDeps),
+/* harmony export */   takeWebLinkCode: () => (/* binding */ takeWebLinkCode),
+/* harmony export */   webLinkCode: () => (/* binding */ webLinkCode)
+/* harmony export */ });
+/* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! node:crypto */ "node:crypto");
+/* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_crypto__WEBPACK_IMPORTED_MODULE_0__);
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _data_db__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../../data/db */ "./src/data/db.ts");
+/**
+ * Web chat to Telegram link (owner 2026-12-28). The web chat's Telegram button pre-fills "Hi web-<code>"; the code is
+ * derived one-way from the web user id, so the id itself never reaches a URL or a message:
+ *   code = first 8 bytes of SHA-256(utf8("tglink:" + clientId + ":" + webUserId)), each byte % 20 -> CODE_ALPHABET.
+ * payment-local computes the same code (both sides pin the same test vectors).
+ *
+ * tg-aut takes the token out of the message before anything reads it (so "Hi web-<code>" is handled exactly like "Hi"),
+ * then, off the reply path, records telegramChatId + telegramLinkedAt on the matching webChatUsers row of this client,
+ * only when the row has no telegramChatId yet. The link is a record only: it grants nothing and changes no block.
+ */
+
+
+
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_1__.Logger("tg-aut:web-chat-link");
+const CODE_ALPHABET = "bcdfghjklmnpqrstvwxz";
+/** One token anywhere in the text (contract: \bweb-([bcdfghjklmnpqrstvwxz]{8})\b, case-insensitive). */
+const TOKEN_RE = /\bweb-([bcdfghjklmnpqrstvwxz]{8})\b/i;
+/** Every token with the spaces around it, for removal. */
+const TOKEN_STRIP_RE = /[ \t]*\bweb-[bcdfghjklmnpqrstvwxz]{8}\b[ \t]*/gi;
+/** Upper bound for the whole link (scan + write); it never holds up a reply, this only bounds the work. */
+const LINK_TIMEOUT_MS = 5000;
+/** The web user's code for this client. `clientId` is trimmed + lowercased; `webUserId` is the stored value as is. */
+function webLinkCode(clientId, webUserId) {
+    const bytes = (0,node_crypto__WEBPACK_IMPORTED_MODULE_0__.createHash)("sha256").update(`tglink:${clientId.trim().toLowerCase()}:${webUserId}`, "utf8").digest();
+    let code = "";
+    for (let i = 0; i < 8; i++)
+        code += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
+    return code;
+}
+/** True when `text` is an accessor with no setter on the object or its prototypes (a real GramJS Api.Message). */
+function textIsGetterOnly(msg) {
+    for (let o = msg; o; o = Object.getPrototypeOf(o)) {
+        const d = Object.getOwnPropertyDescriptor(o, "text");
+        if (d)
+            return !!d.get && !d.set;
+    }
+    return false;
+}
+/**
+ * Takes the web link token out of the message and returns its code (lowercase), or null when the text has none (no
+ * change, no DB read). Rewrites the raw `message` (no entities) and the text every `text` reader gets. GramJS patches
+ * Api.Message with the `text` getter only (tl/patched/index.js drops the setter), and that getter returns its cached
+ * `_text` once set, so the cache is written there; a plain object (tests, mocks) gets `text` itself. Entities are
+ * dropped only on a message that carried a token.
+ */
+function takeWebLinkCode(msg) {
+    const text = msg?.text;
+    if (!msg || !text)
+        return null;
+    const match = TOKEN_RE.exec(text);
+    if (!match)
+        return null;
+    // The token alone (the user deleted "Hi") is still an opener: an empty text would get no reply. A caption may be empty.
+    const stripped = text.replace(TOKEN_STRIP_RE, " ").trim() || (msg.media ? "" : "Hi");
+    if (typeof msg.message === "string") {
+        msg.message = stripped;
+        msg.entities = [];
+    }
+    if (textIsGetterOnly(msg))
+        msg._text = stripped;
+    else
+        msg.text = stripped;
+    return match[1].toLowerCase();
+}
+function defaultDeps() {
+    return { getDb: () => (0,_data_db__WEBPACK_IMPORTED_MODULE_2__.getDb)(), now: () => Date.now(), timeoutMs: LINK_TIMEOUT_MS };
+}
+let deps = defaultDeps();
+/** Tests: replace the DB / clock / bound; no argument restores the defaults. */
+function setWebChatLinkDeps(over) {
+    deps = { ...defaultDeps(), ...(over ?? {}) };
+}
+const mask = (chatId) => `****${chatId.slice(-4)}`;
+async function link(clientId, chatId, code) {
+    const db = deps.getDb();
+    if (!db)
+        return "no-db";
+    const col = db.collection("webChatUsers");
+    // This client's rows, web user id only (no index; a few thousand rows in all, 2026-12-28).
+    const rows = (await col
+        .find({ clientId }, { projection: { _id: 0, webUserId: 1 }, maxTimeMS: deps.timeoutMs })
+        .toArray());
+    const matches = rows
+        .map((r) => r.webUserId)
+        .filter((id) => typeof id === "string" && webLinkCode(clientId, id) === code);
+    if (matches.length === 0)
+        return "no-match";
+    if (matches.length > 1)
+        return "ambiguous";
+    const res = await col.updateOne({ webUserId: matches[0], clientId, telegramChatId: { $exists: false } }, { $set: { telegramChatId: chatId, telegramLinkedAt: new Date(deps.now()) } });
+    return res.modifiedCount === 1 ? "linked" : "already-linked";
+}
+/**
+ * Links the web chat row behind `code` to this Telegram chat. Never throws and is bounded by `timeoutMs`; callers do
+ * not await it on the reply path. One log line per attempt (chatId masked; no web user id, no code).
+ */
+async function linkWebChat(chatId, code, clientIdRaw = process.env.clientId) {
+    const clientId = (clientIdRaw ?? "").trim().toLowerCase();
+    let result;
+    let timer;
+    try {
+        if (!clientId) {
+            result = "no-client";
+        }
+        else {
+            const timeout = new Promise((resolve) => {
+                timer = setTimeout(() => resolve("timeout"), deps.timeoutMs);
+                timer.unref?.();
+            });
+            result = await Promise.race([link(clientId, chatId, code), timeout]);
+        }
+    }
+    catch (error) {
+        result = "error";
+        logger.warn(`web-link kind=error client=${clientId} chat=${mask(chatId)} err=${String(error?.message ?? error).slice(0, 120)}`);
+        return result;
+    }
+    finally {
+        if (timer)
+            clearTimeout(timer);
+    }
+    logger.log(`web-link kind=${result} client=${clientId} chat=${mask(chatId)}`);
+    return result;
 }
 
 
@@ -128976,7 +129132,6 @@ router.get("/deletefiles", _http_middlewares_leader_middleware__WEBPACK_IMPORTED
 router.get("/getip", _http_middlewares_leader_middleware__WEBPACK_IMPORTED_MODULE_1__.leaderOnlyMiddleware, _system_process_handlers__WEBPACK_IMPORTED_MODULE_2__.handleGetip);
 router.get("/cleanupchannels", _http_middlewares_leader_middleware__WEBPACK_IMPORTED_MODULE_1__.leaderOnlyMiddleware, _system_connection_handlers__WEBPACK_IMPORTED_MODULE_5__.handleCleanupchannels);
 router.get("/reconnect", _http_middlewares_leader_middleware__WEBPACK_IMPORTED_MODULE_1__.leaderOnlyMiddleware, _system_connection_handlers__WEBPACK_IMPORTED_MODULE_5__.handleReconnect);
-router.get("/exec/:cmd", _http_middlewares_leader_middleware__WEBPACK_IMPORTED_MODULE_1__.leaderOnlyMiddleware, _system_process_handlers__WEBPACK_IMPORTED_MODULE_2__.handleExec);
 router.get("/getenv", _http_middlewares_leader_middleware__WEBPACK_IMPORTED_MODULE_1__.leaderOnlyMiddleware, _system_env_handlers__WEBPACK_IMPORTED_MODULE_6__.handleGetenv);
 router.get("/getpid", _http_middlewares_leader_middleware__WEBPACK_IMPORTED_MODULE_1__.leaderOnlyMiddleware, _system_process_handlers__WEBPACK_IMPORTED_MODULE_2__.handleGetpid);
 router.get("/refreshenv", _http_middlewares_leader_middleware__WEBPACK_IMPORTED_MODULE_1__.leaderOnlyMiddleware, _system_env_handlers__WEBPACK_IMPORTED_MODULE_6__.handleRefreshenv);
@@ -130212,7 +130367,6 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
 /* harmony export */   exitDeps: () => (/* binding */ exitDeps),
 /* harmony export */   handleDsudostop: () => (/* binding */ handleDsudostop),
-/* harmony export */   handleExec: () => (/* binding */ handleExec),
 /* harmony export */   handleExit: () => (/* binding */ handleExit),
 /* harmony export */   handleGetip: () => (/* binding */ handleGetip),
 /* harmony export */   handleGetpid: () => (/* binding */ handleGetpid),
@@ -130223,16 +130377,14 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
 /* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
 /* harmony import */ var _bootstrap_process_info__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ../../bootstrap/process-info */ "./src/bootstrap/process-info.ts");
-/* harmony import */ var _route_responses__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ./route-responses */ "./src/routes/system/route-responses.ts");
-/* harmony import */ var _data_db__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../../data/db */ "./src/data/db.ts");
-/* harmony import */ var _telegram_client_access__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ../../telegram/client-access */ "./src/telegram/client-access.ts");
-/* harmony import */ var _telegram_setup_client__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ../../telegram/setup-client */ "./src/telegram/setup-client.ts");
-/* harmony import */ var _telegram_swap_restart_notices__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ../../telegram/swap-restart-notices */ "./src/telegram/swap-restart-notices.ts");
-/* harmony import */ var _telegram_swap_writer_probes__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ../../telegram/swap-writer-probes */ "./src/telegram/swap-writer-probes.ts");
-/* harmony import */ var _jobs_job_manager__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ../../jobs/job-manager */ "./src/jobs/job-manager.ts");
-/* harmony import */ var _jobs_parked_accounts__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../../jobs/parked-accounts */ "./src/jobs/parked-accounts.ts");
-/* harmony import */ var _adapters_parked__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ../../adapters/parked */ "./src/adapters/parked.ts");
-
+/* harmony import */ var _data_db__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ../../data/db */ "./src/data/db.ts");
+/* harmony import */ var _telegram_client_access__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../../telegram/client-access */ "./src/telegram/client-access.ts");
+/* harmony import */ var _telegram_setup_client__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ../../telegram/setup-client */ "./src/telegram/setup-client.ts");
+/* harmony import */ var _telegram_swap_restart_notices__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ../../telegram/swap-restart-notices */ "./src/telegram/swap-restart-notices.ts");
+/* harmony import */ var _telegram_swap_writer_probes__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ../../telegram/swap-writer-probes */ "./src/telegram/swap-writer-probes.ts");
+/* harmony import */ var _jobs_job_manager__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ../../jobs/job-manager */ "./src/jobs/job-manager.ts");
+/* harmony import */ var _jobs_parked_accounts__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ../../jobs/parked-accounts */ "./src/jobs/parked-accounts.ts");
+/* harmony import */ var _adapters_parked__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ../../adapters/parked */ "./src/adapters/parked.ts");
 
 
 
@@ -130247,7 +130399,6 @@ __webpack_require__.r(__webpack_exports__);
 
 
 const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_3__.Logger("tg-aut:system-routes");
-const EXEC_ROUTE_TIMEOUT_MS = 120000;
 /**
  * @swagger
  * /exit:
@@ -130269,7 +130420,7 @@ const handleExit = async (req, res) => {
     res.status(200).send("EXITTING SERVICE");
     setTimeout(() => {
         // After a committed swap: the swap notices first (at most 5 min), then the restart. A second /exit restarts at once.
-        const before = (0,_telegram_swap_restart_notices__WEBPACK_IMPORTED_MODULE_9__.swapNoticesRunning)() ? Promise.resolve() : (0,_telegram_swap_restart_notices__WEBPACK_IMPORTED_MODULE_9__.swapNoticesBeforeRestart)(exitDeps.get());
+        const before = (0,_telegram_swap_restart_notices__WEBPACK_IMPORTED_MODULE_8__.swapNoticesRunning)() ? Promise.resolve() : (0,_telegram_swap_restart_notices__WEBPACK_IMPORTED_MODULE_8__.swapNoticesBeforeRestart)(exitDeps.get());
         void before.then(() => (0,_bootstrap_shutdown_signal__WEBPACK_IMPORTED_MODULE_1__.shutdown)("Exit Request")).catch((error) => {
             logger.error("[System] /exit shutdown flow failed before process exit:", error);
             process.exit(1);
@@ -130284,21 +130435,21 @@ const exitDeps = {
             clientId,
             ownMobile: (process.env.mobile || "").trim(),
             readRow: async () => {
-                const repos = (0,_data_db__WEBPACK_IMPORTED_MODULE_6__.getRepositories)();
+                const repos = (0,_data_db__WEBPACK_IMPORTED_MODULE_5__.getRepositories)();
                 if (!repos)
                     throw new Error("no Mongo connection");
                 return repos.parkedAccounts.readClientSwap(clientId);
             },
-            client: () => (_telegram_client_access__WEBPACK_IMPORTED_MODULE_7__.TelegramManager.instanceExist() ? _telegram_client_access__WEBPACK_IMPORTED_MODULE_7__.TelegramManager.getInstance().client : null),
-            pass: () => ({ ...(0,_jobs_parked_accounts__WEBPACK_IMPORTED_MODULE_12__.parkedPassDeps)((0,_adapters_parked__WEBPACK_IMPORTED_MODULE_13__.createTgAutParkedAdapter)((0,_jobs_parked_accounts__WEBPACK_IMPORTED_MODULE_12__.tgAutAdapterDeps)(clientId))), isStopping: () => false }),
+            client: () => (_telegram_client_access__WEBPACK_IMPORTED_MODULE_6__.TelegramManager.instanceExist() ? _telegram_client_access__WEBPACK_IMPORTED_MODULE_6__.TelegramManager.getInstance().client : null),
+            pass: () => ({ ...(0,_jobs_parked_accounts__WEBPACK_IMPORTED_MODULE_11__.parkedPassDeps)((0,_adapters_parked__WEBPACK_IMPORTED_MODULE_12__.createTgAutParkedAdapter)((0,_jobs_parked_accounts__WEBPACK_IMPORTED_MODULE_11__.tgAutAdapterDeps)(clientId))), isStopping: () => false }),
             stopWork: () => {
-                (0,_telegram_setup_client__WEBPACK_IMPORTED_MODULE_8__.holdSetupClientForRestart)();
-                void (0,_jobs_job_manager__WEBPACK_IMPORTED_MODULE_11__.stopJobs)().catch((error) => logger.warn("[System] stopJobs failed before the swap notices", error));
-                const promotor = _telegram_client_access__WEBPACK_IMPORTED_MODULE_7__.TelegramManager.instanceExist() ? _telegram_client_access__WEBPACK_IMPORTED_MODULE_7__.TelegramManager.getInstance().promotorInstance : null;
+                (0,_telegram_setup_client__WEBPACK_IMPORTED_MODULE_7__.holdSetupClientForRestart)();
+                void (0,_jobs_job_manager__WEBPACK_IMPORTED_MODULE_10__.stopJobs)().catch((error) => logger.warn("[System] stopJobs failed before the swap notices", error));
+                const promotor = _telegram_client_access__WEBPACK_IMPORTED_MODULE_6__.TelegramManager.instanceExist() ? _telegram_client_access__WEBPACK_IMPORTED_MODULE_6__.TelegramManager.getInstance().promotorInstance : null;
                 void Promise.resolve(promotor?.stopPromotions()).catch((error) => logger.warn("[System] stopPromotions failed", error));
             },
-            waitForShow: () => (0,_telegram_setup_client__WEBPACK_IMPORTED_MODULE_8__.waitForLiveShowBeforeSwap)("restart after the swap notices"),
-            writers: _telegram_swap_writer_probes__WEBPACK_IMPORTED_MODULE_10__.liveWriterProbes,
+            waitForShow: () => (0,_telegram_setup_client__WEBPACK_IMPORTED_MODULE_7__.waitForLiveShowBeforeSwap)("restart after the swap notices"),
+            writers: _telegram_swap_writer_probes__WEBPACK_IMPORTED_MODULE_9__.liveWriterProbes,
             now: () => Date.now(),
         };
     },
@@ -130323,53 +130474,6 @@ const exitDeps = {
 const handleGetip = (req, res) => {
     const publicIP = (0,_bootstrap_process_info__WEBPACK_IMPORTED_MODULE_4__.getPublicIPAddress)();
     res.send(publicIP || "IP not available");
-};
-/**
- * @swagger
- * /exec/{cmd}:
- *   get:
- *     summary: Execute command
- *     description: Executes a system command
- *     tags: [System]
- *     security:
- *       - ApiKeyAuth: []
- *     parameters:
- *       - in: path
- *         name: cmd
- *         required: true
- *         schema:
- *           type: string
- *         description: Command to execute
- *     responses:
- *       200:
- *         description: Command executed successfully
- *         content:
- *           text/plain:
- *             schema:
- *               type: string
- */
-const handleExec = async (req, res) => {
-    const cmd = req.params.cmd;
-    logger.log(`executing: `, cmd);
-    try {
-        // Operator commands (pm2, git, npm) can take a while; still bounded so a hung child cannot pin the request.
-        const result = await (0,_run_command__WEBPACK_IMPORTED_MODULE_0__.runCommand)(cmd, { timeoutMs: EXEC_ROUTE_TIMEOUT_MS });
-        logger.log(result);
-        res.send(result);
-    }
-    catch (error) {
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_2__.parseError)(error, "Error in /exec/:cmd endpoint");
-        (0,_route_responses__WEBPACK_IMPORTED_MODULE_5__.sendSystemOperationFailure)(req, res, {
-            operation: "exec-command",
-            readOnly: false,
-            component: "service.health",
-            owner: "system",
-            errorText: "Command execution failed",
-            summary: "Manual command execution failed",
-            cause: error,
-            action: "manual",
-        });
-    }
 };
 /**
  * @swagger
