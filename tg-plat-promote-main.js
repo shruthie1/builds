@@ -56358,8 +56358,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "0db5c1fad5c395eb58953bfbb1269db8e216218c" : 0;
-    const builtAt =  true ? "2026-12-28T13:44:22.421Z" : 0;
+    const sha =  true ? "9d856ec5db978a3e0a6059f04719b53452144cd2" : 0;
+    const builtAt =  true ? "2026-12-28T16:49:10.632Z" : 0;
     return { sha, builtAt };
 }
 
@@ -61650,24 +61650,21 @@ const handleDebugTimers = async (req, res) => {
 
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   EXEC_ROUTE_TIMEOUT_MS: () => (/* binding */ EXEC_ROUTE_TIMEOUT_MS),
 /* harmony export */   exitAfterResponse: () => (/* binding */ exitAfterResponse),
 /* harmony export */   findClientRestartCheck: () => (/* binding */ findClientRestartCheck),
-/* harmony export */   handleExec: () => (/* binding */ handleExec),
 /* harmony export */   handleExit: () => (/* binding */ handleExit),
 /* harmony export */   handleGetProcessId: () => (/* binding */ handleGetProcessId),
 /* harmony export */   handleIp: () => (/* binding */ handleIp),
 /* harmony export */   handleRestart: () => (/* binding */ handleRestart)
 /* harmony export */ });
-/* harmony import */ var _run_command__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ./run-command */ "./src/server/route-handlers/run-command.ts");
-/* harmony import */ var _bootstrap_app_service__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../../bootstrap/app-service */ "./src/bootstrap/app-service.ts");
-/* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
-/* harmony import */ var _bootstrap_process_info__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ../../bootstrap/process-info */ "./src/bootstrap/process-info.ts");
-/* harmony import */ var _tg_core_health__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! @tg/core/health */ "../../packages/tg-core/src/health.ts");
-/* harmony import */ var _health_service_health__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ../../health/service-health */ "./src/health/service-health.ts");
-/* harmony import */ var _health_route_health__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../../health/route-health */ "./src/health/route-health.ts");
-/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
-/* harmony import */ var _route_responses__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ./route-responses */ "./src/server/route-handlers/route-responses.ts");
+/* harmony import */ var _bootstrap_app_service__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../../bootstrap/app-service */ "./src/bootstrap/app-service.ts");
+/* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
+/* harmony import */ var _bootstrap_process_info__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../../bootstrap/process-info */ "./src/bootstrap/process-info.ts");
+/* harmony import */ var _tg_core_health__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! @tg/core/health */ "../../packages/tg-core/src/health.ts");
+/* harmony import */ var _health_service_health__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ../../health/service-health */ "./src/health/service-health.ts");
+/* harmony import */ var _health_route_health__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ../../health/route-health */ "./src/health/route-health.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _route_responses__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ./route-responses */ "./src/server/route-handlers/route-responses.ts");
 
 
 
@@ -61676,20 +61673,17 @@ __webpack_require__.r(__webpack_exports__);
 
 
 
-
-const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_7__.Logger("routes");
-/** /exec runs operator commands (pm2, git, npm); bounded like tg-aut's /exec so a hung child cannot pin the request. */
-const EXEC_ROUTE_TIMEOUT_MS = 120000;
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_6__.Logger("routes");
 function findClientRestartCheck(snapshot, clientId) {
-    return (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_4__.findHealthCheck)(snapshot, `telegram.connection.${clientId}`)
-        ?? (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_4__.findHealthCheck)(snapshot, "telegram.manager-map")
-        ?? (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_4__.findHealthCheck)(snapshot, "telegram.managers");
+    return (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_3__.findHealthCheck)(snapshot, `telegram.connection.${clientId}`)
+        ?? (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_3__.findHealthCheck)(snapshot, "telegram.manager-map")
+        ?? (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_3__.findHealthCheck)(snapshot, "telegram.managers");
 }
 const handleIp = async (req, res) => {
-    res.send(await (0,_bootstrap_process_info__WEBPACK_IMPORTED_MODULE_3__.getPublicIP)());
+    res.send(await (0,_bootstrap_process_info__WEBPACK_IMPORTED_MODULE_2__.getPublicIP)());
 };
 const handleGetProcessId = async (req, res) => {
-    res.json({ ProcessId: _bootstrap_process_info__WEBPACK_IMPORTED_MODULE_3__.prcessID.toString() });
+    res.json({ ProcessId: _bootstrap_process_info__WEBPACK_IMPORTED_MODULE_2__.prcessID.toString() });
 };
 const handleExit = (req, res, next) => {
     res.send("App Exits in 2 seconds");
@@ -61699,49 +61693,27 @@ const exitAfterResponse = () => {
     setTimeout(async () => {
         logger.info("Received Exit Request, Exiting Now");
         try {
-            await _bootstrap_app_service__WEBPACK_IMPORTED_MODULE_1__.AppService.getInstance().gracefulShutdown("Route /exit request");
+            await _bootstrap_app_service__WEBPACK_IMPORTED_MODULE_0__.AppService.getInstance().gracefulShutdown("Route /exit request");
         }
         catch (error) {
-            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_2__.parseError)(error, "Error during /exit graceful shutdown");
+            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_1__.parseError)(error, "Error during /exit graceful shutdown");
         }
         process.exit(1);
     }, 2000);
 };
-const handleExec = async (req, res) => {
-    let cmd = req.params.cmd;
-    logger.info(`executing: `, cmd);
-    try {
-        // Was execSync with no timeout: one hung command (or a lost SIGCHLD) froze the whole process for good.
-        const result = await (0,_run_command__WEBPACK_IMPORTED_MODULE_0__.runCommand)(cmd, { timeoutMs: EXEC_ROUTE_TIMEOUT_MS });
-        logger.info(result);
-        res.send(result);
-    }
-    catch (error) {
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_2__.parseError)(error, "Error Executing /exec/:cmd");
-        (0,_route_responses__WEBPACK_IMPORTED_MODULE_8__.sendHealthRouteFailure)(req, res, error, {
-            operation: "exec-command",
-            component: "service.health",
-            owner: "system",
-            summary: "Manual command execution failed",
-            errorText: "Failed to execute command",
-            action: "manual",
-            readOnly: false,
-        });
-    }
-};
 const handleRestart = async (req, res) => {
     const clientId = String(req.params.clientId ?? "").trim();
     try {
-        const appService = _bootstrap_app_service__WEBPACK_IMPORTED_MODULE_1__.AppService.getInstance();
-        const beforeHealth = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_5__.buildPromoteHealthSnapshot)();
-        const beforeRecoveryPlan = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_4__.createHealthRecoveryPlan)(beforeHealth);
+        const appService = _bootstrap_app_service__WEBPACK_IMPORTED_MODULE_0__.AppService.getInstance();
+        const beforeHealth = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_4__.buildPromoteHealthSnapshot)();
+        const beforeRecoveryPlan = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_3__.createHealthRecoveryPlan)(beforeHealth);
         const beforeCheck = findClientRestartCheck(beforeHealth, clientId);
         const result = await appService.restartClient(clientId);
-        const afterHealth = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_5__.buildPromoteHealthSnapshot)();
+        const afterHealth = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_4__.buildPromoteHealthSnapshot)();
         const afterCheck = findClientRestartCheck(afterHealth, clientId);
-        const recoveryPlan = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_4__.createHealthRecoveryPlan)(afterHealth);
+        const recoveryPlan = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_3__.createHealthRecoveryPlan)(afterHealth);
         const statusCode = result.success
-            ? (0,_route_responses__WEBPACK_IMPORTED_MODULE_8__.healthEvidenceStatus)(afterHealth, afterCheck)
+            ? (0,_route_responses__WEBPACK_IMPORTED_MODULE_7__.healthEvidenceStatus)(afterHealth, afterCheck)
             : 503;
         const success = result.success && statusCode === 200;
         if (res.headersSent) {
@@ -61768,21 +61740,21 @@ const handleRestart = async (req, res) => {
         });
     }
     catch (error) {
-        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_2__.parseError)(error, "Error restarting promote client");
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_1__.parseError)(error, "Error restarting promote client");
         const component = clientId ? `telegram.connection.${clientId}` : "telegram.managers";
-        const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_6__.createPromoteRouteComponentFailureEvidence)({
-            requestId: (0,_route_responses__WEBPACK_IMPORTED_MODULE_8__.requestIdOf)(req),
+        const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_5__.createPromoteRouteComponentFailureEvidence)({
+            requestId: (0,_route_responses__WEBPACK_IMPORTED_MODULE_7__.requestIdOf)(req),
             component,
             owner: component === "telegram.managers" ? "connection" : "telegram",
             summary: "Manual promote client restart failed",
             error,
             action: "manual",
         });
-        (0,_health_route_health__WEBPACK_IMPORTED_MODULE_6__.sendPromoteRouteHealthFailureResponse)(res, {
+        (0,_health_route_health__WEBPACK_IMPORTED_MODULE_5__.sendPromoteRouteHealthFailureResponse)(res, {
             operation: "client-restart",
             readOnly: false,
             error: "Failed to restart promote client",
-            message: (0,_health_route_health__WEBPACK_IMPORTED_MODULE_6__.promoteRouteHealthErrorMessage)(error),
+            message: (0,_health_route_health__WEBPACK_IMPORTED_MODULE_5__.promoteRouteHealthErrorMessage)(error),
             evidence,
             requestId: evidence.health.requestId,
             extra: {
@@ -61882,114 +61854,6 @@ function sendHealthRouteFailure(req, res, error, options) {
         evidence,
         requestId: evidence.health.requestId,
         extra: { timestamp: new Date().toISOString() },
-    });
-}
-
-
-/***/ },
-
-/***/ "./src/server/route-handlers/run-command.ts"
-/*!**************************************************!*\
-  !*** ./src/server/route-handlers/run-command.ts ***!
-  \**************************************************/
-(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
-
-__webpack_require__.r(__webpack_exports__);
-/* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   RUN_COMMAND_EXIT_WAIT_MS: () => (/* binding */ RUN_COMMAND_EXIT_WAIT_MS),
-/* harmony export */   RUN_COMMAND_MAX_OUTPUT_BYTES: () => (/* binding */ RUN_COMMAND_MAX_OUTPUT_BYTES),
-/* harmony export */   RUN_COMMAND_TIMEOUT_MS: () => (/* binding */ RUN_COMMAND_TIMEOUT_MS),
-/* harmony export */   runCommand: () => (/* binding */ runCommand)
-/* harmony export */ });
-/* harmony import */ var child_process__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! child_process */ "child_process");
-/* harmony import */ var child_process__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(child_process__WEBPACK_IMPORTED_MODULE_0__);
-// Same runner as apps/tg-aut/src/routes/system/run-command.ts (apps do not import each other); keep the two in step.
-
-const RUN_COMMAND_TIMEOUT_MS = 30000;
-/** After the command's stdout and stderr close, how long to wait for its exit status before trusting the output. */
-const RUN_COMMAND_EXIT_WAIT_MS = 1000;
-/** Same cap as execSync's default maxBuffer. */
-const RUN_COMMAND_MAX_OUTPUT_BYTES = 1024 * 1024;
-/**
- * Runs `cmd` through /bin/sh (as execSync did) and resolves with its stdout; rejects when it fails, prints
- * more than RUN_COMMAND_MAX_OUTPUT_BYTES, or is not done within timeoutMs (its whole process group is then SIGKILLed).
- *
- * Async and never waits on the exit event alone: once ntgcalls replaces libuv's SIGCHLD handler no child
- * exit is reported in this process (packages/tg-calls/src/sigchld-hold.ts), and an execSync then blocks the event
- * loop for good. When both output pipes have closed but no exit follows within exitWaitMs, the output is
- * used as is.
- */
-function runCommand(cmd, opts = {}) {
-    const timeoutMs = opts.timeoutMs ?? RUN_COMMAND_TIMEOUT_MS;
-    const exitWaitMs = opts.exitWaitMs ?? RUN_COMMAND_EXIT_WAIT_MS;
-    return new Promise((resolve, reject) => {
-        let settled = false;
-        let deadline;
-        let exitWait;
-        const out = [];
-        const err = [];
-        let bytes = 0;
-        let openPipes = 2;
-        const done = (error) => {
-            if (settled)
-                return;
-            settled = true;
-            clearTimeout(deadline);
-            clearTimeout(exitWait);
-            if (error)
-                reject(error);
-            else
-                resolve(Buffer.concat(out).toString());
-        };
-        let child;
-        try {
-            // detached = its own process group, led by the shell: a timeout kills the shell and everything it started
-            // (killing only the shell left its children running, reparented to init).
-            child = (0,child_process__WEBPACK_IMPORTED_MODULE_0__.spawn)('/bin/sh', ['-c', cmd], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
-        }
-        catch (error) {
-            done(error instanceof Error ? error : new Error(String(error)));
-            return;
-        }
-        const kill = () => {
-            try {
-                if (child.pid)
-                    process.kill(-child.pid, 'SIGKILL');
-                else
-                    child.kill('SIGKILL');
-            }
-            catch { /* already gone */ }
-        };
-        const collect = (into) => (chunk) => {
-            bytes += chunk.length;
-            if (bytes > RUN_COMMAND_MAX_OUTPUT_BYTES) {
-                kill();
-                done(new Error(`Command output over ${RUN_COMMAND_MAX_OUTPUT_BYTES} bytes: ${cmd}`));
-                return;
-            }
-            into.push(chunk);
-        };
-        const pipeClosed = () => {
-            openPipes -= 1;
-            if (openPipes > 0 || settled)
-                return;
-            exitWait = setTimeout(() => done(null), exitWaitMs);
-        };
-        child.on('error', (error) => done(error));
-        child.on('close', (code, signal) => {
-            if (code === 0 && !signal)
-                return done(null);
-            const stderr = Buffer.concat(err).toString().trim();
-            done(new Error(`Command failed: ${cmd}${signal ? ` (signal ${signal})` : ` (exit ${code})`}${stderr ? `\n${stderr}` : ''}`));
-        });
-        child.stdout?.on('data', collect(out));
-        child.stderr?.on('data', collect(err));
-        child.stdout?.on('end', pipeClosed);
-        child.stderr?.on('end', pipeClosed);
-        deadline = setTimeout(() => {
-            kill();
-            done(new Error(`Command timed out after ${Math.round(timeoutMs / 1000)}s: ${cmd}`));
-        }, timeoutMs);
     });
 }
 
@@ -62234,7 +62098,6 @@ function configureRoutes(app) {
     app.get('/getProcessId', _route_handlers_process_handlers__WEBPACK_IMPORTED_MODULE_1__.handleGetProcessId);
     // Application control routes
     app.get('/exit', _route_handlers_process_handlers__WEBPACK_IMPORTED_MODULE_1__.handleExit, _route_handlers_process_handlers__WEBPACK_IMPORTED_MODULE_1__.exitAfterResponse);
-    app.get('/exec/:cmd', _route_handlers_process_handlers__WEBPACK_IMPORTED_MODULE_1__.handleExec);
     // Data and statistics routes
     app.get('/getClients', _route_handlers_client_handlers__WEBPACK_IMPORTED_MODULE_2__.handleGetClients);
     app.get('/getPreviousMsgs', _route_handlers_client_handlers__WEBPACK_IMPORTED_MODULE_2__.handleGetPreviousMsgs);
