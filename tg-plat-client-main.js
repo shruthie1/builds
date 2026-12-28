@@ -28203,6 +28203,110 @@ function toIso(value) {
 
 /***/ },
 
+/***/ "../../packages/tg-core/src/http/owner-key.ts"
+/*!****************************************************!*\
+  !*** ../../packages/tg-core/src/http/owner-key.ts ***!
+  \****************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   OWNER_KEY_ENV_NAME: () => (/* binding */ OWNER_KEY_ENV_NAME),
+/* harmony export */   OWNER_KEY_HEADER: () => (/* binding */ OWNER_KEY_HEADER),
+/* harmony export */   loadOwnerKey: () => (/* binding */ loadOwnerKey),
+/* harmony export */   ownerKeyMatches: () => (/* binding */ ownerKeyMatches),
+/* harmony export */   ownerKeyState: () => (/* binding */ ownerKeyState),
+/* harmony export */   parseOwnerKeyFromEnvText: () => (/* binding */ parseOwnerKeyFromEnvText)
+/* harmony export */ });
+/* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! node:crypto */ "node:crypto");
+/* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_crypto__WEBPACK_IMPORTED_MODULE_0__);
+/* harmony import */ var node_fs__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! node:fs */ "node:fs");
+/* harmony import */ var node_fs__WEBPACK_IMPORTED_MODULE_1___default = /*#__PURE__*/__webpack_require__.n(node_fs__WEBPACK_IMPORTED_MODULE_1__);
+/* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! node:path */ "node:path");
+/* harmony import */ var node_path__WEBPACK_IMPORTED_MODULE_2___default = /*#__PURE__*/__webpack_require__.n(node_path__WEBPACK_IMPORTED_MODULE_2__);
+
+
+
+// The private owner key: a second key, next to the shared x-api-key, for routes that return chats,
+// dialogs, user data or payment proofs, or act on a user or account.
+//
+// WHERE IT COMES FROM: only the VM `.env` file (OWNER_API_KEY=...), read straight from disk.
+// process.env is NOT trusted for this key. The loader (server-local server.js) and the boot code
+// (runtime-config applyRuntimeConfig, /refreshenv) copy every key of the remote configuration
+// document into process.env, and that document is publicly readable. A remote OWNER_API_KEY would
+// overwrite the .env value and be a key anyone can read. Reading the file sidesteps both writers.
+const OWNER_KEY_ENV_NAME = 'OWNER_API_KEY';
+const OWNER_KEY_HEADER = 'x-owner-key';
+/** OWNER_API_KEY from .env text (KEY=VALUE lines, optional `export`, optional quotes). Last one wins, like dotenv. */
+function parseOwnerKeyFromEnvText(text) {
+    let found;
+    for (const rawLine of text.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith('#'))
+            continue;
+        const eq = line.indexOf('=');
+        if (eq <= 0)
+            continue;
+        const name = line.slice(0, eq).replace(/^export\s+/, '').trim();
+        if (name !== OWNER_KEY_ENV_NAME)
+            continue;
+        let value = line.slice(eq + 1).trim();
+        if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) {
+            value = value.slice(1, -1).trim();
+        }
+        found = value;
+    }
+    return found ? found : undefined;
+}
+/**
+ * Read the owner key from the .env file in the working directory (the file dotenv loads on the VM).
+ * A missing or unreadable file means "off" (today's behaviour). `env` is only compared, never used as a source.
+ */
+function loadOwnerKey(options = {}) {
+    const envFilePath = options.envFilePath ?? node_path__WEBPACK_IMPORTED_MODULE_2___default().resolve(process.cwd(), '.env');
+    const env = options.env ?? process.env;
+    const readFile = options.readFile ?? ((filePath) => (0,node_fs__WEBPACK_IMPORTED_MODULE_1__.readFileSync)(filePath, 'utf8'));
+    let key;
+    try {
+        key = parseOwnerKeyFromEnvText(readFile(envFilePath));
+    }
+    catch {
+        key = undefined;
+    }
+    const fromEnv = (env[OWNER_KEY_ENV_NAME] ?? '').trim();
+    let warning;
+    if (fromEnv && !key) {
+        warning = `${OWNER_KEY_ENV_NAME} is set in the process env but not in the VM .env; it is ignored (remote config must never hold it). Owner key is off.`;
+    }
+    else if (fromEnv && key && !ownerKeyMatches(fromEnv, key)) {
+        warning = `${OWNER_KEY_ENV_NAME} in the process env differs from the VM .env (remote config may set it); only the .env value is used.`;
+    }
+    return { key, warning };
+}
+function digest(value) {
+    return (0,node_crypto__WEBPACK_IMPORTED_MODULE_0__.createHash)('sha256').update(value, 'utf8').digest();
+}
+/** Constant-time comparison (fixed-length digests, so length differences do not leak either). */
+function ownerKeyMatches(presented, expected) {
+    const given = (presented ?? '').trim();
+    const want = (expected ?? '').trim();
+    if (!given || !want)
+        return false;
+    return (0,node_crypto__WEBPACK_IMPORTED_MODULE_0__.timingSafeEqual)(digest(given), digest(want));
+}
+/** off: no key configured (header ignored); absent: configured, no header; valid / invalid: header checked. */
+function ownerKeyState(presented, expected) {
+    if (!expected)
+        return 'off';
+    if (!(presented ?? '').trim())
+        return 'absent';
+    return ownerKeyMatches(presented, expected) ? 'valid' : 'invalid';
+}
+
+
+/***/ },
+
 /***/ "../../packages/tg-core/src/http/request-auth.ts"
 /*!*******************************************************!*\
   !*** ../../packages/tg-core/src/http/request-auth.ts ***!
@@ -28216,6 +28320,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   extractRealOrigin: () => (/* binding */ extractRealOrigin),
 /* harmony export */   getHeaderValue: () => (/* binding */ getHeaderValue),
 /* harmony export */   matchesIgnoredPath: () => (/* binding */ matchesIgnoredPath),
+/* harmony export */   resolveAuthPassCode: () => (/* binding */ resolveAuthPassCode),
 /* harmony export */   resolveAuthPassReason: () => (/* binding */ resolveAuthPassReason)
 /* harmony export */ });
 /* harmony import */ var _utils_apiKey__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../utils/apiKey */ "../../packages/tg-core/src/utils/apiKey.ts");
@@ -28250,19 +28355,29 @@ function matchesIgnoredPath(ignorePaths, ...urls) {
     }
     return false;
 }
-/** Why the request may pass auth (API key, then IP allowlist, then origin allowlist), or null. */
-function resolveAuthPassReason(apiKey, clientIp, origin) {
+/** Which of today's checks lets the request in (API key, then IP allowlist, then origin allowlist), or null. */
+function resolveAuthPassCode(apiKey, clientIp, origin) {
     // ✅ FIXED: Handle empty/whitespace API keys
     if ((0,_utils_apiKey__WEBPACK_IMPORTED_MODULE_0__.isAcceptedApiKey)(apiKey)) {
-        return 'API key valid';
+        return 'api-key';
     }
     else if (clientIp && clientIp !== 'unknown' && AUTH_ALLOWED_IPS.includes(clientIp)) {
-        return 'IP allowed';
+        return 'ip-allowlist';
     }
     else if (origin && AUTH_ALLOWED_ORIGINS.includes(origin.toLowerCase())) {
-        return 'Origin allowed';
+        return 'origin-allowlist';
     }
     return null;
+}
+const PASS_REASON_TEXT = {
+    'api-key': 'API key valid',
+    'ip-allowlist': 'IP allowed',
+    'origin-allowlist': 'Origin allowed',
+};
+/** Why the request may pass auth (API key, then IP allowlist, then origin allowlist), or null. */
+function resolveAuthPassReason(apiKey, clientIp, origin) {
+    const code = resolveAuthPassCode(apiKey, clientIp, origin);
+    return code ? PASS_REASON_TEXT[code] : null;
 }
 function getHeaderValue(request, headerName) {
     const value = request.headers[headerName.toLowerCase()];
@@ -66277,7 +66392,7 @@ class ExpressServer {
             res.header("Access-Control-Allow-Origin", "*"); // fallback
             res.header("Vary", "Origin"); // Important for Cloudflare caching
             res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-            res.header("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization, x-api-key");
+            res.header("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization, x-api-key, x-owner-key");
             if (req.method === "OPTIONS") {
                 res.sendStatus(204);
                 return;
@@ -67447,8 +67562,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "4a3adddebbbaf3dd1b8c1d450089bdaba6063cba" : 0;
-    const builtAt =  true ? "2026-12-28T17:10:32.049Z" : 0;
+    const sha =  true ? "910b600ca11b65753a6f09ae95d727bdd0c847be" : 0;
+    const builtAt =  true ? "2026-12-28T17:22:07.033Z" : 0;
     return { sha, builtAt };
 }
 
@@ -91958,6 +92073,54 @@ function sendTimeout(res, message = "Request timeout", requestId) {
 
 /***/ },
 
+/***/ "./src/http/auth-audit.ts"
+/*!********************************!*\
+  !*** ./src/http/auth-audit.ts ***!
+  \********************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   AUTH_AUDIT_WINDOW_MS: () => (/* binding */ AUTH_AUDIT_WINDOW_MS),
+/* harmony export */   createAuthAudit: () => (/* binding */ createAuthAudit)
+/* harmony export */ });
+// One log line per (method, private route, reason) per window (default one hour), never one per
+// request. The line names the route template and the reason only: no key, IP, chat ID or query.
+const KNOWN_METHODS = new Set(['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD']);
+const AUTH_AUDIT_WINDOW_MS = 60 * 60 * 1000;
+function createAuthAudit(options) {
+    const now = options.now ?? Date.now;
+    const windowMs = options.windowMs ?? AUTH_AUDIT_WINDOW_MS;
+    const maxKeys = options.maxKeys ?? 2000;
+    const entries = new Map();
+    return {
+        record(method, routeTemplate, reason, badOwnerKey = false) {
+            const verb = KNOWN_METHODS.has((method || '').toUpperCase()) ? method.toUpperCase() : 'OTHER';
+            const why = badOwnerKey ? `${reason} (wrong owner key sent)` : reason;
+            const key = `${verb} ${routeTemplate}|${why}`;
+            const t = now();
+            const entry = entries.get(key);
+            if (entry && t - entry.windowStart < windowMs) {
+                entry.hits += 1;
+                return;
+            }
+            const earlierHits = entry?.hits ?? 0;
+            entries.delete(key);
+            entries.set(key, { windowStart: t, hits: 1 });
+            if (entries.size > maxKeys) {
+                const oldest = entries.keys().next().value;
+                if (oldest !== undefined)
+                    entries.delete(oldest);
+            }
+            options.log(`AUTH private pass | ${verb} ${routeTemplate} | reason=${why} | hits in last window=${earlierHits}`);
+        },
+    };
+}
+
+
+/***/ },
+
 /***/ "./src/http/express-server-access.ts"
 /*!*******************************************!*\
   !*** ./src/http/express-server-access.ts ***!
@@ -92000,19 +92163,65 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   authMiddleware: () => (/* binding */ authMiddleware),
 /* harmony export */   extractRealClientIP: () => (/* reexport safe */ _tg_core_http_request_auth__WEBPACK_IMPORTED_MODULE_4__.extractRealClientIP),
 /* harmony export */   extractRealOrigin: () => (/* reexport safe */ _tg_core_http_request_auth__WEBPACK_IMPORTED_MODULE_4__.extractRealOrigin),
-/* harmony export */   getHeaderValue: () => (/* reexport safe */ _tg_core_http_request_auth__WEBPACK_IMPORTED_MODULE_4__.getHeaderValue)
+/* harmony export */   getHeaderValue: () => (/* reexport safe */ _tg_core_http_request_auth__WEBPACK_IMPORTED_MODULE_4__.getHeaderValue),
+/* harmony export */   setOwnerKeyAuthForTests: () => (/* binding */ setOwnerKeyAuthForTests)
 /* harmony export */ });
 /* harmony import */ var _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/core/utils/TelegramBots.config */ "../../packages/tg-core/src/utils/TelegramBots.config.ts");
 /* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
 /* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
 /* harmony import */ var _health_route_health__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ../../health/route-health */ "./src/health/route-health.ts");
 /* harmony import */ var _tg_core_http_request_auth__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! @tg/core/http/request-auth */ "../../packages/tg-core/src/http/request-auth.ts");
+/* harmony import */ var _tg_core_http_owner_key__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @tg/core/http/owner-key */ "../../packages/tg-core/src/http/owner-key.ts");
+/* harmony import */ var _private_routes__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../private-routes */ "./src/http/private-routes.ts");
+/* harmony import */ var _auth_audit__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ../auth-audit */ "./src/http/auth-audit.ts");
+
+
+
 
 
 
 
 
 const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_2__.Logger("auth.middleware");
+// --------------------
+// Owner key (x-owner-key) + private-route pass log
+// --------------------
+// Step 1 of closing the private routes: the owner key is ACCEPTED next to today's checks and every
+// pass to a private route is logged with its reason. Nothing that passes today is blocked.
+// OWNER_API_KEY comes only from the VM .env file (see @tg/core/http/owner-key); unset = today's behaviour.
+let ownerKeyLoad;
+let authAudit = (0,_auth_audit__WEBPACK_IMPORTED_MODULE_7__.createAuthAudit)({ log: (line) => logger.log(line) });
+function currentOwnerKey() {
+    if (!ownerKeyLoad) {
+        ownerKeyLoad = (0,_tg_core_http_owner_key__WEBPACK_IMPORTED_MODULE_5__.loadOwnerKey)();
+        if (ownerKeyLoad.warning)
+            logger.warn(`AUTH owner key | ${ownerKeyLoad.warning}`);
+        logger.log(`AUTH owner key | ${ownerKeyLoad.key ? 'on (from VM .env)' : 'off'}`);
+    }
+    return ownerKeyLoad.key;
+}
+/** Test hook: set the owner key load result (undefined = read the .env again on next use) and the audit sink. */
+function setOwnerKeyAuthForTests(options) {
+    ownerKeyLoad = options.load;
+    authAudit = options.audit ?? (0,_auth_audit__WEBPACK_IMPORTED_MODULE_7__.createAuthAudit)({ log: (line) => logger.log(line) });
+}
+/** Read the owner key header and remove it so no later middleware or log sees it. */
+function takeOwnerKeyHeader(req) {
+    const value = (0,_tg_core_http_request_auth__WEBPACK_IMPORTED_MODULE_4__.getHeaderValue)(req, _tg_core_http_owner_key__WEBPACK_IMPORTED_MODULE_5__.OWNER_KEY_HEADER);
+    delete req.headers[_tg_core_http_owner_key__WEBPACK_IMPORTED_MODULE_5__.OWNER_KEY_HEADER];
+    return value;
+}
+function auditPrivatePass(req, path, reason, ownerState) {
+    try {
+        const route = (0,_private_routes__WEBPACK_IMPORTED_MODULE_6__.classifyRoute)(path);
+        if (route.visibility !== 'private')
+            return;
+        authAudit.record(req.method, route.template, reason, ownerState === 'invalid');
+    }
+    catch {
+        // Logging must never change who gets in.
+    }
+}
 const IGNORE_PATHS = [
     '/',
     '/health',
@@ -92135,7 +92344,9 @@ function authMiddleware(req, res, next) {
             sanitizeAuthQuery(req, queryApiKey);
             return next(); // Proceed to cors() and respond 204
         }
+        const ownerState = (0,_tg_core_http_owner_key__WEBPACK_IMPORTED_MODULE_5__.ownerKeyState)(takeOwnerKeyHeader(req), currentOwnerKey());
         if (isIgnoredPath(path, url, originalUrl)) {
+            auditPrivatePass(req, path, ownerState === 'valid' ? 'owner-key' : 'open-path', ownerState);
             sanitizeAuthQuery(req, queryApiKey);
             return next();
         }
@@ -92143,9 +92354,11 @@ function authMiddleware(req, res, next) {
             || queryApiKey;
         const clientIp = (0,_tg_core_http_request_auth__WEBPACK_IMPORTED_MODULE_4__.extractRealClientIP)(req);
         const origin = (0,_tg_core_http_request_auth__WEBPACK_IMPORTED_MODULE_4__.extractRealOrigin)(req);
-        const passedReason = (0,_tg_core_http_request_auth__WEBPACK_IMPORTED_MODULE_4__.resolveAuthPassReason)(apiKey, clientIp, origin);
-        if (passedReason) {
-            // logger.log(`req: ${req.originalUrl} :: Access granted — ${passedReason}`);
+        const passedCode = (0,_tg_core_http_request_auth__WEBPACK_IMPORTED_MODULE_4__.resolveAuthPassCode)(apiKey, clientIp, origin);
+        // A valid owner key is new access on top of today's checks; it is also the reported reason when both pass.
+        const passReason = ownerState === 'valid' ? 'owner-key' : passedCode;
+        if (passReason) {
+            auditPrivatePass(req, path, passReason, ownerState);
             sanitizeAuthQuery(req, queryApiKey);
             return next();
         }
@@ -92514,6 +92727,202 @@ const requestTimeoutMiddleware = (timeoutMs = DEFAULT_TIMEOUT_MS) => {
         next();
     };
 };
+
+
+/***/ },
+
+/***/ "./src/http/private-routes.ts"
+/*!************************************!*\
+  !*** ./src/http/private-routes.ts ***!
+  \************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   UNLISTED_ROUTE: () => (/* binding */ UNLISTED_ROUTE),
+/* harmony export */   classifyRoute: () => (/* binding */ classifyRoute),
+/* harmony export */   listRouteEntries: () => (/* binding */ listRouteEntries)
+/* harmony export */ });
+// Which tg-aut routes are PRIVATE: they return chats, dialogs, user data or payment proofs, or act on
+// a user or the account. Used by the auth middleware to log why each private request was let in
+// (step 1 of moving them behind the owner key; nothing is blocked on this list yet).
+//
+// Matching follows Express defaults (case-insensitive, optional trailing slash). A path that matches
+// no entry is treated as private with the label "(unlisted)", so a new route is never silently public.
+// Labels are route templates: a log line built from them never carries a chat ID or a query.
+const PUBLIC = [
+    // Liveness / health probes (CMS, uptime monitors).
+    '/',
+    '/health',
+    '/health/details',
+    '/health/full',
+    '/health/live',
+    '/health/ready',
+    '/health-check',
+    '/getprocessid',
+    '/getpid',
+    '/telegram-health',
+    '/database-health',
+    '/cloudinary-health',
+    '/redis/health',
+    '/checktghealth',
+    '/favicon.ico',
+    // API docs.
+    '/apim',
+    '/apim/*',
+    '/api-docs.json',
+    '/swagger.json',
+    '/api/info',
+    '/api/status',
+    // Public callers that must stay public: vcui call completion, payment-local web chat, external connect.
+    '/executehs/:chatId',
+    '/executehsl/:chatId',
+    '/web-chat/verify-payment',
+    '/web-chat/transcript',
+    '/web-chat/transcript/claim',
+    '/trytoconnect/:num',
+];
+const PRIVATE = [
+    // Chats, dialogs, media.
+    '/chat/:chatId',
+    '/chat/:chatId/search',
+    '/dialogs',
+    '/dialog/:chatId/info',
+    '/media/avatar/:chatId',
+    '/media/:chatId/:messageId',
+    '/getmsgs',
+    '/getlinks',
+    '/diagnostics/live-chat/:chatId',
+    '/diagnostics/runtime/dialogs',
+    // Payment proofs.
+    '/payment-proofs/:proofId/image',
+    '/payment-proofs/:proofId/ocr',
+    // User data.
+    '/diagnostics/userstate',
+    '/diagnostics/runtime/userstate',
+    '/diagnostics/reply-failures',
+    '/diagnostics/runtime/replies',
+    '/replierstate',
+    '/getqueuelengths',
+    '/getuserstats',
+    '/getuserstats2',
+    '/getdemostats',
+    '/getdemostat2',
+    // Acting on a user.
+    '/blockuser/:chatId',
+    '/unblockuser/:chatId',
+    '/deletechat/:chatId',
+    '/sendmessage/:chatId',
+    '/senddmp/:chatId',
+    '/sendvclink/:chatId',
+    '/requestcall/:chatId',
+    '/operatorcall/:chatId',
+    '/markasread/:chatId',
+    '/markasread',
+    '/deletecallrequest/:chatId',
+    '/resetuser/:chatId',
+    '/resetunpaid',
+    '/resetunppl',
+    '/asktopay',
+    '/resptopaid',
+    '/resptopaid2',
+    '/assureppl',
+    '/sendvclinks',
+    '/calltopaid',
+    '/calls/test',
+    '/calls/inhouse',
+    '/calls/inhouse/:mode',
+    // Acting on the account / process (and everything that reads its secrets or memory).
+    '/getme',
+    '/checkhealth',
+    '/privacy/hide',
+    '/joinchannel',
+    '/leavechannel',
+    '/leavechannels',
+    '/cleanupchannels',
+    '/getchannels',
+    '/channelinfo',
+    '/channelsafety/:channelId',
+    '/analysechannelsafety',
+    '/promote',
+    '/replyon',
+    '/replyoff',
+    '/connect',
+    '/disconnect',
+    '/reconnect',
+    '/connecttomongo',
+    '/exit',
+    '/dsudostop',
+    '/refreshenv',
+    '/getenv',
+    '/set-model/:modelName',
+    '/setactiveqr',
+    '/refreshqr',
+    '/refreshupis',
+    '/upiids',
+    '/downloadprofilepic/:index',
+    '/deletefiles',
+    '/getnewfiles',
+    '/ls',
+    '/getip',
+    '/parked/status',
+    '/reactions/stats',
+    '/reactions/restart',
+    '/reactions/clear-restricted',
+    '/redis/reconnect',
+    '/memory-diagnostics',
+    '/memory-diagnostics/log',
+    '/diagnostics/system',
+    '/diagnostics/memory',
+    '/diagnostics/gc',
+    '/diagnostics/heapdump',
+    '/diagnostics/heapdump/:filename',
+    '/diagnostics/entity-cache',
+    '/diagnostics/runtime/overview',
+    '/diagnostics/runtime/promotions',
+    '/diagnostics/runtime/reactions',
+    '/diagnostics/intelligence/summary',
+    '/diagnostics/intelligence/channel/:channelId',
+    '/diagnostics/intelligence/test-error-classification',
+    '/diagnostics/intelligence/recover-blocked',
+    '/details',
+    '/details/services',
+    '/details/configuration',
+    '/details/environment',
+];
+const UNLISTED_ROUTE = '(unlisted)';
+function compile(template, visibility) {
+    const body = template
+        .split('/')
+        .map((segment) => {
+        if (segment === '*')
+            return '.*';
+        if (segment.startsWith(':'))
+            return '[^/]+';
+        return segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    })
+        .join('/');
+    const pattern = template === '/' ? /^\/?$/ : new RegExp(`^${body}/?$`, 'i');
+    return { template, visibility, pattern };
+}
+// Static segments before parameters: '/media/avatar/:chatId' must win over '/media/:chatId/:messageId'.
+const TABLE = [
+    ...PUBLIC.map((t) => compile(t, 'public')),
+    ...PRIVATE.map((t) => compile(t, 'private')),
+];
+function listRouteEntries() {
+    return TABLE.map(({ template, visibility }) => ({ template, visibility }));
+}
+/** The matching route template and its visibility; unmatched paths are private "(unlisted)". */
+function classifyRoute(path) {
+    const clean = (path || '/').split('?')[0];
+    for (const entry of TABLE) {
+        if (entry.pattern.test(clean))
+            return { template: entry.template, visibility: entry.visibility };
+    }
+    return { template: UNLISTED_ROUTE, visibility: 'private' };
+}
 
 
 /***/ },
