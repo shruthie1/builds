@@ -67562,8 +67562,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "910b600ca11b65753a6f09ae95d727bdd0c847be" : 0;
-    const builtAt =  true ? "2026-12-28T17:22:07.033Z" : 0;
+    const sha =  true ? "8dd590123cb76a6b7bb4330001566af3c4bbee79" : 0;
+    const builtAt =  true ? "2026-12-28T19:31:36.848Z" : 0;
     return { sha, builtAt };
 }
 
@@ -92222,6 +92222,9 @@ function auditPrivatePass(req, path, reason, ownerState) {
         // Logging must never change who gets in.
     }
 }
+// /markasread, /joinchannel, /leavechannel, /channelinfo, /getme and /asktopay are NOT here (2026-12-28):
+// they need today's key, IP or Origin. Their only caller is CMS fetchWithTimeout, which sends x-api-key.
+// /exit stays open: a browser with no key still calls it (nginx, 14 days to 2026-12-28).
 const IGNORE_PATHS = [
     '/',
     '/health',
@@ -92230,16 +92233,10 @@ const IGNORE_PATHS = [
     '/executehs',
     '/executehsl',
     '/sendmessage',
-    '/asktopay',
     '/isrecentuser',
     '/deletecallrequest',
     '/refreshmap',
-    '/markasread',
     '/checktghealth',
-    '/joinchannel',
-    '/leavechannel',
-    '/channelinfo',
-    '/getme',
     '/trytoconnect',
     '/chat',
     '/favicon.ico',
