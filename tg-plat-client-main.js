@@ -47572,6 +47572,72 @@ class VisionShadowRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_0
 
 /***/ },
 
+/***/ "../../packages/tg-db/src/collections/web-chat-links.repository.ts"
+/*!*************************************************************************!*\
+  !*** ../../packages/tg-db/src/collections/web-chat-links.repository.ts ***!
+  \*************************************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   WEB_CHAT_LINKS_TTL_INDEX: () => (/* binding */ WEB_CHAT_LINKS_TTL_INDEX),
+/* harmony export */   WEB_CHAT_LINKS_TTL_SECONDS: () => (/* binding */ WEB_CHAT_LINKS_TTL_SECONDS),
+/* harmony export */   WebChatLinksRepository: () => (/* binding */ WebChatLinksRepository)
+/* harmony export */ });
+/* harmony import */ var _base_repository__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../base-repository */ "../../packages/tg-db/src/base-repository.ts");
+
+/**
+ * `webChatLinks` (owner 2026-12-28, transcript link v2.3): one doc per personal website link tg-aut put in a Telegram
+ * message. The link carries only a random 6-character code (`#<code>`); this doc maps sha256(code) to the chat, so the
+ * chat id is never in a URL, a message or a browser. The first web user to claim it is recorded in `by` (sha256 of the web user
+ * id); only that browser may claim it again.
+ *
+ * Lookups by `_id` only. One index: TTL on `at`, 7 days. The grant lives on webChatUsers, so an expired doc never
+ * removes access. Operation names in logs never carry the chat id, the code or its hash.
+ */
+const WEB_CHAT_LINKS_TTL_SECONDS = 7 * 24 * 60 * 60;
+const WEB_CHAT_LINKS_TTL_INDEX = 'at_ttl';
+class WebChatLinksRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_0__.BaseRepository {
+    constructor() {
+        super(...arguments);
+        this.collectionName = 'webChatLinks';
+    }
+    /** Never throws. 'duplicate' when the code's hash is taken (E11000 on _id). */
+    async insert(doc) {
+        try {
+            await this.collection.insertOne({ ...doc });
+            return 'ok';
+        }
+        catch (error) {
+            if (error?.code === 11000)
+                return 'duplicate';
+            this.logger.error(`[${this.collectionName}] insert failed: ${String(error?.name ?? 'error')}`);
+            return 'failed';
+        }
+    }
+    /** The link doc, or null when missing. Throws on a DB failure (the caller answers "invalid"). */
+    async find(id) {
+        return this.guardStrict('find', () => this.collection.findOne({ _id: id }));
+    }
+    /**
+     * Binds the link to `by` when it is unclaimed or already claimed by `by`. True when the doc of this client matched.
+     * Throws on a DB failure.
+     */
+    async bind(id, clientId, by) {
+        return this.guardStrict('bind', async () => {
+            const res = await this.collection.updateOne({ _id: id, clientId, $or: [{ by: { $exists: false } }, { by }] }, { $set: { by } });
+            return res.matchedCount === 1;
+        });
+    }
+    async ensureIndexes() {
+        await this.guardWrite('ensureIndexes(at ttl)', () => this.collection.createIndex({ at: 1 }, { name: WEB_CHAT_LINKS_TTL_INDEX, expireAfterSeconds: WEB_CHAT_LINKS_TTL_SECONDS }));
+    }
+}
+
+
+/***/ },
+
 /***/ "../../packages/tg-db/src/connection.ts"
 /*!**********************************************!*\
   !*** ../../packages/tg-db/src/connection.ts ***!
@@ -47735,22 +47801,22 @@ async function readDatabaseSize(client) {
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   ACCOUNT_HEALTH_COLLECTION: () => (/* reexport safe */ _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_16__.ACCOUNT_HEALTH_COLLECTION),
-/* harmony export */   ACCOUNT_HEALTH_SPAM_STATUSES: () => (/* reexport safe */ _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_16__.ACCOUNT_HEALTH_SPAM_STATUSES),
-/* harmony export */   ACCOUNT_HEALTH_VERSION: () => (/* reexport safe */ _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_16__.ACCOUNT_HEALTH_VERSION),
-/* harmony export */   ACCOUNT_LEASES_GC_INDEX: () => (/* reexport safe */ _collections_account_leases_repository__WEBPACK_IMPORTED_MODULE_11__.ACCOUNT_LEASES_GC_INDEX),
-/* harmony export */   ACCOUNT_ROLE_EVENTS_CLIENT_INDEX: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_15__.ACCOUNT_ROLE_EVENTS_CLIENT_INDEX),
-/* harmony export */   ACCOUNT_ROLE_EVENTS_COLLECTION: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_15__.ACCOUNT_ROLE_EVENTS_COLLECTION),
-/* harmony export */   ACCOUNT_ROLE_EVENTS_MOBILE_INDEX: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_15__.ACCOUNT_ROLE_EVENTS_MOBILE_INDEX),
-/* harmony export */   ACCOUNT_ROLE_EVENTS_OP_INDEX: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_15__.ACCOUNT_ROLE_EVENTS_OP_INDEX),
-/* harmony export */   ACCOUNT_ROLE_EVENTS_SORT: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_15__.ACCOUNT_ROLE_EVENTS_SORT),
-/* harmony export */   ACCOUNT_ROLE_EVENT_DEADLINE_MS: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_15__.ACCOUNT_ROLE_EVENT_DEADLINE_MS),
-/* harmony export */   ACCOUNT_ROLE_EVENT_VERSION: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_15__.ACCOUNT_ROLE_EVENT_VERSION),
-/* harmony export */   ACCOUNT_ROLE_REASON_CODES: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_15__.ACCOUNT_ROLE_REASON_CODES),
+/* harmony export */   ACCOUNT_HEALTH_COLLECTION: () => (/* reexport safe */ _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_17__.ACCOUNT_HEALTH_COLLECTION),
+/* harmony export */   ACCOUNT_HEALTH_SPAM_STATUSES: () => (/* reexport safe */ _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_17__.ACCOUNT_HEALTH_SPAM_STATUSES),
+/* harmony export */   ACCOUNT_HEALTH_VERSION: () => (/* reexport safe */ _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_17__.ACCOUNT_HEALTH_VERSION),
+/* harmony export */   ACCOUNT_LEASES_GC_INDEX: () => (/* reexport safe */ _collections_account_leases_repository__WEBPACK_IMPORTED_MODULE_12__.ACCOUNT_LEASES_GC_INDEX),
+/* harmony export */   ACCOUNT_ROLE_EVENTS_CLIENT_INDEX: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_16__.ACCOUNT_ROLE_EVENTS_CLIENT_INDEX),
+/* harmony export */   ACCOUNT_ROLE_EVENTS_COLLECTION: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_16__.ACCOUNT_ROLE_EVENTS_COLLECTION),
+/* harmony export */   ACCOUNT_ROLE_EVENTS_MOBILE_INDEX: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_16__.ACCOUNT_ROLE_EVENTS_MOBILE_INDEX),
+/* harmony export */   ACCOUNT_ROLE_EVENTS_OP_INDEX: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_16__.ACCOUNT_ROLE_EVENTS_OP_INDEX),
+/* harmony export */   ACCOUNT_ROLE_EVENTS_SORT: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_16__.ACCOUNT_ROLE_EVENTS_SORT),
+/* harmony export */   ACCOUNT_ROLE_EVENT_DEADLINE_MS: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_16__.ACCOUNT_ROLE_EVENT_DEADLINE_MS),
+/* harmony export */   ACCOUNT_ROLE_EVENT_VERSION: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_16__.ACCOUNT_ROLE_EVENT_VERSION),
+/* harmony export */   ACCOUNT_ROLE_REASON_CODES: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_16__.ACCOUNT_ROLE_REASON_CODES),
 /* harmony export */   ACTIVE_CHANNEL_MESSAGE_IDS: () => (/* reexport safe */ _collections_channels_repository__WEBPACK_IMPORTED_MODULE_6__.ACTIVE_CHANNEL_MESSAGE_IDS),
-/* harmony export */   AccountHealthRepository: () => (/* reexport safe */ _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_16__.AccountHealthRepository),
-/* harmony export */   AccountLeasesRepository: () => (/* reexport safe */ _collections_account_leases_repository__WEBPACK_IMPORTED_MODULE_11__.AccountLeasesRepository),
-/* harmony export */   AccountRoleEventsRepository: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_15__.AccountRoleEventsRepository),
+/* harmony export */   AccountHealthRepository: () => (/* reexport safe */ _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_17__.AccountHealthRepository),
+/* harmony export */   AccountLeasesRepository: () => (/* reexport safe */ _collections_account_leases_repository__WEBPACK_IMPORTED_MODULE_12__.AccountLeasesRepository),
+/* harmony export */   AccountRoleEventsRepository: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_16__.AccountRoleEventsRepository),
 /* harmony export */   AdoptedDbConnection: () => (/* reexport safe */ _adopt_connection__WEBPACK_IMPORTED_MODULE_1__.AdoptedDbConnection),
 /* harmony export */   BaseRepository: () => (/* reexport safe */ _base_repository__WEBPACK_IMPORTED_MODULE_2__.BaseRepository),
 /* harmony export */   CREDITED_PAYER_MAX_PAGES: () => (/* reexport safe */ _collections_promote_repository__WEBPACK_IMPORTED_MODULE_7__.CREDITED_PAYER_MAX_PAGES),
@@ -47765,75 +47831,78 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   DISPLAY_NAME_HISTORY: () => (/* reexport safe */ _collections_user_identity_repository__WEBPACK_IMPORTED_MODULE_4__.DISPLAY_NAME_HISTORY),
 /* harmony export */   DailyStatsRepository: () => (/* reexport safe */ _collections_daily_stats_repository__WEBPACK_IMPORTED_MODULE_5__.DailyStatsRepository),
 /* harmony export */   DbConnection: () => (/* reexport safe */ _connection__WEBPACK_IMPORTED_MODULE_0__.DbConnection),
-/* harmony export */   ERROR_ALERT_WINDOW_MS: () => (/* reexport safe */ _repositories__WEBPACK_IMPORTED_MODULE_18__.ERROR_ALERT_WINDOW_MS),
-/* harmony export */   LEASE_OP_MAX_TIME_MS: () => (/* reexport safe */ _collections_account_leases_repository__WEBPACK_IMPORTED_MODULE_11__.LEASE_OP_MAX_TIME_MS),
-/* harmony export */   PARKED_ACCOUNTS_DUE_INDEX: () => (/* reexport safe */ _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_12__.PARKED_ACCOUNTS_DUE_INDEX),
-/* harmony export */   PARKED_ACCOUNTS_GC_INDEX: () => (/* reexport safe */ _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_12__.PARKED_ACCOUNTS_GC_INDEX),
-/* harmony export */   PARKED_ACCOUNTS_MOBILE_STATE_INDEX: () => (/* reexport safe */ _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_12__.PARKED_ACCOUNTS_MOBILE_STATE_INDEX),
-/* harmony export */   PARKED_ACCOUNTS_OPEN_MOBILE_INDEX: () => (/* reexport safe */ _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_12__.PARKED_ACCOUNTS_OPEN_MOBILE_INDEX),
-/* harmony export */   PARKED_CHATS_EPISODE_INDEX: () => (/* reexport safe */ _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_13__.PARKED_CHATS_EPISODE_INDEX),
-/* harmony export */   PARKED_CHATS_GC_INDEX: () => (/* reexport safe */ _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_13__.PARKED_CHATS_GC_INDEX),
-/* harmony export */   PARKED_CHATS_GC_MS: () => (/* reexport safe */ _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_13__.PARKED_CHATS_GC_MS),
-/* harmony export */   PARKED_CHATS_MAX_LOOKUP: () => (/* reexport safe */ _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_13__.PARKED_CHATS_MAX_LOOKUP),
-/* harmony export */   PARKED_CHATS_REACH_INDEX: () => (/* reexport safe */ _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_13__.PARKED_CHATS_REACH_INDEX),
-/* harmony export */   PARKED_EPISODE_GC_MS: () => (/* reexport safe */ _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_12__.PARKED_EPISODE_GC_MS),
+/* harmony export */   ERROR_ALERT_WINDOW_MS: () => (/* reexport safe */ _repositories__WEBPACK_IMPORTED_MODULE_19__.ERROR_ALERT_WINDOW_MS),
+/* harmony export */   LEASE_OP_MAX_TIME_MS: () => (/* reexport safe */ _collections_account_leases_repository__WEBPACK_IMPORTED_MODULE_12__.LEASE_OP_MAX_TIME_MS),
+/* harmony export */   PARKED_ACCOUNTS_DUE_INDEX: () => (/* reexport safe */ _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_13__.PARKED_ACCOUNTS_DUE_INDEX),
+/* harmony export */   PARKED_ACCOUNTS_GC_INDEX: () => (/* reexport safe */ _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_13__.PARKED_ACCOUNTS_GC_INDEX),
+/* harmony export */   PARKED_ACCOUNTS_MOBILE_STATE_INDEX: () => (/* reexport safe */ _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_13__.PARKED_ACCOUNTS_MOBILE_STATE_INDEX),
+/* harmony export */   PARKED_ACCOUNTS_OPEN_MOBILE_INDEX: () => (/* reexport safe */ _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_13__.PARKED_ACCOUNTS_OPEN_MOBILE_INDEX),
+/* harmony export */   PARKED_CHATS_EPISODE_INDEX: () => (/* reexport safe */ _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_14__.PARKED_CHATS_EPISODE_INDEX),
+/* harmony export */   PARKED_CHATS_GC_INDEX: () => (/* reexport safe */ _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_14__.PARKED_CHATS_GC_INDEX),
+/* harmony export */   PARKED_CHATS_GC_MS: () => (/* reexport safe */ _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_14__.PARKED_CHATS_GC_MS),
+/* harmony export */   PARKED_CHATS_MAX_LOOKUP: () => (/* reexport safe */ _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_14__.PARKED_CHATS_MAX_LOOKUP),
+/* harmony export */   PARKED_CHATS_REACH_INDEX: () => (/* reexport safe */ _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_14__.PARKED_CHATS_REACH_INDEX),
+/* harmony export */   PARKED_EPISODE_GC_MS: () => (/* reexport safe */ _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_13__.PARKED_EPISODE_GC_MS),
 /* harmony export */   PAYER_FILTER: () => (/* reexport safe */ _collections_user_data_repository__WEBPACK_IMPORTED_MODULE_3__.PAYER_FILTER),
 /* harmony export */   PERSONA_ASSIGNMENT_PROJECTION: () => (/* reexport safe */ _collections_promote_repository__WEBPACK_IMPORTED_MODULE_7__.PERSONA_ASSIGNMENT_PROJECTION),
 /* harmony export */   PROMOTE_HARSH_REST_MS: () => (/* reexport safe */ _collections_promote_repository__WEBPACK_IMPORTED_MODULE_7__.PROMOTE_HARSH_REST_MS),
 /* harmony export */   PROMOTE_RUNTIME_MIN_AGE_DAYS: () => (/* reexport safe */ _collections_promote_repository__WEBPACK_IMPORTED_MODULE_7__.PROMOTE_RUNTIME_MIN_AGE_DAYS),
-/* harmony export */   ParkedAccountsRepository: () => (/* reexport safe */ _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_12__.ParkedAccountsRepository),
-/* harmony export */   ParkedChatsRepository: () => (/* reexport safe */ _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_13__.ParkedChatsRepository),
-/* harmony export */   ParkedControlRepository: () => (/* reexport safe */ _collections_parked_control_repository__WEBPACK_IMPORTED_MODULE_14__.ParkedControlRepository),
+/* harmony export */   ParkedAccountsRepository: () => (/* reexport safe */ _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_13__.ParkedAccountsRepository),
+/* harmony export */   ParkedChatsRepository: () => (/* reexport safe */ _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_14__.ParkedChatsRepository),
+/* harmony export */   ParkedControlRepository: () => (/* reexport safe */ _collections_parked_control_repository__WEBPACK_IMPORTED_MODULE_15__.ParkedControlRepository),
 /* harmony export */   PromoteRepository: () => (/* reexport safe */ _collections_promote_repository__WEBPACK_IMPORTED_MODULE_7__.PromoteRepository),
 /* harmony export */   REPLY_FAILURES_CLIENT_INDEX: () => (/* reexport safe */ _collections_reply_failures_repository__WEBPACK_IMPORTED_MODULE_10__.REPLY_FAILURES_CLIENT_INDEX),
 /* harmony export */   REPLY_FAILURES_TTL_INDEX: () => (/* reexport safe */ _collections_reply_failures_repository__WEBPACK_IMPORTED_MODULE_10__.REPLY_FAILURES_TTL_INDEX),
 /* harmony export */   REPLY_FAILURES_TTL_SECONDS: () => (/* reexport safe */ _collections_reply_failures_repository__WEBPACK_IMPORTED_MODULE_10__.REPLY_FAILURES_TTL_SECONDS),
 /* harmony export */   ReplyFailuresRepository: () => (/* reexport safe */ _collections_reply_failures_repository__WEBPACK_IMPORTED_MODULE_10__.ReplyFailuresRepository),
-/* harmony export */   RepositoryContainer: () => (/* reexport safe */ _repositories__WEBPACK_IMPORTED_MODULE_18__.RepositoryContainer),
+/* harmony export */   RepositoryContainer: () => (/* reexport safe */ _repositories__WEBPACK_IMPORTED_MODULE_19__.RepositoryContainer),
 /* harmony export */   SELECTION_READ_DEADLINE_MS: () => (/* reexport safe */ _collections_promote_repository__WEBPACK_IMPORTED_MODULE_7__.SELECTION_READ_DEADLINE_MS),
-/* harmony export */   SPAM_NOTICE_KEEP: () => (/* reexport safe */ _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_16__.SPAM_NOTICE_KEEP),
+/* harmony export */   SPAM_NOTICE_KEEP: () => (/* reexport safe */ _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_17__.SPAM_NOTICE_KEEP),
 /* harmony export */   StatsRepository: () => (/* reexport safe */ _collections_stats_repository__WEBPACK_IMPORTED_MODULE_9__.StatsRepository),
 /* harmony export */   USER_DATA_DEFAULTS: () => (/* reexport safe */ _collections_user_data_repository__WEBPACK_IMPORTED_MODULE_3__.USER_DATA_DEFAULTS),
 /* harmony export */   USER_DATA_RESET_FIELDS: () => (/* reexport safe */ _collections_user_data_repository__WEBPACK_IMPORTED_MODULE_3__.USER_DATA_RESET_FIELDS),
 /* harmony export */   USER_DATA_RESET_KEEPS: () => (/* reexport safe */ _collections_user_data_repository__WEBPACK_IMPORTED_MODULE_3__.USER_DATA_RESET_KEEPS),
 /* harmony export */   UserDataRepository: () => (/* reexport safe */ _collections_user_data_repository__WEBPACK_IMPORTED_MODULE_3__.UserDataRepository),
 /* harmony export */   UserIdentityRepository: () => (/* reexport safe */ _collections_user_identity_repository__WEBPACK_IMPORTED_MODULE_4__.UserIdentityRepository),
+/* harmony export */   WEB_CHAT_LINKS_TTL_INDEX: () => (/* reexport safe */ _collections_web_chat_links_repository__WEBPACK_IMPORTED_MODULE_11__.WEB_CHAT_LINKS_TTL_INDEX),
+/* harmony export */   WEB_CHAT_LINKS_TTL_SECONDS: () => (/* reexport safe */ _collections_web_chat_links_repository__WEBPACK_IMPORTED_MODULE_11__.WEB_CHAT_LINKS_TTL_SECONDS),
+/* harmony export */   WebChatLinksRepository: () => (/* reexport safe */ _collections_web_chat_links_repository__WEBPACK_IMPORTED_MODULE_11__.WebChatLinksRepository),
 /* harmony export */   activeChannelSetOnInsert: () => (/* reexport safe */ _collections_channels_repository__WEBPACK_IMPORTED_MODULE_6__.activeChannelSetOnInsert),
 /* harmony export */   adoptMongoClient: () => (/* reexport safe */ _adopt_connection__WEBPACK_IMPORTED_MODULE_1__.adoptMongoClient),
 /* harmony export */   availableMsgsUpdateExpression: () => (/* reexport safe */ _collections_channels_repository__WEBPACK_IMPORTED_MODULE_6__.availableMsgsUpdateExpression),
-/* harmony export */   buildAccountHealthWrite: () => (/* reexport safe */ _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_16__.buildAccountHealthWrite),
-/* harmony export */   buildAccountRoleEvent: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_15__.buildAccountRoleEvent),
+/* harmony export */   buildAccountHealthWrite: () => (/* reexport safe */ _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_17__.buildAccountHealthWrite),
+/* harmony export */   buildAccountRoleEvent: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_16__.buildAccountRoleEvent),
 /* harmony export */   buildLiveChannelUpsert: () => (/* reexport safe */ _collections_channels_repository__WEBPACK_IMPORTED_MODULE_6__.buildLiveChannelUpsert),
-/* harmony export */   buildSpamNoticePush: () => (/* reexport safe */ _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_16__.buildSpamNoticePush),
+/* harmony export */   buildSpamNoticePush: () => (/* reexport safe */ _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_17__.buildSpamNoticePush),
 /* harmony export */   canonicalPromoteMobile: () => (/* reexport safe */ _collections_promote_repository__WEBPACK_IMPORTED_MODULE_7__.canonicalPromoteMobile),
-/* harmony export */   classifyRoleEventReason: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_15__.classifyRoleEventReason),
+/* harmony export */   classifyRoleEventReason: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_16__.classifyRoleEventReason),
 /* harmony export */   createChannelsStore: () => (/* reexport safe */ _collections_channels_repository__WEBPACK_IMPORTED_MODULE_6__.createChannelsStore),
-/* harmony export */   createRepositories: () => (/* reexport safe */ _repositories__WEBPACK_IMPORTED_MODULE_18__.createRepositories),
+/* harmony export */   createRepositories: () => (/* reexport safe */ _repositories__WEBPACK_IMPORTED_MODULE_19__.createRepositories),
 /* harmony export */   describeError: () => (/* reexport safe */ _connection__WEBPACK_IMPORTED_MODULE_0__.describeError),
 /* harmony export */   emptyPromoteAvailability: () => (/* reexport safe */ _collections_promote_repository__WEBPACK_IMPORTED_MODULE_7__.emptyPromoteAvailability),
-/* harmony export */   ensureAllIndexes: () => (/* reexport safe */ _repositories__WEBPACK_IMPORTED_MODULE_18__.ensureAllIndexes),
-/* harmony export */   gcAtFor: () => (/* reexport safe */ _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_12__.gcAtFor),
+/* harmony export */   ensureAllIndexes: () => (/* reexport safe */ _repositories__WEBPACK_IMPORTED_MODULE_19__.ensureAllIndexes),
+/* harmony export */   gcAtFor: () => (/* reexport safe */ _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_13__.gcAtFor),
 /* harmony export */   getPromoteRuntimeEligibilityFilter: () => (/* reexport safe */ _collections_promote_repository__WEBPACK_IMPORTED_MODULE_7__.getPromoteRuntimeEligibilityFilter),
-/* harmony export */   isDuplicateKeyError: () => (/* reexport safe */ _collections_account_leases_repository__WEBPACK_IMPORTED_MODULE_11__.isDuplicateKeyError),
+/* harmony export */   isDuplicateKeyError: () => (/* reexport safe */ _collections_account_leases_repository__WEBPACK_IMPORTED_MODULE_12__.isDuplicateKeyError),
 /* harmony export */   isPayerRow: () => (/* reexport safe */ _collections_user_data_repository__WEBPACK_IMPORTED_MODULE_3__.isPayerRow),
-/* harmony export */   leaseId: () => (/* reexport safe */ _collections_account_leases_repository__WEBPACK_IMPORTED_MODULE_11__.leaseId),
-/* harmony export */   mobileLookupForms: () => (/* reexport safe */ _collections_account_leases_repository__WEBPACK_IMPORTED_MODULE_11__.mobileLookupForms),
-/* harmony export */   newerOpenFilter: () => (/* reexport safe */ _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_12__.newerOpenFilter),
+/* harmony export */   leaseId: () => (/* reexport safe */ _collections_account_leases_repository__WEBPACK_IMPORTED_MODULE_12__.leaseId),
+/* harmony export */   mobileLookupForms: () => (/* reexport safe */ _collections_account_leases_repository__WEBPACK_IMPORTED_MODULE_12__.mobileLookupForms),
+/* harmony export */   newerOpenFilter: () => (/* reexport safe */ _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_13__.newerOpenFilter),
 /* harmony export */   normalizeActiveChannelWrite: () => (/* reexport safe */ _collections_channels_repository__WEBPACK_IMPORTED_MODULE_6__.normalizeActiveChannelWrite),
 /* harmony export */   normalizeChannelKey: () => (/* reexport safe */ _collections_channels_repository__WEBPACK_IMPORTED_MODULE_6__.normalizeChannelKey),
-/* harmony export */   normalizeRoleEventMobile: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_15__.normalizeRoleEventMobile),
-/* harmony export */   parkedChatId: () => (/* reexport safe */ _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_13__.parkedChatId),
+/* harmony export */   normalizeRoleEventMobile: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_16__.normalizeRoleEventMobile),
+/* harmony export */   parkedChatId: () => (/* reexport safe */ _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_14__.parkedChatId),
 /* harmony export */   personaAssignmentFilter: () => (/* reexport safe */ _collections_promote_repository__WEBPACK_IMPORTED_MODULE_7__.personaAssignmentFilter),
 /* harmony export */   promoHealthPauseFilter: () => (/* reexport safe */ _collections_promote_repository__WEBPACK_IMPORTED_MODULE_7__.promoHealthPauseFilter),
 /* harmony export */   promoteSpamSkipReason: () => (/* reexport safe */ _collections_promote_repository__WEBPACK_IMPORTED_MODULE_7__.promoteSpamSkipReason),
-/* harmony export */   readDatabaseSize: () => (/* reexport safe */ _database_info__WEBPACK_IMPORTED_MODULE_17__.readDatabaseSize),
+/* harmony export */   readDatabaseSize: () => (/* reexport safe */ _database_info__WEBPACK_IMPORTED_MODULE_18__.readDatabaseSize),
 /* harmony export */   recordDailyAnalytics: () => (/* reexport safe */ _collections_daily_stats_repository__WEBPACK_IMPORTED_MODULE_5__.recordDailyAnalytics),
 /* harmony export */   sanitizeAvailableMsgs: () => (/* reexport safe */ _collections_channels_repository__WEBPACK_IMPORTED_MODULE_6__.sanitizeAvailableMsgs),
-/* harmony export */   stopPipeline: () => (/* reexport safe */ _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_12__.stopPipeline),
-/* harmony export */   supersedeFilter: () => (/* reexport safe */ _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_12__.supersedeFilter),
-/* harmony export */   unparkedReasonCode: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_15__.unparkedReasonCode),
+/* harmony export */   stopPipeline: () => (/* reexport safe */ _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_13__.stopPipeline),
+/* harmony export */   supersedeFilter: () => (/* reexport safe */ _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_13__.supersedeFilter),
+/* harmony export */   unparkedReasonCode: () => (/* reexport safe */ _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_16__.unparkedReasonCode),
 /* harmony export */   usableChannelId: () => (/* reexport safe */ _collections_channels_repository__WEBPACK_IMPORTED_MODULE_6__.usableChannelId),
-/* harmony export */   withErrorReporter: () => (/* reexport safe */ _repositories__WEBPACK_IMPORTED_MODULE_18__.withErrorReporter)
+/* harmony export */   withErrorReporter: () => (/* reexport safe */ _repositories__WEBPACK_IMPORTED_MODULE_19__.withErrorReporter)
 /* harmony export */ });
 /* harmony import */ var _connection__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ./connection */ "../../packages/tg-db/src/connection.ts");
 /* harmony import */ var _adopt_connection__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ./adopt-connection */ "../../packages/tg-db/src/adopt-connection.ts");
@@ -47846,14 +47915,15 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _collections_clients_repository__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ./collections/clients.repository */ "../../packages/tg-db/src/collections/clients.repository.ts");
 /* harmony import */ var _collections_stats_repository__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ./collections/stats.repository */ "../../packages/tg-db/src/collections/stats.repository.ts");
 /* harmony import */ var _collections_reply_failures_repository__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ./collections/reply-failures.repository */ "../../packages/tg-db/src/collections/reply-failures.repository.ts");
-/* harmony import */ var _collections_account_leases_repository__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ./collections/account-leases.repository */ "../../packages/tg-db/src/collections/account-leases.repository.ts");
-/* harmony import */ var _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ./collections/parked-accounts.repository */ "../../packages/tg-db/src/collections/parked-accounts.repository.ts");
-/* harmony import */ var _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ./collections/parked-chats.repository */ "../../packages/tg-db/src/collections/parked-chats.repository.ts");
-/* harmony import */ var _collections_parked_control_repository__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ./collections/parked-control.repository */ "../../packages/tg-db/src/collections/parked-control.repository.ts");
-/* harmony import */ var _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ./collections/account-role-events.repository */ "../../packages/tg-db/src/collections/account-role-events.repository.ts");
-/* harmony import */ var _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ./collections/account-health.repository */ "../../packages/tg-db/src/collections/account-health.repository.ts");
-/* harmony import */ var _database_info__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ./database-info */ "../../packages/tg-db/src/database-info.ts");
-/* harmony import */ var _repositories__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ./repositories */ "../../packages/tg-db/src/repositories.ts");
+/* harmony import */ var _collections_web_chat_links_repository__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ./collections/web-chat-links.repository */ "../../packages/tg-db/src/collections/web-chat-links.repository.ts");
+/* harmony import */ var _collections_account_leases_repository__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ./collections/account-leases.repository */ "../../packages/tg-db/src/collections/account-leases.repository.ts");
+/* harmony import */ var _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ./collections/parked-accounts.repository */ "../../packages/tg-db/src/collections/parked-accounts.repository.ts");
+/* harmony import */ var _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ./collections/parked-chats.repository */ "../../packages/tg-db/src/collections/parked-chats.repository.ts");
+/* harmony import */ var _collections_parked_control_repository__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ./collections/parked-control.repository */ "../../packages/tg-db/src/collections/parked-control.repository.ts");
+/* harmony import */ var _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ./collections/account-role-events.repository */ "../../packages/tg-db/src/collections/account-role-events.repository.ts");
+/* harmony import */ var _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ./collections/account-health.repository */ "../../packages/tg-db/src/collections/account-health.repository.ts");
+/* harmony import */ var _database_info__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ./database-info */ "../../packages/tg-db/src/database-info.ts");
+/* harmony import */ var _repositories__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ./repositories */ "../../packages/tg-db/src/repositories.ts");
 /**
  * @tg/db — the shared MongoDB layer.
  *
@@ -47879,6 +47949,7 @@ __webpack_require__.r(__webpack_exports__);
  *   events                                            -> OWNED BY @tg/events (EventStore),
  *                                                        deliberately NOT here — see repositories.ts
  */
+
 
 
 
@@ -47933,12 +48004,14 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _collections_payment_proofs_repository__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ./collections/payment-proofs.repository */ "../../packages/tg-db/src/collections/payment-proofs.repository.ts");
 /* harmony import */ var _collections_vision_shadow_repository__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ./collections/vision-shadow.repository */ "../../packages/tg-db/src/collections/vision-shadow.repository.ts");
 /* harmony import */ var _collections_reply_failures_repository__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ./collections/reply-failures.repository */ "../../packages/tg-db/src/collections/reply-failures.repository.ts");
-/* harmony import */ var _collections_account_leases_repository__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ./collections/account-leases.repository */ "../../packages/tg-db/src/collections/account-leases.repository.ts");
-/* harmony import */ var _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ./collections/parked-accounts.repository */ "../../packages/tg-db/src/collections/parked-accounts.repository.ts");
-/* harmony import */ var _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ./collections/parked-chats.repository */ "../../packages/tg-db/src/collections/parked-chats.repository.ts");
-/* harmony import */ var _collections_parked_control_repository__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ./collections/parked-control.repository */ "../../packages/tg-db/src/collections/parked-control.repository.ts");
-/* harmony import */ var _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ./collections/account-role-events.repository */ "../../packages/tg-db/src/collections/account-role-events.repository.ts");
-/* harmony import */ var _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ./collections/account-health.repository */ "../../packages/tg-db/src/collections/account-health.repository.ts");
+/* harmony import */ var _collections_web_chat_links_repository__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ./collections/web-chat-links.repository */ "../../packages/tg-db/src/collections/web-chat-links.repository.ts");
+/* harmony import */ var _collections_account_leases_repository__WEBPACK_IMPORTED_MODULE_12__ = __webpack_require__(/*! ./collections/account-leases.repository */ "../../packages/tg-db/src/collections/account-leases.repository.ts");
+/* harmony import */ var _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_13__ = __webpack_require__(/*! ./collections/parked-accounts.repository */ "../../packages/tg-db/src/collections/parked-accounts.repository.ts");
+/* harmony import */ var _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ./collections/parked-chats.repository */ "../../packages/tg-db/src/collections/parked-chats.repository.ts");
+/* harmony import */ var _collections_parked_control_repository__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ./collections/parked-control.repository */ "../../packages/tg-db/src/collections/parked-control.repository.ts");
+/* harmony import */ var _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ./collections/account-role-events.repository */ "../../packages/tg-db/src/collections/account-role-events.repository.ts");
+/* harmony import */ var _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ./collections/account-health.repository */ "../../packages/tg-db/src/collections/account-health.repository.ts");
+
 
 
 
@@ -47982,12 +48055,13 @@ function createRepositories(connection, logger) {
         paymentProofs: new _collections_payment_proofs_repository__WEBPACK_IMPORTED_MODULE_8__.PaymentProofsRepository(connection, logger),
         visionShadow: new _collections_vision_shadow_repository__WEBPACK_IMPORTED_MODULE_9__.VisionShadowRepository(connection, logger),
         replyFailures: new _collections_reply_failures_repository__WEBPACK_IMPORTED_MODULE_10__.ReplyFailuresRepository(connection, logger),
-        accountLeases: new _collections_account_leases_repository__WEBPACK_IMPORTED_MODULE_11__.AccountLeasesRepository(connection, logger),
-        parkedAccounts: new _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_12__.ParkedAccountsRepository(connection, logger),
-        parkedChats: new _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_13__.ParkedChatsRepository(connection, logger),
-        parkedControl: new _collections_parked_control_repository__WEBPACK_IMPORTED_MODULE_14__.ParkedControlRepository(connection, logger),
-        accountRoleEvents: new _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_15__.AccountRoleEventsRepository(connection, logger),
-        accountHealth: new _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_16__.AccountHealthRepository(connection, logger),
+        webChatLinks: new _collections_web_chat_links_repository__WEBPACK_IMPORTED_MODULE_11__.WebChatLinksRepository(connection, logger),
+        accountLeases: new _collections_account_leases_repository__WEBPACK_IMPORTED_MODULE_12__.AccountLeasesRepository(connection, logger),
+        parkedAccounts: new _collections_parked_accounts_repository__WEBPACK_IMPORTED_MODULE_13__.ParkedAccountsRepository(connection, logger),
+        parkedChats: new _collections_parked_chats_repository__WEBPACK_IMPORTED_MODULE_14__.ParkedChatsRepository(connection, logger),
+        parkedControl: new _collections_parked_control_repository__WEBPACK_IMPORTED_MODULE_15__.ParkedControlRepository(connection, logger),
+        accountRoleEvents: new _collections_account_role_events_repository__WEBPACK_IMPORTED_MODULE_16__.AccountRoleEventsRepository(connection, logger),
+        accountHealth: new _collections_account_health_repository__WEBPACK_IMPORTED_MODULE_17__.AccountHealthRepository(connection, logger),
     };
 }
 /**
@@ -48018,6 +48092,8 @@ async function ensureAllIndexes(repositories, logger) {
         ['paymentProofs', repositories.paymentProofs],
         ['visionShadow', repositories.visionShadow],
         ['replyFailures', repositories.replyFailures],
+        // Transcript link v2.3: the 7-day TTL on `at` (creates the collection on first boot).
+        ['webChatLinks', repositories.webChatLinks],
         // P2 of the parked responder: the gcAt TTL index (creates the collection on first boot).
         ['accountLeases', repositories.accountLeases],
         // P3: the partial unique open-episode index (I5), the due index and the gcAt TTLs.
@@ -67371,8 +67447,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "9d856ec5db978a3e0a6059f04719b53452144cd2" : 0;
-    const builtAt =  true ? "2026-12-28T16:49:15.064Z" : 0;
+    const sha =  true ? "4a3adddebbbaf3dd1b8c1d450089bdaba6063cba" : 0;
+    const builtAt =  true ? "2026-12-28T17:10:32.049Z" : 0;
     return { sha, builtAt };
 }
 
@@ -79742,6 +79818,8 @@ const CODE_ALPHABET = "bcdfghjklmnpqrstvwxz";
 const TOKEN_RE = /\bweb-([bcdfghjklmnpqrstvwxz]{8})\b/i;
 /** Every token with the spaces around it, for removal. */
 const TOKEN_STRIP_RE = /[ \t]*\bweb-[bcdfghjklmnpqrstvwxz]{8}\b[ \t]*/gi;
+/** What is left of a token the user cut short ("Hi web-bcdb", "Hi web-"), only at the end: removed, links nothing. */
+const CUT_TOKEN_RE = /[ \t]*\bweb-[bcdfghjklmnpqrstvwxz]{0,7}\s*$/i;
 /** Upper bound for the whole link (scan + write); it never holds up a reply, this only bounds the work. */
 const LINK_TIMEOUT_MS = 5000;
 /** The web user's code for this client. `clientId` is trimmed + lowercased; `webUserId` is the stored value as is. */
@@ -79763,7 +79841,7 @@ function textIsGetterOnly(msg) {
 }
 /**
  * Takes the web link token out of the message and returns its code (lowercase), or null when the text has none (no
- * change, no DB read). Rewrites the raw `message` (no entities) and the text every `text` reader gets. GramJS patches
+ * DB read; no change either, unless a cut-off token ends the text: that is removed too). Rewrites the raw `message` (no entities) and the text every `text` reader gets. GramJS patches
  * Api.Message with the `text` getter only (tl/patched/index.js drops the setter), and that getter returns its cached
  * `_text` once set, so the cache is written there; a plain object (tests, mocks) gets `text` itself. Entities are
  * dropped only on a message that carried a token.
@@ -79773,10 +79851,10 @@ function takeWebLinkCode(msg) {
     if (!msg || !text)
         return null;
     const match = TOKEN_RE.exec(text);
-    if (!match)
+    if (!match && !CUT_TOKEN_RE.test(text))
         return null;
     // The token alone (the user deleted "Hi") is still an opener: an empty text would get no reply. A caption may be empty.
-    const stripped = text.replace(TOKEN_STRIP_RE, " ").trim() || (msg.media ? "" : "Hi");
+    const stripped = text.replace(TOKEN_STRIP_RE, " ").replace(CUT_TOKEN_RE, "").trim() || (msg.media ? "" : "Hi");
     if (typeof msg.message === "string") {
         msg.message = stripped;
         msg.entities = [];
@@ -79785,7 +79863,7 @@ function takeWebLinkCode(msg) {
         msg._text = stripped;
     else
         msg.text = stripped;
-    return match[1].toLowerCase();
+    return match ? match[1].toLowerCase() : null;
 }
 function defaultDeps() {
     return { getDb: () => (0,_data_db__WEBPACK_IMPORTED_MODULE_2__.getDb)(), now: () => Date.now(), timeoutMs: LINK_TIMEOUT_MS };
@@ -87756,7 +87834,9 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _user_data_crud__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ./user-data-crud */ "./src/data/user-data-crud.ts");
 /* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
 /* harmony import */ var _outbound_reply_failures__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ../outbound/reply-failures */ "./src/outbound/reply-failures.ts");
-/* harmony import */ var _tg_core_utils_user_scope__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! @tg/core/utils/user-scope */ "../../packages/tg-core/src/utils/user-scope.ts");
+/* harmony import */ var _outbound_site_link__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ../outbound/site-link */ "./src/outbound/site-link.ts");
+/* harmony import */ var _tg_core_utils_user_scope__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @tg/core/utils/user-scope */ "../../packages/tg-core/src/utils/user-scope.ts");
+
 
 
 
@@ -87780,7 +87860,7 @@ const channelsStore = (0,_tg_db__WEBPACK_IMPORTED_MODULE_0__.createChannelsStore
 /** The only userData fields a reply-failure row uses (its payer stage); see outbound/reply-failures.ts userStageOf. */
 const REPLY_FAILURE_USER_PROJECTION = { _id: 0, payAmount: 1, lifetimePaid: 1, highestPayAmount: 1 };
 /** Same owned-then-persona row as UserDataDtoCrud.read, but only the stage fields (cost audit 2026-10-28). */
-async function readReplyFailureUser(chatId, repositories = getRepositories(), identity = (0,_tg_core_utils_user_scope__WEBPACK_IMPORTED_MODULE_4__.currentScopeIdentity)()) {
+async function readReplyFailureUser(chatId, repositories = getRepositories(), identity = (0,_tg_core_utils_user_scope__WEBPACK_IMPORTED_MODULE_5__.currentScopeIdentity)()) {
     if (!repositories)
         return null;
     return (await repositories.userData.findForClient(chatId, identity, { projection: REPLY_FAILURE_USER_PROJECTION }));
@@ -87790,6 +87870,8 @@ async function readReplyFailureUser(chatId, repositories = getRepositories(), id
     getStore: () => getRepositories()?.replyFailures ?? null,
     readUser: (chatId) => readReplyFailureUser(chatId),
 });
+// The personal website link store (outbound/site-link.ts).
+(0,_outbound_site_link__WEBPACK_IMPORTED_MODULE_4__.registerSiteLinkStore)(() => getRepositories()?.webChatLinks ?? null);
 
 
 /***/ },
@@ -93826,6 +93908,358 @@ function getRequiredCheck(snapshot, component) {
 
 /***/ },
 
+/***/ "./src/http/routes/web-chat-transcript.ts"
+/*!************************************************!*\
+  !*** ./src/http/routes/web-chat-transcript.ts ***!
+  \************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   CLAIM_FAILS_PER_IP: () => (/* binding */ CLAIM_FAILS_PER_IP),
+/* harmony export */   CLAIM_FAILS_PER_PROCESS: () => (/* binding */ CLAIM_FAILS_PER_PROCESS),
+/* harmony export */   CLAIM_IPS_MAX: () => (/* binding */ CLAIM_IPS_MAX),
+/* harmony export */   CLAIM_WINDOW_MS: () => (/* binding */ CLAIM_WINDOW_MS),
+/* harmony export */   ClaimLimiter: () => (/* binding */ ClaimLimiter),
+/* harmony export */   TRANSCRIPT_CACHE_MAX: () => (/* binding */ TRANSCRIPT_CACHE_MAX),
+/* harmony export */   TRANSCRIPT_CACHE_MS: () => (/* binding */ TRANSCRIPT_CACHE_MS),
+/* harmony export */   TRANSCRIPT_LIMIT: () => (/* binding */ TRANSCRIPT_LIMIT),
+/* harmony export */   TranscriptCache: () => (/* binding */ TranscriptCache),
+/* harmony export */   createClaimHandler: () => (/* binding */ createClaimHandler),
+/* harmony export */   createTranscriptHandler: () => (/* binding */ createTranscriptHandler),
+/* harmony export */   toTranscript: () => (/* binding */ toTranscript)
+/* harmony export */ });
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _data_db__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../../data/db */ "./src/data/db.ts");
+/* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../../data/user-data-crud */ "./src/data/user-data-crud.ts");
+/* harmony import */ var _telegram_chat_history__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ../../telegram/chat-history */ "./src/telegram/chat-history.ts");
+/* harmony import */ var _outbound_flood_error__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ../../outbound/flood-error */ "./src/outbound/flood-error.ts");
+/* harmony import */ var _outbound_flood_gate__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ../../outbound/flood-gate */ "./src/outbound/flood-gate.ts");
+/* harmony import */ var _outbound_site_link__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../../outbound/site-link */ "./src/outbound/site-link.ts");
+/* harmony import */ var _tg_core_http_request_auth__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! @tg/core/http/request-auth */ "../../packages/tg-core/src/http/request-auth.ts");
+/**
+ * POST /web-chat/transcript (owner 2026-12-28): the Telegram chat of a web chat visitor, read-only, for the web chat.
+ *
+ * Access needs a grant the server recorded on the visitor's webChatUsers row (transcriptGrantedAt + telegramChatId);
+ * the browser never sends a chat id. The `web-<code>` button link alone grants nothing (web-chat-link.ts).
+ * Refused: another client, no grant, a blocked row, a fake-payment mark on the Telegram chat.
+ *
+ * Telegram cost guard (sessions are non-renewable): at most one messages.getHistory per call, includeMedia false
+ * (no downloads), a 60 s per-chat cache (failures too), concurrent calls for one chat share one request, a bounded
+ * cache, and no request while the account's FLOOD_WAIT pause is active. A FLOOD_WAIT met here pauses the account.
+ *
+ * Logs never carry the web user id, the chat id or a link code.
+ */
+
+
+
+
+
+
+
+// From the shared helper, not http/middlewares/auth.middleware: that module pulls health/route-health and, through it,
+// the Telegram entry module (an import cycle at load).
+
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_0__.Logger("tg-aut:web-chat-transcript");
+const TRANSCRIPT_LIMIT = 50;
+const TRANSCRIPT_CACHE_MS = 60000;
+const TRANSCRIPT_CACHE_MAX = 500;
+/** The empty-outgoing placeholder of chat-history.ts: not a message the user wrote or read. */
+const EMPTY_OUT_PLACEHOLDER = "[outgoing action/message without text]";
+const WEB_CODE_STRIP_RE = /[ \t]*\bweb-[bcdfghjklmnpqrstvwxz]{8}\b[ \t]*/gi;
+/** The personal link code after the site URL (outbound/site-link.ts): left out of the transcript text. */
+function stripLinkCodes(text) {
+    const site = String(process.env.link ?? "").trim().replace(/^https?:\/\//i, "");
+    if (!site || !text.toLowerCase().includes(site.toLowerCase()))
+        return text;
+    const re = new RegExp(`(${site.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/?)#[A-Za-z0-9]{6}(?![A-Za-z0-9])`, "gi");
+    return text.replace(re, "$1");
+}
+function defaultDeps() {
+    return {
+        getDb: () => (0,_data_db__WEBPACK_IMPORTED_MODULE_1__.getDb)(),
+        ownClientId: () => (process.env.clientId ?? "").trim().toLowerCase(),
+        fakeMark: (chatId) => _data_user_data_crud__WEBPACK_IMPORTED_MODULE_2__.UserDataDtoCrud.getInstance().fakePaymentMark(chatId),
+        getLinks: () => {
+            try {
+                return (0,_data_db__WEBPACK_IMPORTED_MODULE_1__.getRepositories)()?.webChatLinks ?? null;
+            }
+            catch {
+                return null;
+            }
+        },
+        fetchHistory: (chatId) => (0,_telegram_chat_history__WEBPACK_IMPORTED_MODULE_3__.getHistoryPage)(chatId, 0, 0, TRANSCRIPT_LIMIT, 0, { includeMedia: false }),
+        isFloodPaused: () => _outbound_flood_gate__WEBPACK_IMPORTED_MODULE_5__.floodGate.isPaused(),
+        noteFloodWait: (ms) => { _outbound_flood_gate__WEBPACK_IMPORTED_MODULE_5__.floodGate.noteFloodWait(ms); },
+        now: Date.now,
+    };
+}
+function kindOf(m) {
+    const type = m.media?.type;
+    if (!type)
+        return "text";
+    if (type === "photo")
+        return "photo";
+    if (type === "voice")
+        return "voice";
+    if (type === "video")
+        return "video";
+    return "other";
+}
+/** Telegram page (newest first) to the web chat's list: oldest first, service messages and link texts left out. */
+function toTranscript(page) {
+    const out = [];
+    for (const m of page.messages) {
+        if (m.action)
+            continue;
+        const kind = kindOf(m);
+        const raw = m.text === EMPTY_OUT_PLACEHOLDER ? "" : m.text || "";
+        const text = stripLinkCodes(raw).replace(WEB_CODE_STRIP_RE, " ").replace(/ {2,}/g, " ").trim();
+        if (kind === "text" && !text)
+            continue;
+        out.push({ id: m.id, from: m.sender?.is_self ? "bot" : "user", text, kind, at: new Date(m.date * 1000).toISOString() });
+    }
+    return out.sort((a, b) => a.id - b.id).slice(-TRANSCRIPT_LIMIT);
+}
+/** Per-chat cache + single flight. Bounded: the oldest entry goes first. */
+class TranscriptCache {
+    constructor(deps) {
+        this.entries = new Map();
+        this.inFlight = new Map();
+        this.deps = deps;
+    }
+    get size() { return this.entries.size; }
+    async get(chatId) {
+        const hit = this.entries.get(chatId);
+        if (hit && this.deps.now() - hit.at < TRANSCRIPT_CACHE_MS)
+            return hit.value;
+        const running = this.inFlight.get(chatId);
+        if (running)
+            return running;
+        if (this.deps.isFloodPaused())
+            return { ok: false };
+        const run = this.fetch(chatId).finally(() => this.inFlight.delete(chatId));
+        this.inFlight.set(chatId, run);
+        return run;
+    }
+    async fetch(chatId) {
+        let value;
+        try {
+            const page = await this.deps.fetchHistory(chatId);
+            if (page.error !== undefined) {
+                const flood = (0,_outbound_flood_error__WEBPACK_IMPORTED_MODULE_4__.classifyFlood)(page.error);
+                if (flood?.kind === "wait")
+                    this.deps.noteFloodWait(flood.seconds * 1000);
+                logger.warn(`web-transcript kind=telegram-error flood=${flood?.kind ?? "none"}`);
+                value = { ok: false };
+            }
+            else if (page.unknownChat) {
+                // Not in this account's dialogs (another account after a swap, or evicted): nothing is looked up.
+                value = { ok: false };
+            }
+            else {
+                value = { ok: true, messages: toTranscript(page) };
+            }
+        }
+        catch (error) {
+            const flood = (0,_outbound_flood_error__WEBPACK_IMPORTED_MODULE_4__.classifyFlood)(error);
+            if (flood?.kind === "wait")
+                this.deps.noteFloodWait(flood.seconds * 1000);
+            logger.warn(`web-transcript kind=error flood=${flood?.kind ?? "none"}`);
+            value = { ok: false };
+        }
+        this.entries.delete(chatId);
+        this.entries.set(chatId, { at: this.deps.now(), value });
+        while (this.entries.size > TRANSCRIPT_CACHE_MAX) {
+            const oldest = this.entries.keys().next().value;
+            if (oldest === undefined)
+                break;
+            this.entries.delete(oldest);
+        }
+        return value;
+    }
+}
+function createTranscriptHandler(overrides = {}) {
+    const deps = { ...defaultDeps(), ...overrides };
+    const cache = new TranscriptCache(deps);
+    const handler = async function webChatTranscript(req, res) {
+        const send = (body, status = 200) => { res.status(status).json(body); };
+        const body = (req.body && typeof req.body === "object" ? req.body : {});
+        const webUserId = typeof body.webUserId === "string" ? body.webUserId.trim() : "";
+        const clientId = typeof body.clientId === "string" ? body.clientId.trim().toLowerCase() : "";
+        if (!webUserId || webUserId.length > 128 || !clientId || clientId.length > 64) {
+            send({ success: false, error: "invalid_request" }, 400);
+            return;
+        }
+        // The history read is this process's Telegram account: another client's visitor gets nothing from it.
+        if (clientId !== deps.ownClientId()) {
+            send({ success: false, error: "unavailable" });
+            return;
+        }
+        try {
+            const db = deps.getDb();
+            if (!db) {
+                send({ success: false, error: "unavailable" });
+                return;
+            }
+            const row = (await db.collection("webChatUsers").findOne({ webUserId, clientId }, { projection: { _id: 0, telegramChatId: 1, transcriptGrantedAt: 1, blocked: 1 } }));
+            const chatId = typeof row?.telegramChatId === "string" ? row.telegramChatId : "";
+            if (!row || !chatId || !(row.transcriptGrantedAt instanceof Date) || row.blocked === true) {
+                send({ success: false, error: "not_linked" });
+                return;
+            }
+            if ((await deps.fakeMark(chatId)) !== "none") {
+                logger.log(`web-transcript kind=fake-marked client=${clientId}`);
+                send({ success: false, error: "not_linked" });
+                return;
+            }
+            const got = await cache.get(chatId);
+            if (!got.ok) {
+                send({ success: false, error: "unavailable" });
+                return;
+            }
+            send({ success: true, messages: got.messages });
+        }
+        catch (error) {
+            logger.warn(`web-transcript kind=error client=${clientId} err=${String(error?.message ?? error).slice(0, 120)}`);
+            send({ success: false, error: "unavailable" });
+        }
+    };
+    return Object.assign(handler, { cache });
+}
+/** Failed claims allowed per minute: per IP, and for the whole process. Above either, "busy" with no DB read. */
+const CLAIM_FAILS_PER_IP = 5;
+const CLAIM_FAILS_PER_PROCESS = 30;
+const CLAIM_WINDOW_MS = 60000;
+const CLAIM_IPS_MAX = 10000;
+const CLAIM_CODE_RE = /^[A-Za-z0-9]{6}$/;
+/** Failed-claim counters, bounded: at most CLAIM_IPS_MAX IPs (oldest first out), each keeps its last minute only. */
+class ClaimLimiter {
+    constructor() {
+        this.byIp = new Map();
+        this.all = [];
+    }
+    blocked(ip, now) {
+        this.all = this.all.filter((t) => now - t < CLAIM_WINDOW_MS);
+        if (this.all.length >= CLAIM_FAILS_PER_PROCESS)
+            return true;
+        const mine = (this.byIp.get(ip) ?? []).filter((t) => now - t < CLAIM_WINDOW_MS);
+        if (mine.length)
+            this.byIp.set(ip, mine);
+        else
+            this.byIp.delete(ip);
+        return mine.length >= CLAIM_FAILS_PER_IP;
+    }
+    fail(ip, now) {
+        this.all.push(now);
+        const mine = (this.byIp.get(ip) ?? []).filter((t) => now - t < CLAIM_WINDOW_MS);
+        mine.push(now);
+        this.byIp.delete(ip);
+        this.byIp.set(ip, mine);
+        while (this.byIp.size > CLAIM_IPS_MAX) {
+            const oldest = this.byIp.keys().next().value;
+            if (oldest === undefined)
+                break;
+            this.byIp.delete(oldest);
+        }
+    }
+    get size() { return this.byIp.size; }
+}
+/**
+ * POST /web-chat/transcript/claim {webUserId, clientId, token: "<6-char code>"} (owner 2026-12-28; journey WT in docs/ux-analysis/2026-10-22-journey-regression-suite.md). The first
+ * browser to claim a link owns it (`by` = sha256(webUserId)); the same browser may claim it again, any other is
+ * refused. A claim records the grant on the webChatUsers row (upserted with the CMS defaults when missing) and
+ * overwrites an earlier telegramChatId. Refused alike ("invalid"): bad format, another client, unknown or foreign code,
+ * another browser's link, a blocked row, a fake-marked chat. Past a failed-claim limit, or on a store error, the
+ * answer is "busy" (200): the code was not refused, so the web page keeps it and tries again later.
+ */
+function createClaimHandler(overrides = {}) {
+    const deps = { ...defaultDeps(), ...overrides };
+    const limiter = new ClaimLimiter();
+    const handler = async function webChatTranscriptClaim(req, res) {
+        const body = (req.body && typeof req.body === "object" ? req.body : {});
+        const now = deps.now();
+        const ip = ((0,_tg_core_http_request_auth__WEBPACK_IMPORTED_MODULE_7__.extractRealClientIP)(req) || req.ip || "unknown").slice(0, 64);
+        const answer = (ok) => { res.status(200).json(ok ? { success: true } : { success: false, error: "invalid" }); };
+        const refuse = (why) => {
+            limiter.fail(ip, now);
+            logger.log(`web-claim kind=refused why=${why}`);
+            answer(false);
+        };
+        const busy = () => { res.status(200).json({ success: false, error: "busy" }); };
+        if (limiter.blocked(ip, now)) {
+            busy();
+            return;
+        }
+        const webUserId = typeof body.webUserId === "string" ? body.webUserId.trim() : "";
+        const clientId = typeof body.clientId === "string" ? body.clientId.trim().toLowerCase() : "";
+        const token = typeof body.token === "string" ? body.token : "";
+        if (!webUserId || webUserId.length > 128 || !clientId || clientId.length > 64 || !CLAIM_CODE_RE.test(token)) {
+            refuse("format");
+            return;
+        }
+        if (clientId !== deps.ownClientId()) {
+            refuse("client");
+            return;
+        }
+        const links = deps.getLinks();
+        const db = deps.getDb();
+        if (!links || !db) {
+            logger.warn("web-claim kind=error code=no-store");
+            busy();
+            return;
+        }
+        try {
+            const id = (0,_outbound_site_link__WEBPACK_IMPORTED_MODULE_6__.linkCodeHash)(token);
+            const by = (0,_outbound_site_link__WEBPACK_IMPORTED_MODULE_6__.linkCodeHash)(webUserId);
+            const link = await links.find(id);
+            if (!link || link.clientId !== clientId || typeof link.chatId !== "string") {
+                refuse("unknown");
+                return;
+            }
+            if (link.by && link.by !== by) {
+                refuse("other-browser");
+                return;
+            }
+            const users = db.collection("webChatUsers");
+            const row = (await users.findOne({ webUserId, clientId }, { projection: { _id: 0, blocked: 1 } }));
+            if (row?.blocked === true) {
+                refuse("blocked");
+                return;
+            }
+            if ((await deps.fakeMark(link.chatId)) !== "none") {
+                refuse("fake-marked");
+                return;
+            }
+            if (!(await links.bind(id, clientId, by))) {
+                refuse("other-browser");
+                return;
+            }
+            const at = new Date(now);
+            await users.updateOne({ webUserId, clientId, blocked: { $ne: true } }, {
+                $set: { telegramChatId: link.chatId, telegramLinkedAt: at, transcriptGrantedAt: at, updatedAt: at },
+                // The CMS schema defaults (web-chat-user.schema.ts); paidUtrs / paidImageHashes stay unset (unique sparse).
+                $setOnInsert: {
+                    webUserId, clientId, stage: "chat", totalPaid: 0, highestPaid: 0, callCredits: 0, watchedVideos: [],
+                    blocked: false, fakeAttempts: 0, auditLog: [], lastSeenAt: at, createdAt: at,
+                },
+            }, { upsert: true });
+            logger.log(`web-claim kind=granted client=${clientId}`);
+            answer(true);
+        }
+        catch (error) {
+            // E11000 here = the CMS created the row, or it turned blocked, between the read and the upsert. The retry reads it.
+            logger.warn(`web-claim kind=error code=${String(error?.code ?? "none")}`);
+            busy();
+        }
+    };
+    return Object.assign(handler, { limiter });
+}
+
+
+/***/ },
+
 /***/ "./src/http/routes/web-chat.routes.ts"
 /*!********************************************!*\
   !*** ./src/http/routes/web-chat.routes.ts ***!
@@ -93879,6 +94313,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _payments_screenshot_image_details__WEBPACK_IMPORTED_MODULE_26__ = __webpack_require__(/*! ../../payments/screenshot/image-details */ "./src/payments/screenshot/image-details.ts");
 /* harmony import */ var _payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_27__ = __webpack_require__(/*! ../../payments/screenshot/parse-image */ "./src/payments/screenshot/parse-image.ts");
 /* harmony import */ var _payments_screenshot_screen_verdict__WEBPACK_IMPORTED_MODULE_28__ = __webpack_require__(/*! ../../payments/screenshot/screen-verdict */ "./src/payments/screenshot/screen-verdict.ts");
+/* harmony import */ var _web_chat_transcript__WEBPACK_IMPORTED_MODULE_29__ = __webpack_require__(/*! ./web-chat-transcript */ "./src/http/routes/web-chat-transcript.ts");
+
 
 
 
@@ -94991,9 +95427,12 @@ function createWebChatVerifyHandler(overrides = {}) {
         }
     };
 }
-function createWebChatRouter(overrides = {}) {
+function createWebChatRouter(overrides = {}, transcriptOverrides = {}) {
     const r = (0,express__WEBPACK_IMPORTED_MODULE_0__.Router)();
     r.post("/web-chat/verify-payment", createWebChatVerifyHandler(overrides));
+    // Transcript (owner 2026-12-28; journey WT in docs/ux-analysis/2026-10-22-journey-regression-suite.md): claim a personal link, then read the Telegram chat.
+    r.post("/web-chat/transcript/claim", (0,_web_chat_transcript__WEBPACK_IMPORTED_MODULE_29__.createClaimHandler)(transcriptOverrides));
+    r.post("/web-chat/transcript", (0,_web_chat_transcript__WEBPACK_IMPORTED_MODULE_29__.createTranscriptHandler)(transcriptOverrides));
     return r;
 }
 const router = createWebChatRouter();
@@ -104540,6 +104979,338 @@ function logReplierOutcome(chatId, voiceKind, outcome, extra) {
         kind, chatId, decision: outcome === 'skipped' ? 'skip' : 'sendNow', reason: outcome === 'skipped' ? 'chat refused' : 'replier',
         outcome, hotReason: account.reason, arm: undefined, now, extra,
     });
+}
+
+
+/***/ },
+
+/***/ "./src/outbound/site-link.ts"
+/*!***********************************!*\
+  !*** ./src/outbound/site-link.ts ***!
+  \***********************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   LINK_CACHE_MAX: () => (/* binding */ LINK_CACHE_MAX),
+/* harmony export */   LINK_CODE_CHARS: () => (/* binding */ LINK_CODE_CHARS),
+/* harmony export */   LINK_CODE_LENGTH: () => (/* binding */ LINK_CODE_LENGTH),
+/* harmony export */   LINK_REUSE_MS: () => (/* binding */ LINK_REUSE_MS),
+/* harmony export */   MAX_INSERT_TRIES: () => (/* binding */ MAX_INSERT_TRIES),
+/* harmony export */   STORE_BACKOFF_MS: () => (/* binding */ STORE_BACKOFF_MS),
+/* harmony export */   STORE_TIMEOUT_MS: () => (/* binding */ STORE_TIMEOUT_MS),
+/* harmony export */   hiddenCodeEntities: () => (/* binding */ hiddenCodeEntities),
+/* harmony export */   linkCodeFor: () => (/* binding */ linkCodeFor),
+/* harmony export */   linkCodeHash: () => (/* binding */ linkCodeHash),
+/* harmony export */   newLinkCode: () => (/* binding */ newLinkCode),
+/* harmony export */   registerSiteLinkStore: () => (/* binding */ registerSiteLinkStore),
+/* harmony export */   sendWithSiteLink: () => (/* binding */ sendWithSiteLink),
+/* harmony export */   setSiteLinkDeps: () => (/* binding */ setSiteLinkDeps),
+/* harmony export */   siteLinkApplies: () => (/* binding */ siteLinkApplies),
+/* harmony export */   webLinkHidden: () => (/* binding */ webLinkHidden),
+/* harmony export */   withSiteLink: () => (/* binding */ withSiteLink),
+/* harmony export */   withVisibleCode: () => (/* binding */ withVisibleCode)
+/* harmony export */ });
+/* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! node:crypto */ "node:crypto");
+/* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_crypto__WEBPACK_IMPORTED_MODULE_0__);
+/* harmony import */ var telegram_tl_api__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! telegram/tl/api */ "telegram/tl/api");
+/* harmony import */ var telegram_tl_api__WEBPACK_IMPORTED_MODULE_1___default = /*#__PURE__*/__webpack_require__.n(telegram_tl_api__WEBPACK_IMPORTED_MODULE_1__);
+/* harmony import */ var telegram_client_messageParse__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! telegram/client/messageParse */ "telegram/client/messageParse");
+/* harmony import */ var telegram_client_messageParse__WEBPACK_IMPORTED_MODULE_2___default = /*#__PURE__*/__webpack_require__.n(telegram_client_messageParse__WEBPACK_IMPORTED_MODULE_2__);
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/**
+ * Personal website link (owner 2026-12-28; journey WT in docs/ux-analysis/2026-10-22-journey-regression-suite.md). The website links tg-aut already sends to a user
+ * (process.env.link) get a random 6-character code, `<today's URL>#<code>`, so the browser that opens it can claim the
+ * user's Telegram transcript (POST /web-chat/transcript/claim). No new message and no other wording change.
+ *
+ *   WEB_LINK_HIDDEN off (default): the code is visible, `paidgirls.site/Name#Ab3dE9`. Opens the browser directly.
+ *   WEB_LINK_HIDDEN on: the bubble shows today's text exactly; the code sits only in a Telegram text link target
+ *                       (MessageEntityTextUrl). Telegram asks "Open this link?" first.
+ *   Links already hidden behind words (`<a href='https://L'>PaidGirl/Name</a>`) get the code in the target either way.
+ *
+ * The flag is read on every send (remote config -> process.env; GET /refreshenv or a restart changes it).
+ *
+ * Only private chats (positive user ids) at the send points: groups, channels and promotions never change. One code
+ * per chat for 24 hours (bounded map, a restart just makes a new one); one webChatLinks doc per code (sha256(code) ->
+ * chat). The doc write is bounded by STORE_TIMEOUT_MS; a slow write is not waited for past it, a failed or duplicate-
+ * thrice write, a missing store or any error sends today's plain text. Nothing here logs the chat id or the code.
+ * After a failed, thrown or timed-out write, no write is tried for STORE_BACKOFF_MS (one warning): links go out plain
+ * at once instead of each waiting the bound while Mongo is slow or down.
+ */
+
+
+
+
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_3__.Logger("tg-aut:site-link");
+const LINK_CODE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+const LINK_CODE_LENGTH = 6;
+const LINK_REUSE_MS = 24 * 60 * 60000;
+const LINK_CACHE_MAX = 5000;
+const STORE_TIMEOUT_MS = 1500;
+const MAX_INSERT_TRIES = 3;
+const STORE_BACKOFF_MS = 60000;
+/** 6 characters from LINK_CODE_CHARS, unbiased (bytes >= 248 are dropped: 248 = 4 x 62). */
+function newLinkCode() {
+    let code = "";
+    while (code.length < LINK_CODE_LENGTH) {
+        for (const b of (0,node_crypto__WEBPACK_IMPORTED_MODULE_0__.randomBytes)(16)) {
+            if (b >= 248)
+                continue;
+            code += LINK_CODE_CHARS[b % 62];
+            if (code.length === LINK_CODE_LENGTH)
+                break;
+        }
+    }
+    return code;
+}
+const linkCodeHash = (code) => (0,node_crypto__WEBPACK_IMPORTED_MODULE_0__.createHash)("sha256").update(code, "utf8").digest("hex");
+/**
+ * The webChatLinks store comes from data/db.ts, which registers it at load (like outbound/reply-failures). This module
+ * imports nothing from the app, so the send path (flood-safe-send, send-message, replier) adds no import cycle.
+ */
+let storeSource = () => null;
+function registerSiteLinkStore(source) {
+    storeSource = source;
+}
+function defaultDeps() {
+    return {
+        getStore: () => {
+            try {
+                return storeSource();
+            }
+            catch {
+                return null;
+            }
+        },
+        now: () => Date.now(),
+        newCode: newLinkCode,
+        timeoutMs: STORE_TIMEOUT_MS,
+    };
+}
+let deps = defaultDeps();
+/** chatId -> the chat's code; `stored` settles true once its doc is written. Insertion order = age. */
+const codes = new Map();
+/** No write is tried before this time (deps.now()); set by a failed, thrown or timed-out write. */
+let storeDownUntil = 0;
+function storeDown(why) {
+    const now = deps.now();
+    if (now >= storeDownUntil)
+        logger.warn(`site-link kind=store-down why=${why} skip_ms=${STORE_BACKOFF_MS}`);
+    storeDownUntil = Math.max(storeDownUntil, now + STORE_BACKOFF_MS);
+}
+/** Tests: replace the store / clock / code source / bound; no argument restores the defaults and clears the codes. */
+function setSiteLinkDeps(over) {
+    deps = { ...defaultDeps(), ...(over ?? {}) };
+    codes.clear();
+    storeDownUntil = 0;
+}
+const webLinkHidden = () => /^(1|true|on|yes)$/i.test(String(process.env.WEB_LINK_HIDDEN ?? "").trim());
+/** process.env.link as the messages print it (no scheme), or "" when unset. */
+function siteText() {
+    return String(process.env.link ?? "").trim().replace(/^https?:\/\//i, "");
+}
+/**
+ * True when the link's first path segment, lowercased, is this process's clientId (live links look like
+ * `PaidGirls.site/Shruthi1`; the web page lowercases that segment to get the clientId). Any other link keeps today's URL.
+ */
+function siteIsThisClient(site) {
+    const clientId = String(process.env.clientId ?? "");
+    const first = site.split(/[/?#]/)[1] ?? "";
+    return clientId !== "" && first.toLowerCase() === clientId;
+}
+const isPrivateChat = (chatId) => /^[1-9]\d{0,19}$/.test(chatId);
+async function store(chatId, clientId, first) {
+    const s = deps.getStore();
+    if (!s)
+        return null;
+    let code = first;
+    for (let i = 0; i < MAX_INSERT_TRIES; i++) {
+        const res = await s.insert({ _id: linkCodeHash(code), clientId, chatId, at: new Date(deps.now()) });
+        if (res === "ok")
+            return code;
+        if (res === "failed") {
+            storeDown("failed");
+            return null;
+        }
+        code = deps.newCode();
+    }
+    logger.warn("site-link kind=duplicate-thrice");
+    return null;
+}
+/** The chat's code, or null (no store, write failed, slower than the bound). Never throws. */
+async function linkCodeFor(chatId) {
+    const clientId = String(process.env.clientId ?? "").trim().toLowerCase();
+    if (!clientId || !isPrivateChat(chatId))
+        return null;
+    const now = deps.now();
+    let entry = codes.get(chatId);
+    if (entry && (now - entry.at >= LINK_REUSE_MS || entry.ok === false)) {
+        codes.delete(chatId);
+        entry = undefined;
+    }
+    if (entry?.ok === true)
+        return entry.code;
+    if (now < storeDownUntil)
+        return null;
+    if (!entry) {
+        const first = deps.newCode();
+        const created = { code: first, at: now, stored: Promise.resolve(false) };
+        created.stored = store(chatId, clientId, first).then((code) => {
+            if (code)
+                created.code = code;
+            created.ok = Boolean(code);
+            if (!code && codes.get(chatId) === created)
+                codes.delete(chatId);
+            return created.ok;
+        }, () => {
+            storeDown("error");
+            created.ok = false;
+            if (codes.get(chatId) === created)
+                codes.delete(chatId);
+            return false;
+        });
+        codes.set(chatId, created);
+        while (codes.size > LINK_CACHE_MAX) {
+            const oldest = codes.keys().next().value;
+            if (oldest === undefined)
+                break;
+            codes.delete(oldest);
+        }
+        entry = created;
+    }
+    let timer;
+    const timeout = new Promise((resolve) => {
+        timer = setTimeout(() => resolve(false), deps.timeoutMs);
+        timer.unref?.();
+    });
+    try {
+        const ok = await Promise.race([entry.stored, timeout]);
+        if (!ok && entry.ok === undefined)
+            storeDown("timeout");
+        return ok ? entry.code : null;
+    }
+    finally {
+        if (timer)
+            clearTimeout(timer);
+    }
+}
+function escapeRe(s) {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+/** Every bare occurrence of the site text (with an optional trailing "/"), not part of a longer URL or word. */
+function occurrences(text, site) {
+    const re = new RegExp(`(?<![A-Za-z0-9_.\\-])${escapeRe(site)}/?(?![A-Za-z0-9_\\-/#?=&%]|\\.[A-Za-z0-9])`, "g");
+    const out = [];
+    for (let m = re.exec(text); m; m = re.exec(text))
+        out.push({ start: m.index, end: m.index + m[0].length });
+    return out;
+}
+/** Visible mode: `#<code>` right after each occurrence in the raw text (any parse mode; '#' is no markup in md or html). */
+function withVisibleCode(message, site, code) {
+    const spots = occurrences(message, site);
+    let out = message;
+    for (let i = spots.length - 1; i >= 0; i--)
+        out = `${out.slice(0, spots[i].end)}#${code}${out.slice(spots[i].end)}`;
+    return out;
+}
+/**
+ * Hidden mode: the text and entities GramJS would send today (its own parser, the send's parse mode), plus the code
+ * in link targets: existing text links to the site get `#<code>`; each plain occurrence becomes a text link whose
+ * visible span is exactly today's characters (with "https://" when the text shows it). Offsets are UTF-16 code units,
+ * as GramJS and Telegram count them. Null when there is nothing to change.
+ */
+async function hiddenCodeEntities(client, message, parseMode, site, code) {
+    const [text, parsed] = await (0,telegram_client_messageParse__WEBPACK_IMPORTED_MODULE_2__._parseMessageText)(client, message, parseMode);
+    const entities = [...(parsed ?? [])];
+    const base = `https://${site}`.replace(/\/+$/, "").toLowerCase();
+    const targetOf = (url) => url.replace(/\/+$/, "").replace(/^http:\/\//i, "https://").toLowerCase();
+    let changed = false;
+    const covered = [];
+    for (let i = 0; i < entities.length; i++) {
+        const e = entities[i];
+        if (e.className === "MessageEntityTextUrl" && "url" in e) {
+            covered.push([e.offset, e.offset + e.length]);
+            if (targetOf(e.url) === base && !e.url.includes("#")) {
+                entities[i] = new telegram_tl_api__WEBPACK_IMPORTED_MODULE_1__.Api.MessageEntityTextUrl({ offset: e.offset, length: e.length, url: `${e.url}#${code}` });
+                changed = true;
+            }
+        }
+    }
+    for (const { start: s0, end } of occurrences(text, site)) {
+        let start = s0;
+        const before = text.slice(Math.max(0, start - 8), start).toLowerCase();
+        if (before.endsWith("https://"))
+            start -= 8;
+        else if (before.endsWith("http://"))
+            start -= 7;
+        if (covered.some(([a, b]) => start < b && end > a))
+            continue;
+        const visible = text.slice(s0, end).replace(/\/$/, "");
+        entities.push(new telegram_tl_api__WEBPACK_IMPORTED_MODULE_1__.Api.MessageEntityTextUrl({ offset: start, length: end - start, url: `https://${visible}#${code}` }));
+        changed = true;
+    }
+    if (!changed)
+        return null;
+    entities.sort((a, b) => a.offset - b.offset);
+    return { message: text, entities };
+}
+/** Telegram's media caption limit (characters) for a non-premium account. */
+const CAPTION_MAX = 1024;
+/** Synchronous: whether this send can carry the personal link (this client's site link, a private chat, a store). */
+function siteLinkApplies(chatId, params) {
+    try {
+        const site = siteText();
+        const message = params?.message;
+        if (!site || typeof message !== "string" || !message.includes(site))
+            return false;
+        if (params.formattingEntities !== undefined || !siteIsThisClient(site))
+            return false;
+        if (!isPrivateChat(chatId) || occurrences(message, site).length === 0)
+            return false;
+        return deps.getStore() !== null;
+    }
+    catch {
+        return false;
+    }
+}
+/**
+ * Calls send with the personal link applied. A send it does not apply to calls send(params) in the same tick, as
+ * before this feature, so the outbound queue's timing for every other message is unchanged.
+ */
+function sendWithSiteLink(client, chatId, params, send) {
+    return siteLinkApplies(chatId, params) ? withSiteLink(client, chatId, params).then(send) : send(params);
+}
+/**
+ * The params a user-facing text send passes to client.sendMessage, with the personal link applied; the same params
+ * object when nothing applies or anything fails (today's plain text). Never throws.
+ */
+async function withSiteLink(client, chatId, params) {
+    try {
+        if (!siteLinkApplies(chatId, params))
+            return params;
+        const site = siteText();
+        const message = params.message;
+        const code = await linkCodeFor(chatId);
+        if (!code)
+            return params;
+        // A file send carries the text as its caption: GramJS sendMessage/sendFile take the same message and entities.
+        // The visible code makes the caption longer; past Telegram's caption limit keep today's text.
+        if (!webLinkHidden()) {
+            const visible = withVisibleCode(message, site, code);
+            if (params.file && visible.length > CAPTION_MAX)
+                return params;
+            return { ...params, message: visible };
+        }
+        const hidden = await hiddenCodeEntities(client, message, params.parseMode, site, code);
+        if (!hidden)
+            return params;
+        return { ...params, message: hidden.message, formattingEntities: hidden.entities };
+    }
+    catch (error) {
+        logger.warn(`site-link kind=error err=${String(error?.name ?? "error")}`);
+        return params;
+    }
 }
 
 
@@ -124331,10 +125102,12 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _conversation_state_chat_moments__WEBPACK_IMPORTED_MODULE_24__ = __webpack_require__(/*! ../conversation/state/chat-moments */ "./src/conversation/state/chat-moments.ts");
 /* harmony import */ var _reply_pieces__WEBPACK_IMPORTED_MODULE_25__ = __webpack_require__(/*! ./reply-pieces */ "./src/replier/reply-pieces.ts");
 /* harmony import */ var _payments_pay_ask_guard__WEBPACK_IMPORTED_MODULE_26__ = __webpack_require__(/*! ../payments/pay-ask-guard */ "./src/payments/pay-ask-guard.ts");
+/* harmony import */ var _outbound_site_link__WEBPACK_IMPORTED_MODULE_27__ = __webpack_require__(/*! ../outbound/site-link */ "./src/outbound/site-link.ts");
 /**
  * Reply Processor
  * Handles processing and sending of individual replies
  */
+
 
 
 
@@ -124856,10 +125629,8 @@ async function sendReply(client, replyObj, userDetail, entity, onSuccess, onRequ
             const kind = classifyReply(replyObj);
             if (replyObj.file === undefined) {
                 // Send text message
-                await (0,_tg_core_utils_withTimeout__WEBPACK_IMPORTED_MODULE_6__.withTimeout)(() => client.sendMessage(entity, {
-                    message: replyObj.msg,
-                    // replyTo: replyObj.msgId
-                }), { timeout: 5000, errorMessage: "Text Reply Timeout" });
+                // The personal website link (outbound/site-link.ts): bounded, today's text on any failure.
+                await (0,_tg_core_utils_withTimeout__WEBPACK_IMPORTED_MODULE_6__.withTimeout)(() => (0,_outbound_site_link__WEBPACK_IMPORTED_MODULE_27__.sendWithSiteLink)(client, String(replyObj.chatId), { message: replyObj.msg }, (p) => client.sendMessage(entity, p)), { timeout: 5000, errorMessage: "Text Reply Timeout" });
             }
             else {
                 // Send file
@@ -124945,11 +125716,13 @@ async function sendFile(client, replyObj, entity, userDetail) {
                     }));
                 }
                 else {
-                    // Send regular image without TTL
-                    await client.sendFile(entity, {
+                    // Send regular image without TTL (the QR photo: its caption carries the personal website link).
+                    const caption = { message: replyObj.msg, file: replyObj.file };
+                    await (0,_outbound_site_link__WEBPACK_IMPORTED_MODULE_27__.sendWithSiteLink)(client, String(replyObj.chatId), caption, (captioned) => client.sendFile(entity, {
                         file: fileHandle,
-                        caption: replyObj.msg,
-                    });
+                        caption: captioned.message,
+                        ...(captioned.formattingEntities ? { formattingEntities: captioned.formattingEntities } : {}),
+                    }));
                 }
             }, { timeout: 10000, errorMessage: "JPG Timeout" });
         }
@@ -137695,6 +138468,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _outbound_flood_error__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../outbound/flood-error */ "./src/outbound/flood-error.ts");
 /* harmony import */ var _unreachable_report__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ./unreachable-report */ "./src/telegram/unreachable-report.ts");
 /* harmony import */ var _outbound_outbound_log__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ../outbound/outbound-log */ "./src/outbound/outbound-log.ts");
+/* harmony import */ var _outbound_site_link__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ../outbound/site-link */ "./src/outbound/site-link.ts");
+
 
 
 
@@ -137744,9 +138519,12 @@ function floodSafeSend(client, entity, params, ctx = {}) {
     if (isOwnChannel(entity))
         return client.sendMessage(entity, params);
     const chatId = String(ctx.chatId ?? chatIdOf(entity));
+    // The personal website link (outbound/site-link.ts) is applied at the send itself: queue, dedupe, failure records
+    // and restart backups keep today's text.
+    const send = () => (0,_outbound_site_link__WEBPACK_IMPORTED_MODULE_9__.sendWithSiteLink)(client, chatId, params, (p) => client.sendMessage(entity, p));
     const sent = ctx.direct
-        ? directSendOp(() => client.sendMessage(entity, params), chatId, ctx)
-        : floodSafe(() => client.sendMessage(entity, params), { text: textOf(params.message), file: params.file, record: plainRecord('text', params, chatId), ...ctx, chatId });
+        ? directSendOp(send, chatId, ctx)
+        : floodSafe(send, { text: textOf(params.message), file: params.file, record: plainRecord('text', params, chatId), ...ctx, chatId });
     return sent.then((message) => { (0,_outbound_chat_voice__WEBPACK_IMPORTED_MODULE_0__.noteSent)(chatId, textOf(params.message), params.file); return message; });
 }
 /** Throwing file send: client.sendFile through the queue (kind 'media'). */
@@ -137865,7 +138643,7 @@ options = {}) {
         return undefined;
     }
     try {
-        const sent = await floodSafe(() => (0,_tg_core_telegram_utils_sendMessageWithTimout__WEBPACK_IMPORTED_MODULE_2__.sendMessageWithTimeoutOrThrow)(client, entityLike, sendMessageParams, options), { chatId, label: 'sendMessageWithTimeout', kind: hasMedia ? 'media' : 'general', text, file, voice: options.voice, record: plainRecord('text', sendMessageParams, chatId), ...(options.intent ? { intent: options.intent } : {}) });
+        const sent = await floodSafe(() => (0,_outbound_site_link__WEBPACK_IMPORTED_MODULE_9__.sendWithSiteLink)(client, chatId, sendMessageParams, (p) => (0,_tg_core_telegram_utils_sendMessageWithTimout__WEBPACK_IMPORTED_MODULE_2__.sendMessageWithTimeoutOrThrow)(client, entityLike, p, options)), { chatId, label: 'sendMessageWithTimeout', kind: hasMedia ? 'media' : 'general', text, file, voice: options.voice, record: plainRecord('text', sendMessageParams, chatId), ...(options.intent ? { intent: options.intent } : {}) });
         if (sent)
             (0,_outbound_chat_voice__WEBPACK_IMPORTED_MODULE_0__.noteSent)(chatId, text, file);
         return sent;
@@ -139249,7 +140027,7 @@ async function resolveAutomatedPeer(client, chatId, known) {
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   resolveAutomatedPeer: () => (/* reexport safe */ _resolve_peer__WEBPACK_IMPORTED_MODULE_10__.resolveAutomatedPeer),
+/* harmony export */   resolveAutomatedPeer: () => (/* reexport safe */ _resolve_peer__WEBPACK_IMPORTED_MODULE_11__.resolveAutomatedPeer),
 /* harmony export */   trySendingMsg: () => (/* binding */ trySendingMsg)
 /* harmony export */ });
 /* harmony import */ var _outbound_chat_voice__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../outbound/chat-voice */ "./src/outbound/chat-voice.ts");
@@ -139261,9 +140039,11 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
 /* harmony import */ var _calls_on_call_guard__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../calls/on-call-guard */ "./src/calls/on-call-guard.ts");
 /* harmony import */ var _flood_safe_send__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ./flood-safe-send */ "./src/telegram/flood-safe-send.ts");
-/* harmony import */ var _unreachable_report__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ./unreachable-report */ "./src/telegram/unreachable-report.ts");
-/* harmony import */ var _tg_core_utils_expected_outcome_log__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! @tg/core/utils/expected-outcome-log */ "../../packages/tg-core/src/utils/expected-outcome-log.ts");
-/* harmony import */ var _resolve_peer__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! ./resolve-peer */ "./src/telegram/resolve-peer.ts");
+/* harmony import */ var _outbound_site_link__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ../outbound/site-link */ "./src/outbound/site-link.ts");
+/* harmony import */ var _unreachable_report__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ./unreachable-report */ "./src/telegram/unreachable-report.ts");
+/* harmony import */ var _tg_core_utils_expected_outcome_log__WEBPACK_IMPORTED_MODULE_10__ = __webpack_require__(/*! @tg/core/utils/expected-outcome-log */ "../../packages/tg-core/src/utils/expected-outcome-log.ts");
+/* harmony import */ var _resolve_peer__WEBPACK_IMPORTED_MODULE_11__ = __webpack_require__(/*! ./resolve-peer */ "./src/telegram/resolve-peer.ts");
+
 
 
 
@@ -139293,9 +140073,9 @@ intent) {
         // resolveUserPeer already asked GramJS (cache, dialogs, safeGetEntity). A bare numeric id
         // would only cost a doomed messages.SendMessage RPC that Telegram answers PEER_ID_INVALID.
         if (!peer)
-            throw new _unreachable_report__WEBPACK_IMPORTED_MODULE_8__.UnresolvedPeerError(chatId);
+            throw new _unreachable_report__WEBPACK_IMPORTED_MODULE_9__.UnresolvedPeerError(chatId);
         try {
-            await (0,_flood_safe_send__WEBPACK_IMPORTED_MODULE_7__.floodSafe)(() => client.sendMessage(peer, msgObj), { chatId, label: 'trySendingMsg', kind, text: msgObj.message, ...(intent ? { intent } : {}), record: (0,_flood_safe_send__WEBPACK_IMPORTED_MODULE_7__.outboundRecord)('text', msgObj, (0,_flood_safe_send__WEBPACK_IMPORTED_MODULE_7__.outboundTarget)(chatId, peer, { accessHash, username, strict: true })) });
+            await (0,_flood_safe_send__WEBPACK_IMPORTED_MODULE_7__.floodSafe)(() => (0,_outbound_site_link__WEBPACK_IMPORTED_MODULE_8__.sendWithSiteLink)(client, chatId, msgObj, (p) => client.sendMessage(peer, p)), { chatId, label: 'trySendingMsg', kind, text: msgObj.message, ...(intent ? { intent } : {}), record: (0,_flood_safe_send__WEBPACK_IMPORTED_MODULE_7__.outboundRecord)('text', msgObj, (0,_flood_safe_send__WEBPACK_IMPORTED_MODULE_7__.outboundTarget)(chatId, peer, { accessHash, username, strict: true })) });
         }
         catch (error) {
             // An accessHash saved by a previous account is rejected: fall back to the username.
@@ -139305,7 +140085,7 @@ intent) {
             if (!byName)
                 throw error;
             logger.warn(`Stored accessHash rejected for ${username ?? chatId}; sending via username`);
-            await (0,_flood_safe_send__WEBPACK_IMPORTED_MODULE_7__.floodSafe)(() => client.sendMessage(byName, msgObj), { chatId, label: 'trySendingMsg.byName', kind, text: msgObj.message, ...(intent ? { intent } : {}), record: (0,_flood_safe_send__WEBPACK_IMPORTED_MODULE_7__.outboundRecord)('text', msgObj, (0,_flood_safe_send__WEBPACK_IMPORTED_MODULE_7__.outboundTarget)(chatId, byName, { username, strict: true })) });
+            await (0,_flood_safe_send__WEBPACK_IMPORTED_MODULE_7__.floodSafe)(() => (0,_outbound_site_link__WEBPACK_IMPORTED_MODULE_8__.sendWithSiteLink)(client, chatId, msgObj, (p) => client.sendMessage(byName, p)), { chatId, label: 'trySendingMsg.byName', kind, text: msgObj.message, ...(intent ? { intent } : {}), record: (0,_flood_safe_send__WEBPACK_IMPORTED_MODULE_7__.outboundRecord)('text', msgObj, (0,_flood_safe_send__WEBPACK_IMPORTED_MODULE_7__.outboundTarget)(chatId, byName, { username, strict: true })) });
         }
         logger.log(`Sent message successfully to ${username ?? chatId}`);
         (0,_outbound_chat_voice__WEBPACK_IMPORTED_MODULE_0__.noteSent)(chatId, msgObj.message);
@@ -139321,9 +140101,9 @@ intent) {
     catch (error) {
         // An unreachable user (deleted, blocked, never in this account's dialogs) is expected: log it
         // locally and let the caller summarise. Anything else still posts its own notification.
-        const unreachable = (0,_unreachable_report__WEBPACK_IMPORTED_MODULE_8__.classifyUnreachable)(error);
+        const unreachable = (0,_unreachable_report__WEBPACK_IMPORTED_MODULE_9__.classifyUnreachable)(error);
         (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_1__.parseError)(error, `Error Sending msg: ${msgObj.message} to ${chatId}`, !unreachable);
-        if (unreachable || (0,_tg_core_utils_expected_outcome_log__WEBPACK_IMPORTED_MODULE_9__.isExpectedTelegramLogOutcome)(error))
+        if (unreachable || (0,_tg_core_utils_expected_outcome_log__WEBPACK_IMPORTED_MODULE_10__.isExpectedTelegramLogOutcome)(error))
             logger.warn(`Message send failed for ${username ?? chatId}`);
         else
             logger.error(`Message send failed for ${username ?? chatId}`);
@@ -141686,6 +142466,17 @@ module.exports = require("telegram/Utils");
 
 /***/ },
 
+/***/ "telegram/client/messageParse"
+/*!***********************************************!*\
+  !*** external "telegram/client/messageParse" ***!
+  \***********************************************/
+(module) {
+
+"use strict";
+module.exports = require("telegram/client/messageParse");
+
+/***/ },
+
 /***/ "telegram/client/uploads"
 /*!******************************************!*\
   !*** external "telegram/client/uploads" ***!
@@ -141793,6 +142584,17 @@ module.exports = require("telegram/sessions");
 
 "use strict";
 module.exports = require("telegram/tl");
+
+/***/ },
+
+/***/ "telegram/tl/api"
+/*!**********************************!*\
+  !*** external "telegram/tl/api" ***!
+  \**********************************/
+(module) {
+
+"use strict";
+module.exports = require("telegram/tl/api");
 
 /***/ },
 
