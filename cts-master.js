@@ -998,15 +998,9 @@ let AppController = AppController_1 = class AppController {
         return this.appService.sendPaymentTelemetry(message);
     }
     async sendToAll(query) {
-        try {
-            const decodedEndpoint = decodeURIComponent(query);
-            this.appService.sendToAll(decodedEndpoint);
-            return `Send ${query}`;
-        }
-        catch (e) {
-            (0, utils_1.parseError)(e);
-            throw e;
-        }
+        (0, app_service_1.assertSendToAllEndpoint)(query);
+        void this.appService.sendToAll(query).catch((e) => (0, utils_1.parseError)(e, 'sendToAll dispatch failed'));
+        return `Send ${query}`;
     }
     async joinChannelsforBufferClients() {
         return this.appService.joinchannelForClients();
@@ -1239,7 +1233,7 @@ __decorate([
 __decorate([
     (0, common_1.Get)('sendToAll'),
     (0, swagger_1.ApiOperation)({ summary: 'Send endpoint to all clients' }),
-    (0, swagger_1.ApiQuery)({ name: 'query', description: 'Endpoint to send', type: String, required: true }),
+    (0, swagger_1.ApiQuery)({ name: 'query', description: 'Endpoint to send. Only leavechannels?batchNotice=1 is accepted', type: String, required: true }),
     (0, swagger_1.ApiResponse)({ description: 'Returns confirmation of endpoint sent' }),
     __param(0, (0, common_1.Query)('query')),
     __metadata("design:type", Function),
@@ -1640,7 +1634,8 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 var AppService_1;
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.AppService = void 0;
+exports.AppService = exports.SEND_TO_ALL_ENDPOINTS = void 0;
+exports.assertSendToAllEndpoint = assertSendToAllEndpoint;
 const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
 const axios_1 = __importDefault(__webpack_require__(/*! axios */ "axios"));
 const Helpers_1 = __webpack_require__(/*! telegram/Helpers */ "telegram/Helpers");
@@ -1661,6 +1656,12 @@ const redisClient_1 = __webpack_require__(/*! ./utils/redisClient */ "./src/util
 const rich_message_1 = __webpack_require__(/*! ./utils/rich-message */ "./src/utils/rich-message.ts");
 const runtime_config_service_1 = __webpack_require__(/*! ./control-plane/config/runtime-config.service */ "./src/control-plane/config/runtime-config.service.ts");
 const account_maintenance_service_1 = __webpack_require__(/*! ./control-plane/maintenance/account-maintenance.service */ "./src/control-plane/maintenance/account-maintenance.service.ts");
+exports.SEND_TO_ALL_ENDPOINTS = new Set(['leavechannels?batchNotice=1']);
+function assertSendToAllEndpoint(endpoint) {
+    if (typeof endpoint !== 'string' || !exports.SEND_TO_ALL_ENDPOINTS.has(endpoint)) {
+        throw new common_1.BadRequestException('endpoint not allowed');
+    }
+}
 let AppService = AppService_1 = class AppService {
     constructor(usersService, telegramService, userDataService, clientService, activeChannelsService, upiIdService, statService, stat2Service, promoteStatService, channelsService, timestampService, botsService, eventManagerService, runtimeConfig, bufferClientService, maintenance, userDataRetention) {
         this.usersService = usersService;
@@ -1814,6 +1815,7 @@ let AppService = AppService_1 = class AppService {
         });
     }
     async sendToAll(endpoint) {
+        assertSendToAllEndpoint(endpoint);
         const clients = await this.clientService.findAll();
         for (const client of clients) {
             const url = `${client.repl}/${endpoint}`;
@@ -75230,7 +75232,6 @@ const IGNORE_PATHS = [
     /^\/favicon(?:$|\/)/i,
     /^\/favicon.ico(?:$|\/)/i,
     /^\/blockuserall(?:$|\/)/i,
-    /^\/sendtoall(?:$|\/)/i,
     /^\/sendtochannel(?:$|\/)/i,
     /^\/apim(?:$|\/)/i,
     '/apim',
