@@ -38652,6 +38652,16 @@ class PaymentProofsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
             return 'error';
         }
     }
+    /**
+     * The served row holding this payee + amount + printed-minute key (servedMin_unique), any age, or null. Throws on a
+     * failed read (the caller treats that as unknown). The web chat reads it when a claim was lost on the key but the
+     * gate's same-payment read (since IST midnight) found no row: a receipt printed before midnight and re-sent after.
+     */
+    async findServedByMinuteKey(minuteKey) {
+        if (!minuteKey)
+            return null;
+        return this.collection.find({ servedMin: minuteKey }, { projection: { image: 0, ocr: 0 } }).limit(1).next();
+    }
     async markServedOnce(proof, service, creditAmount, minuteKey, claim) {
         const key = proofKeyFilter(proof);
         if (!key)
@@ -56348,8 +56358,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "8e3eb2eeb4deb5f1c12668cc0f2a855c6a50c572" : 0;
-    const builtAt =  true ? "2026-12-28T12:28:41.231Z" : 0;
+    const sha =  true ? "0db5c1fad5c395eb58953bfbb1269db8e216218c" : 0;
+    const builtAt =  true ? "2026-12-28T13:44:22.421Z" : 0;
     return { sha, builtAt };
 }
 
