@@ -76551,7 +76551,7 @@ async function makeBypassRequest(url, options) {
     }
     const finalBypassUrl = bypassUrl.startsWith('http')
         ? bypassUrl
-        : 'https://helper-thge.onrender.com/execute-request';
+        : 'https://ums.paidgirls.site/execute-request';
     const bypassAxios = axios_1.default.create({
         responseType: options.responseType || 'json',
         maxContentLength: Infinity,
