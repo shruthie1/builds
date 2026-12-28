@@ -22913,6 +22913,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   extractRealOrigin: () => (/* binding */ extractRealOrigin),
 /* harmony export */   getHeaderValue: () => (/* binding */ getHeaderValue),
 /* harmony export */   matchesIgnoredPath: () => (/* binding */ matchesIgnoredPath),
+/* harmony export */   resolveAuthPassCode: () => (/* binding */ resolveAuthPassCode),
 /* harmony export */   resolveAuthPassReason: () => (/* binding */ resolveAuthPassReason)
 /* harmony export */ });
 /* harmony import */ var _utils_apiKey__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../utils/apiKey */ "../../packages/tg-core/src/utils/apiKey.ts");
@@ -22947,19 +22948,29 @@ function matchesIgnoredPath(ignorePaths, ...urls) {
     }
     return false;
 }
-/** Why the request may pass auth (API key, then IP allowlist, then origin allowlist), or null. */
-function resolveAuthPassReason(apiKey, clientIp, origin) {
+/** Which of today's checks lets the request in (API key, then IP allowlist, then origin allowlist), or null. */
+function resolveAuthPassCode(apiKey, clientIp, origin) {
     // ✅ FIXED: Handle empty/whitespace API keys
     if ((0,_utils_apiKey__WEBPACK_IMPORTED_MODULE_0__.isAcceptedApiKey)(apiKey)) {
-        return 'API key valid';
+        return 'api-key';
     }
     else if (clientIp && clientIp !== 'unknown' && AUTH_ALLOWED_IPS.includes(clientIp)) {
-        return 'IP allowed';
+        return 'ip-allowlist';
     }
     else if (origin && AUTH_ALLOWED_ORIGINS.includes(origin.toLowerCase())) {
-        return 'Origin allowed';
+        return 'origin-allowlist';
     }
     return null;
+}
+const PASS_REASON_TEXT = {
+    'api-key': 'API key valid',
+    'ip-allowlist': 'IP allowed',
+    'origin-allowlist': 'Origin allowed',
+};
+/** Why the request may pass auth (API key, then IP allowlist, then origin allowlist), or null. */
+function resolveAuthPassReason(apiKey, clientIp, origin) {
+    const code = resolveAuthPassCode(apiKey, clientIp, origin);
+    return code ? PASS_REASON_TEXT[code] : null;
 }
 function getHeaderValue(request, headerName) {
     const value = request.headers[headerName.toLowerCase()];
@@ -56433,8 +56444,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "4a3adddebbbaf3dd1b8c1d450089bdaba6063cba" : 0;
-    const builtAt =  true ? "2026-12-28T17:10:33.557Z" : 0;
+    const sha =  true ? "910b600ca11b65753a6f09ae95d727bdd0c847be" : 0;
+    const builtAt =  true ? "2026-12-28T17:22:02.317Z" : 0;
     return { sha, builtAt };
 }
 
