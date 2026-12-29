@@ -67932,8 +67932,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "a6464ce4e924cec1c5f56356ecf91f60f80a6bde" : 0;
-    const builtAt =  true ? "2026-12-29T05:48:57.435Z" : 0;
+    const sha =  true ? "0d1c05ca6379521e21d8b5bdeccecd6e8fbfbfb1" : 0;
+    const builtAt =  true ? "2026-12-29T19:30:12.633Z" : 0;
     return { sha, builtAt };
 }
 
@@ -121098,6 +121098,10 @@ const UPI_ID_VALUE = /\bup[it][ \t]*id\b[ \t]*[:\-]?[ \t]*(\S+)/gi;
 const PLAIN_WORD = /^[a-z][a-z._-]{2,39}$/i;
 /** The next receipt label: the value before it stood alone on its line even when line breaks became single spaces. */
 const NEXT_LABEL = /^(?:from|paid|debited|sent|utr|up[it]|transaction|txn|ref|banking)\b/i;
+/** A column heading beside "UPI ID" in a receipt printed as a table (Canara ai1Pe: "UPI ID <tab> Remarks"), never an id. */
+const COLUMN_HEADING = /^(?:remarks?|notes?|message|comments?|description|details?|status|amount|bank|name|date|time|mode|type)$/i;
+/** What an id cell of such a table looks like: 6+ characters with a digit or '@', no mask or cut. */
+const ID_CELL = /^(?=.*[@\d])[a-z\d.@_-]{6,}$/i;
 /**
  * Rule 9 (owner 2026-10-25, live shruthi2 chat ..8937 "UPI ID: ShrutiGowda" under "Lakshmi Stores"): the vision read a
  * payee UPI id that is one plain word (no '@', digit, mask or cut), or it read no payee UPI id and the payee half of
@@ -121145,6 +121149,12 @@ function labelledUpiNotAnId(e, ownUpiIds) {
         const alone = next === '' || gap.includes('\n') || gap.length >= 2 || NEXT_LABEL.test(next);
         if (!alone)
             continue;
+        // A table: the word is the next column's heading, and the id is the first cell of the row below. Judge that cell.
+        if (COLUMN_HEADING.test(value)) {
+            if (ID_CELL.test(next) && !next.includes('..') && notOurs(next))
+                return true;
+            continue;
+        }
         if (notOurs(value))
             return true;
     }
