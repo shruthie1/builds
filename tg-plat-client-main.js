@@ -26596,6 +26596,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   LIVE_LEASE_TTL_MS: () => (/* reexport safe */ _lease__WEBPACK_IMPORTED_MODULE_1__.LIVE_LEASE_TTL_MS),
 /* harmony export */   LIVE_OVERRIDE_TAG: () => (/* reexport safe */ _lease__WEBPACK_IMPORTED_MODULE_1__.LIVE_OVERRIDE_TAG),
 /* harmony export */   LeaseHeldByCmsError: () => (/* reexport safe */ _live_lease_binding__WEBPACK_IMPORTED_MODULE_2__.LeaseHeldByCmsError),
+/* harmony export */   LeaseHeldByLiveError: () => (/* reexport safe */ _live_lease_binding__WEBPACK_IMPORTED_MODULE_2__.LeaseHeldByLiveError),
 /* harmony export */   LeaseUnverifiedError: () => (/* reexport safe */ _live_lease_binding__WEBPACK_IMPORTED_MODULE_2__.LeaseUnverifiedError),
 /* harmony export */   LiveLeaseBinding: () => (/* reexport safe */ _live_lease_binding__WEBPACK_IMPORTED_MODULE_2__.LiveLeaseBinding),
 /* harmony export */   LiveLeaseBlockedError: () => (/* reexport safe */ _live_lease_binding__WEBPACK_IMPORTED_MODULE_2__.LiveLeaseBlockedError),
@@ -26615,11 +26616,13 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   isCmsHolder: () => (/* reexport safe */ _lease__WEBPACK_IMPORTED_MODULE_1__.isCmsHolder),
 /* harmony export */   isPidAlive: () => (/* reexport safe */ _lease__WEBPACK_IMPORTED_MODULE_1__.isPidAlive),
 /* harmony export */   leaseOwnerId: () => (/* reexport safe */ _lease__WEBPACK_IMPORTED_MODULE_1__.leaseOwnerId),
+/* harmony export */   liveAlertNotice: () => (/* reexport safe */ _live_alert_notice__WEBPACK_IMPORTED_MODULE_5__.liveAlertNotice),
 /* harmony export */   parseLeaseOwner: () => (/* reexport safe */ _lease__WEBPACK_IMPORTED_MODULE_1__.parseLeaseOwner),
 /* harmony export */   processLeaseOwner: () => (/* reexport safe */ _live_lease_binding__WEBPACK_IMPORTED_MODULE_2__.processLeaseOwner),
 /* harmony export */   releaseLease: () => (/* reexport safe */ _lease__WEBPACK_IMPORTED_MODULE_1__.releaseLease),
 /* harmony export */   reportLiveOverride: () => (/* reexport safe */ _lease__WEBPACK_IMPORTED_MODULE_1__.reportLiveOverride),
 /* harmony export */   resolvingLeaseStore: () => (/* reexport safe */ _live_lease_binding__WEBPACK_IMPORTED_MODULE_2__.resolvingLeaseStore),
+/* harmony export */   sendLiveAlert: () => (/* reexport safe */ _lease__WEBPACK_IMPORTED_MODULE_1__.sendLiveAlert),
 /* harmony export */   sessionAuthKey: () => (/* reexport safe */ _session_auth_key__WEBPACK_IMPORTED_MODULE_3__.sessionAuthKey)
 /* harmony export */ });
 /* harmony import */ var _types__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ./types */ "../../packages/tg-core/src/account-lease/types.ts");
@@ -26627,6 +26630,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _live_lease_binding__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ./live-lease-binding */ "../../packages/tg-core/src/account-lease/live-lease-binding.ts");
 /* harmony import */ var _session_auth_key__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ./session-auth-key */ "../../packages/tg-core/src/account-lease/session-auth-key.ts");
 /* harmony import */ var _mobile__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ./mobile */ "../../packages/tg-core/src/account-lease/mobile.ts");
+/* harmony import */ var _live_alert_notice__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ./live-alert-notice */ "../../packages/tg-core/src/account-lease/live-alert-notice.ts");
+
 
 
 
@@ -26665,7 +26670,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   leaseOwnerId: () => (/* binding */ leaseOwnerId),
 /* harmony export */   parseLeaseOwner: () => (/* binding */ parseLeaseOwner),
 /* harmony export */   releaseLease: () => (/* binding */ releaseLease),
-/* harmony export */   reportLiveOverride: () => (/* binding */ reportLiveOverride)
+/* harmony export */   reportLiveOverride: () => (/* binding */ reportLiveOverride),
+/* harmony export */   sendLiveAlert: () => (/* binding */ sendLiveAlert)
 /* harmony export */ });
 /* harmony import */ var node_os__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! node:os */ "node:os");
 /* harmony import */ var node_os__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(node_os__WEBPACK_IMPORTED_MODULE_0__);
@@ -26677,9 +26683,11 @@ __webpack_require__.r(__webpack_exports__);
  *
  * - Parked holders FAIL CLOSED: a store error is "no lease" on acquire and "lost" on check.
  * - Live holders FAIL OPEN: a store error means "proceed without a lease", a parked holder is asked to
- *   preempt and is overridden after PREEMPT_WAIT_MS, another live holder is overridden at once (and
- *   reported: LIVE_OVERRIDE unless it is a dead pid on this host), and a failed renew re-acquires
- *   (never disconnects).
+ *   preempt and is overridden after PREEMPT_WAIT_MS, and a failed renew re-acquires (never disconnects).
+ * - Another LIVE holder with an unexpired lease is never overridden (2026-12-28: a VM move overlapped two copies on
+ *   one session). The acquire reports liveBlockedBy and the caller does not connect; it retries until that lease is
+ *   released (a clean shutdown releases it) or expires (LIVE_LEASE_TTL_MS). Only a dead pid on THIS host (a restart
+ *   whose lease was not released) is taken at once.
  * - A CMS holder (CommonTgService health check / rotation / heal on the pool key) is NEVER overridden and never
  *   failed open over: live waits for it (bounded by CMS_LEASE_WAIT_MS), then reports blockedBy so the caller
  *   does not connect. A renew never waits for it; when a renew FINDS it (our lease expired and CMS took it) the
@@ -26745,14 +26753,17 @@ function isDeadSameHostHolder(holder, env) {
     const parsed = parseLeaseOwner(holder.owner);
     return parsed !== null && parsed.host === env.hostname() && !env.isPidAlive(parsed.pid);
 }
-/** forceTake refusals (CMS took the lease in the gap) before the acquire gives up with blockedBy. */
+/**
+ * forceTake refusals (CMS or another holder took the lease in the gap) before the acquire gives up: with blockedBy
+ * when CMS holds the lease, with an error otherwise.
+ */
 const MAX_FORCE_TAKE_REFUSALS = 3;
 /**
  * Live acquire: never throws. Waits for a parked holder (then overrides it) and for a CMS holder (never overrides it).
  * - Parked holder: one preempt request, then poll up to preemptWaitMs, then forceTake. A parked holder on this
  *   host whose pid is gone is taken at once (stale_same_host rule; nobody would answer the preempt).
- * - Live holder (another process): forceTake at once (the caller reports it: LIVE_OVERRIDE, or a dead
- *   same-host pid). Waiting would not help: a live holder renews and never yields.
+ * - Live holder (another process): never taken while its lease is unexpired: fence null + liveBlockedBy, the
+ *   caller retries later. A live holder on this host whose pid is gone (a restart) is taken at once.
  * - Held with no visible holder (released between the CAS and the read): one immediate retry, then forceTake.
  * - CMS holder: poll (no preempt request) up to cmsWaitMs; an expired or released CMS lease is taken by tryAcquire.
  *   Still held after the wait: fence null + blockedBy. forceTake refuses a fresh CMS lease (the CAS race), so the
@@ -26806,8 +26817,12 @@ async function acquireLiveLease(store, mobile, holder, opts) {
                 cmsWaitedMs += pollMs;
                 continue;
             }
+            const overrideEnv = opts.overrideEnv ?? DEFAULT_LIVE_OVERRIDE_ENV;
+            if (refused.heldBy && refused.heldBy.kind === 'live' && !isDeadSameHostHolder(refused.heldBy, overrideEnv)) {
+                return { fence: null, waitedMs, overrode: null, liveBlockedBy: refused.heldBy, error: 'held by another live process' };
+            }
             const parkedHolder = refused.heldBy?.kind === 'parked'
-                && !isDeadSameHostHolder(refused.heldBy, opts.overrideEnv ?? DEFAULT_LIVE_OVERRIDE_ENV);
+                && !isDeadSameHostHolder(refused.heldBy, overrideEnv);
             if (parkedHolder && !preemptAsked) {
                 // Final review S1: extend the caller's deadline BEFORE asking, so a slow requestPreempt cannot let
                 // the short (no-parked) deadline fire while the parked holder has not been asked yet.
@@ -26818,16 +26833,28 @@ async function acquireLiveLease(store, mobile, holder, opts) {
             if (!parkedHolder || parkedWaitedMs >= waitMs) {
                 if (stopped())
                     return { fence: null, waitedMs, overrode: null, error: 'stopped', stopped: true };
-                const taken = await store.forceTake(mobile, holder, ttlMs);
+                // Name the holder just read, so a copy that took the lease in between is never replaced.
+                const taken = await store.forceTake(mobile, holder, ttlMs, refused.heldBy?.owner ?? null);
                 if (taken.fence === null || taken.fence === undefined) {
-                    // CMS took the lease between the refused tryAcquire and forceTake: never steal it; re-read and wait.
+                    // CMS or another holder took the lease between the refused tryAcquire and forceTake: never steal
+                    // it; re-read and decide again (a live holder then blocks with liveBlockedBy).
                     const by = taken.heldBy;
+                    forceRefusals += 1;
                     if (by && isCmsHolder(by)) {
                         if (!cmsHolder)
                             opts.onCmsWait?.();
                         cmsHolder = by;
                     }
-                    forceRefusals += 1;
+                    else {
+                        // A holder forceTake will not replace (no owner, unknown kind) must not spin.
+                        if (forceRefusals >= MAX_FORCE_TAKE_REFUSALS) {
+                            return { fence: null, waitedMs, overrode: null, error: 'held: forceTake refused' };
+                        }
+                        if (stopped())
+                            return { fence: null, waitedMs, overrode: null, error: 'stopped', stopped: true };
+                        await opts.sleep(pollMs);
+                        waitedMs += pollMs;
+                    }
                     continue;
                 }
                 return { fence: taken.fence, waitedMs, overrode: taken.previous };
@@ -26893,18 +26920,22 @@ function reportLiveOverride(mobile, where, holder, overrode, env, logger, alert)
         return cls;
     }
     logger?.warn(`${LIVE_OVERRIDE_TAG} live ${where} for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(mobile)} overrode ${holderLabel(overrode)}; now ${holder.owner}. Two live clients may be on this account.`);
-    if (alert) {
-        try {
-            const sent = alert({ mobile, where, holder, overrode, class: cls });
-            if (sent && typeof sent.catch === 'function') {
-                sent.catch((error) => logger?.warn(`${LIVE_OVERRIDE_TAG} alert failed for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(mobile)}: ${describe(error)}`));
-            }
-        }
-        catch (error) {
-            logger?.warn(`${LIVE_OVERRIDE_TAG} alert failed for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(mobile)}: ${describe(error)}`);
+    sendLiveAlert({ mobile, where, holder, overrode, class: cls }, logger, alert);
+    return cls;
+}
+/** Sends one live-lease alert. Never throws (a rejected send is logged). */
+function sendLiveAlert(event, logger, alert) {
+    if (!alert)
+        return;
+    try {
+        const sent = alert(event);
+        if (sent && typeof sent.catch === 'function') {
+            sent.catch((error) => logger?.warn(`${LIVE_OVERRIDE_TAG} alert failed for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(event.mobile)}: ${describe(error)}`));
         }
     }
-    return cls;
+    catch (error) {
+        logger?.warn(`${LIVE_OVERRIDE_TAG} alert failed for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(event.mobile)}: ${describe(error)}`);
+    }
 }
 /** Real host and pid checks (tests inject their own). */
 const DEFAULT_LIVE_OVERRIDE_ENV = { hostname: node_os__WEBPACK_IMPORTED_MODULE_0__.hostname, isPidAlive };
@@ -26919,6 +26950,7 @@ class LiveLeaseKeeper {
         this.inFlight = null;
         this.stopped = false;
         this.cmsBlock = null;
+        this.liveBlock = null;
         this.provenUntil = 0;
         this.inFlightStartedAt = 0;
         /** Bumped per step; a step that is no longer current changes nothing when it finally settles. */
@@ -26945,6 +26977,10 @@ class LiveLeaseKeeper {
     }
     get fence() {
         return this.currentFence;
+    }
+    /** The other live holder the last re-acquire found on this key (null once renew or re-acquire succeeds). */
+    get blockedByLive() {
+        return this.liveBlock;
     }
     /** The CMS holder the last re-acquire found on this key (null once renew or re-acquire succeeds). */
     get blockedByCms() {
@@ -26988,6 +27024,7 @@ class LiveLeaseKeeper {
                     if (stale())
                         return;
                     this.cmsBlock = null;
+                    this.liveBlock = null;
                     this.markProven(renewStartedAt);
                     return;
                 }
@@ -27029,6 +27066,18 @@ class LiveLeaseKeeper {
             }
             return;
         }
+        if (result.fence === null && result.liveBlockedBy) {
+            // Another live process holds the lease now (ours lapsed, or an older build took it). This client is NOT
+            // disconnected (owner decision 2026-12-28); a reconnect of this key waits (binding revalidate: 'live_held').
+            // One alert per episode: a new episode starts when no block was set or another holder took it.
+            const newEpisode = this.liveBlock?.owner !== result.liveBlockedBy.owner;
+            this.liveBlock = result.liveBlockedBy;
+            if (newEpisode) {
+                sendLiveAlert({ mobile: this.mobile, where: 'lost_to_live', holder: this.holder, overrode: result.liveBlockedBy, class: 'live_conflict' }, this.opts.logger, this.opts.alert);
+            }
+            this.opts.logger?.warn(`${LIVE_OVERRIDE_TAG} live re-acquire for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(this.mobile)}: held by another live process (${result.liveBlockedBy.owner}); this client stays connected, two live clients may be on this account`);
+            return;
+        }
         if (result.fence === null) {
             this.opts.logger?.warn(`[lease] live re-acquire for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_1__.maskMobile)(this.mobile)} proceeded without a lease: ${result.error ?? 'unknown'}`);
             return;
@@ -27041,6 +27090,7 @@ class LiveLeaseKeeper {
         }
         this.currentFence = result.fence;
         this.cmsBlock = null;
+        this.liveBlock = null;
         this.markProven(acquireStartedAt);
     }
     /**
@@ -27065,6 +27115,72 @@ class LiveLeaseKeeper {
 
 /***/ },
 
+/***/ "../../packages/tg-core/src/account-lease/live-alert-notice.ts"
+/*!*********************************************************************!*\
+  !*** ../../packages/tg-core/src/account-lease/live-alert-notice.ts ***!
+  \*********************************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   liveAlertNotice: () => (/* binding */ liveAlertNotice)
+/* harmony export */ });
+/* harmony import */ var _utils_notification_format__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ../utils/notification-format */ "../../packages/tg-core/src/utils/notification-format.ts");
+/* harmony import */ var _lease__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ./lease */ "../../packages/tg-core/src/account-lease/lease.ts");
+
+
+function hostPid(owner) {
+    const parsed = (0,_lease__WEBPACK_IMPORTED_MODULE_1__.parseLeaseOwner)(owner);
+    return parsed ? `${parsed.host} pid ${parsed.pid}` : owner;
+}
+/** The operator notice for a live-lease alert (both apps send it to ACCOUNT_NOTIFICATIONS). */
+function liveAlertNotice(event) {
+    const other = `${event.overrode.app} ${event.overrode.clientId ?? ''} ${event.overrode.owner}`.replace(/\s+/g, ' ').trim();
+    if (event.where === 'lost_to_live') {
+        return {
+            title: "Two live clients on one session",
+            severity: _utils_notification_format__WEBPACK_IMPORTED_MODULE_0__.NotificationSeverity.CRITICAL,
+            summary: `This client is connected, but ${hostPid(event.overrode.owner)} holds its lease. Stop one of them.`,
+            fields: [
+                { label: "Mobile", value: event.mobile },
+                { label: "Other holder", value: other },
+                { label: "This process", value: event.holder.owner },
+            ],
+            tags: ["account-lease", "live-conflict"],
+        };
+    }
+    if (event.where === 'blocked_by_live') {
+        return {
+            title: "Connect blocked by another live copy",
+            severity: _utils_notification_format__WEBPACK_IMPORTED_MODULE_0__.NotificationSeverity.WARNING,
+            summary: `Waiting: ${hostPid(event.overrode.owner)} holds the lease. This process connects when it stops or its lease expires.`,
+            fields: [
+                { label: "Mobile", value: event.mobile },
+                { label: "Blocked by", value: hostPid(event.overrode.owner) },
+                { label: "Holder", value: other },
+                { label: "This process", value: event.holder.owner },
+            ],
+            tags: ["account-lease", "live-blocked"],
+        };
+    }
+    return {
+        title: "Live lease override",
+        severity: _utils_notification_format__WEBPACK_IMPORTED_MODULE_0__.NotificationSeverity.WARNING,
+        summary: `Took the lease from ${hostPid(event.overrode.owner)}.`,
+        fields: [
+            { label: "Mobile", value: event.mobile },
+            { label: "Step", value: event.where },
+            { label: "Overrode", value: other },
+            { label: "Now", value: event.holder.owner },
+        ],
+        tags: ["account-lease", "live-override"],
+    };
+}
+
+
+/***/ },
+
 /***/ "../../packages/tg-core/src/account-lease/live-lease-binding.ts"
 /*!**********************************************************************!*\
   !*** ../../packages/tg-core/src/account-lease/live-lease-binding.ts ***!
@@ -27079,6 +27195,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   LIVE_ACQUIRE_FAST_DEADLINE_MS: () => (/* binding */ LIVE_ACQUIRE_FAST_DEADLINE_MS),
 /* harmony export */   LIVE_LEASE_BLOCK_RETRY_MS: () => (/* binding */ LIVE_LEASE_BLOCK_RETRY_MS),
 /* harmony export */   LeaseHeldByCmsError: () => (/* binding */ LeaseHeldByCmsError),
+/* harmony export */   LeaseHeldByLiveError: () => (/* binding */ LeaseHeldByLiveError),
 /* harmony export */   LeaseUnverifiedError: () => (/* binding */ LeaseUnverifiedError),
 /* harmony export */   LiveLeaseBinding: () => (/* binding */ LiveLeaseBinding),
 /* harmony export */   LiveLeaseBlockedError: () => (/* binding */ LiveLeaseBlockedError),
@@ -27109,6 +27226,7 @@ __webpack_require__.r(__webpack_exports__);
  * AUTH_KEY_DUPLICATED, then retirement). A store error or a hung store is retried inside the deadline, then the
  * outcome is 'unverified': the caller does not connect and retries later (review 2026-11-30 MEDIUM-5, M1a).
  * A fresh CMS lease: hold waits for it, then 'cms_held' (do not connect).
+ * A fresh lease of another live process (not a dead pid on this host): 'live_held' at once (do not connect, retry).
  *
  * An already connected main is kept through store errors: a failed renew re-acquires and never disconnects. Only an
  * OBSERVED CMS holder on the key (our lease expired and CMS took it) drops the keeper and fires onCmsTakeover, so the
@@ -27144,11 +27262,11 @@ function resolvingLeaseStore(resolve) {
         check: (mobile, owner, fence) => get().check(mobile, owner, fence),
         release: (mobile, owner, fence, opts) => (opts ? get().release(mobile, owner, fence, opts) : get().release(mobile, owner, fence)),
         requestPreempt: (mobile, by) => get().requestPreempt(mobile, by),
-        forceTake: (mobile, holder, ttlMs) => get().forceTake(mobile, holder, ttlMs),
+        forceTake: (mobile, holder, ttlMs, expectedOwner) => get().forceTake(mobile, holder, ttlMs, expectedOwner),
         read: (mobile) => get().read(mobile),
     };
 }
-/** Pause between connect retries while the lease blocks a connect (CMS on the key, or the lease unreadable). */
+/** Pause between connect retries while the lease blocks a connect (CMS on the key, another live process, or the lease unreadable). */
 const LIVE_LEASE_BLOCK_RETRY_MS = 30000;
 /**
  * Thrown by a TelegramManager when hold() does not allow a connect. Not a Telegram error and not permanent: the
@@ -27176,10 +27294,19 @@ class LeaseUnverifiedError extends LiveLeaseBlockedError {
         this.name = 'LeaseUnverifiedError';
     }
 }
+/** hold() returned 'live_held': another live process holds this account's lease, so this process must not connect. */
+class LeaseHeldByLiveError extends LiveLeaseBlockedError {
+    constructor(mobile) {
+        super(mobile, 'live', `account lease for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(mobile)} is held by another live process; not connecting until it is released or expires`);
+        this.name = 'LeaseHeldByLiveError';
+    }
+}
 /** The one gate before `new TelegramClient`: throws a LiveLeaseBlockedError unless the outcome allows a connect. */
 function assertLeaseAllowsConnect(mobile, outcome) {
     if (outcome === 'cms_held')
         throw new LeaseHeldByCmsError(mobile);
+    if (outcome === 'live_held')
+        throw new LeaseHeldByLiveError(mobile);
     if (outcome === 'unverified')
         throw new LeaseUnverifiedError(mobile);
 }
@@ -27206,10 +27333,23 @@ class LiveLeaseBinding {
          */
         this.blocks = new Map();
         this.takeoverListeners = [];
+        /** mobile -> owner of the live holder this process was last alerted about as blocking its connect. */
+        this.liveBlockAlerted = new Map();
         this.opts = opts;
     }
     get owner() {
         return this.opts.owner;
+    }
+    /**
+     * This process may not connect `mobile` because another live process holds its lease (an acquire that got
+     * 'live_held', or the self-connect gate). Alerts once per episode, naming the blocking host and pid; the
+     * episode ends when this process holds the lease or another holder blocks it. Never throws.
+     */
+    reportLiveBlock(mobile, other) {
+        if (this.liveBlockAlerted.get(mobile) === other.owner)
+            return;
+        this.liveBlockAlerted.set(mobile, other.owner);
+        (0,_lease__WEBPACK_IMPORTED_MODULE_2__.sendLiveAlert)({ mobile, where: 'blocked_by_live', holder: this.holder(), overrode: other, class: 'live_conflict' }, this.opts.logger, this.opts.alert);
     }
     isHeld(mobile) {
         return this.keepers.has(mobile);
@@ -27325,6 +27465,11 @@ class LiveLeaseBinding {
                 return 'no_lease';
             this.opts.logger.warn(`[lease] hold for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(mobile)}: held by cms (${cms}); not connecting on this key, retry later`);
             return 'cms_held';
+        }
+        const live = keeper.blockedByLive;
+        if (live) {
+            this.opts.logger.warn(`[lease] hold for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(mobile)}: held by another live process (${live.owner}); not reconnecting on this key until it is released or expires`);
+            return 'live_held';
         }
         if (keeper.validUntil > this.clock())
             return 'already_held';
@@ -27462,7 +27607,7 @@ class LiveLeaseBinding {
         const acquiring = (async () => {
             let result = await once();
             for (let attempt = 1; attempt < STORE_RETRY_ATTEMPTS; attempt += 1) {
-                if (result.fence !== null || result.blockedBy || result.stopped || stop())
+                if (result.fence !== null || result.blockedBy || result.liveBlockedBy || result.stopped || stop())
                     return result;
                 await sleep(pollMs);
                 if (stop())
@@ -27495,7 +27640,13 @@ class LiveLeaseBinding {
                     return late.fence !== null ? this.releaseLate(mobile, token, holder.owner, late.fence) : undefined;
                 }).catch(() => undefined);
             }
+            const liveBlockedBy = first !== 'timeout' ? first.liveBlockedBy : undefined;
             const blockedBy = first !== 'timeout' ? first.blockedBy : undefined;
+            if (liveBlockedBy && !blockedBy && !cmsSeen) {
+                this.opts.logger.warn(`[lease] live acquire for ${(0,_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_3__.maskMobile)(mobile)}: held by another live process (${liveBlockedBy.owner}, ${liveBlockedBy.app}${liveBlockedBy.clientId ? ` ${liveBlockedBy.clientId}` : ''}); not connecting on this key until it is released or expires`);
+                this.reportLiveBlock(mobile, liveBlockedBy);
+                return 'live_held';
+            }
             if (blockedBy)
                 this.mark(mobile, 'cms', blockedBy.owner);
             else if (cmsSeen)
@@ -27511,6 +27662,7 @@ class LiveLeaseBinding {
             return 'unverified';
         }
         this.blocks.delete(mobile);
+        this.liveBlockAlerted.delete(mobile);
         const keeper = new _lease__WEBPACK_IMPORTED_MODULE_2__.LiveLeaseKeeper(this.opts.store, mobile, holder, first.fence, {
             ttlMs: this.opts.ttlMs,
             renewMs: this.opts.renewMs ?? _lease__WEBPACK_IMPORTED_MODULE_2__.LIVE_LEASE_RENEW_MS,
@@ -27647,6 +27799,121 @@ function sessionAuthKey(session) {
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 
+
+
+/***/ },
+
+/***/ "../../packages/tg-core/src/boot/self-connect.ts"
+/*!*******************************************************!*\
+  !*** ../../packages/tg-core/src/boot/self-connect.ts ***!
+  \*******************************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   BOOT_ID: () => (/* binding */ BOOT_ID),
+/* harmony export */   PUBLIC_CHECK_TIMEOUT_MS: () => (/* binding */ PUBLIC_CHECK_TIMEOUT_MS),
+/* harmony export */   defaultFetchProcessInfo: () => (/* binding */ defaultFetchProcessInfo),
+/* harmony export */   isOtherLiveCopy: () => (/* binding */ isOtherLiveCopy),
+/* harmony export */   publicAddressIsThisProcess: () => (/* binding */ publicAddressIsThisProcess),
+/* harmony export */   selfConnectGate: () => (/* binding */ selfConnectGate)
+/* harmony export */ });
+/* harmony import */ var axios__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! axios */ "axios");
+/* harmony import */ var axios__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(axios__WEBPACK_IMPORTED_MODULE_0__);
+/* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! node:crypto */ "node:crypto");
+/* harmony import */ var node_crypto__WEBPACK_IMPORTED_MODULE_1___default = /*#__PURE__*/__webpack_require__.n(node_crypto__WEBPACK_IMPORTED_MODULE_1__);
+/* harmony import */ var _account_lease_lease__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../account-lease/lease */ "../../packages/tg-core/src/account-lease/lease.ts");
+
+
+
+/**
+ * Self-connect gate (2026-12-28): a tg-aut or promote process starts its own Telegram connection only when
+ * 1. its public address (client `repl` / `promoteRepl`, i.e. nginx) answers /getprocessid with THIS process
+ *    (process id AND a random per-boot id, so a pid that repeats on another VM or a cached answer never matches), and
+ * 2. no other live process of the same app and client holds a fresh lease on its accounts.
+ * Any doubt (no address, address down, store unreadable) is a "no": the caller waits and asks again later.
+ * This replaces the onrender coordinators (uptimebot / promoteChecker), which ran check 1 from outside.
+ */
+/** Random per process start. /getprocessid returns it as BootId. */
+const BOOT_ID = (0,node_crypto__WEBPACK_IMPORTED_MODULE_1__.randomUUID)();
+const PUBLIC_CHECK_TIMEOUT_MS = 10000;
+/** One plain GET: no retries, no bypass relay, no cache. A non-200 answer throws. */
+const defaultFetchProcessInfo = async (url) => {
+    const response = await axios__WEBPACK_IMPORTED_MODULE_0___default().get(url, {
+        timeout: PUBLIC_CHECK_TIMEOUT_MS,
+        headers: { "Cache-Control": "no-cache", Pragma: "no-cache" },
+        validateStatus: (status) => status === 200,
+    });
+    return response.data;
+};
+function normaliseBase(base) {
+    const trimmed = (base ?? "").trim().replace(/\/+$/, "");
+    return /^https?:\/\/[^/\s]+/i.test(trimmed) ? trimmed : null;
+}
+function describe(error) {
+    return error instanceof Error ? error.message : String(error);
+}
+/**
+ * A holder that is another running copy of this app and client: same app and clientId, not this process,
+ * and not a dead pid on this host (a restart on the same VM). Parked and CMS holders are not copies: the
+ * normal lease acquire handles them.
+ */
+function isOtherLiveCopy(holder, input) {
+    if (!holder || holder.kind !== "live")
+        return false;
+    if (holder.owner === input.myLeaseOwner)
+        return false;
+    if (holder.app !== input.app)
+        return false;
+    if ((holder.clientId ?? "") !== (input.clientId ?? ""))
+        return false;
+    return (0,_account_lease_lease__WEBPACK_IMPORTED_MODULE_2__.classifyLiveOverride)(holder, input.overrideEnv ?? _account_lease_lease__WEBPACK_IMPORTED_MODULE_2__.DEFAULT_LIVE_OVERRIDE_ENV) === "live_conflict";
+}
+/** Check 1 only: does the public address answer with this very process? */
+async function publicAddressIsThisProcess(input) {
+    const base = normaliseBase(input.publicBase);
+    if (!base)
+        return { ok: false, reason: "no_public_address", detail: "public address is not set" };
+    const bootId = input.bootId ?? BOOT_ID;
+    const fetchInfo = input.fetchProcessInfo ?? defaultFetchProcessInfo;
+    const url = `${base}${input.processIdPath}?t=${Date.now()}`;
+    let body;
+    try {
+        body = await fetchInfo(url);
+    }
+    catch (error) {
+        return { ok: false, reason: "public_unreachable", detail: describe(error) };
+    }
+    const answer = (body && typeof body === "object" ? body : {});
+    const sameProcess = String(answer.ProcessId ?? "") === String(input.processId);
+    const sameBoot = String(answer.BootId ?? "") === bootId;
+    if (sameProcess && sameBoot)
+        return { ok: true };
+    return {
+        ok: false,
+        reason: "other_process",
+        detail: `public address answered process ${String(answer.ProcessId ?? "?")}, this is ${String(input.processId)}`,
+    };
+}
+/** Both checks, cheapest first. Never throws. */
+async function selfConnectGate(input) {
+    const publicCheck = await publicAddressIsThisProcess(input);
+    if (!publicCheck.ok)
+        return publicCheck;
+    let holders;
+    try {
+        holders = await input.liveHolders();
+    }
+    catch (error) {
+        return { ok: false, reason: "lease_unreadable", detail: describe(error) };
+    }
+    const other = holders.find((holder) => isOtherLiveCopy(holder, input));
+    if (other) {
+        return { ok: false, reason: "other_live_copy", detail: `live lease held by ${other.owner}`, holder: other };
+    }
+    return { ok: true };
+}
 
 
 /***/ },
@@ -35557,16 +35824,17 @@ async function makeBypassRequest(url, options) {
     if (!bypassUrl) {
         throw new Error("Bypass URL is not provided");
     }
-    const finalBypassUrl = bypassUrl.startsWith("http")
-        ? bypassUrl
-        : "https://helper-thge.onrender.com/execute-request";
+    // No hard-coded relay (the old onrender helper fallback is gone, 2026-12-28): only a configured http(s) URL.
+    if (!/^https?:\/\//i.test(bypassUrl)) {
+        throw new Error("Bypass URL is not an http(s) URL");
+    }
     const bypassAxios = axios__WEBPACK_IMPORTED_MODULE_0___default().create({
         responseType: options.responseType || "json",
         maxContentLength: Infinity,
         maxBodyLength: Infinity,
         timeout: options.timeout || 30000,
     });
-    const response = await bypassAxios.post(finalBypassUrl, {
+    const response = await bypassAxios.post(bypassUrl, {
         url,
         method: options.method,
         headers: options.headers,
@@ -42752,8 +43020,10 @@ class AccountLeasesRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
      * Take the lease whoever holds it, EXCEPT an unexpired CMS lease (CommonTgService on the pool key, 2026-11-30):
      * that one is never overwritten (fence null + heldBy). Two steps like tryAcquire, because Mongo refuses `$expr`
      * in an upsert filter: make sure the doc exists, then a `$$NOW` CAS that skips a fresh CMS holder.
+     * `expectedOwner`: replace only the holder the caller just read (null = no holder) or an expired
+     * lease, so a live copy that took the lease in between is never overwritten. Undefined keeps the old rule.
      */
-    async forceTake(mobile, holder, ttlMs) {
+    async forceTake(mobile, holder, ttlMs, expectedOwner) {
         const id = leaseId(mobile);
         return this.guardStrict(`forceTake(${mobile})`, async () => {
             try {
@@ -42769,7 +43039,16 @@ class AccountLeasesRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
                     { $gt: ['$until', '$$NOW'] },
                 ],
             };
-            const before = await this.collection.findOneAndUpdate({ _id: id, $expr: { $not: [freshCms] } }, [
+            const notFreshCms = { $not: [freshCms] };
+            const onlyExpected = expectedOwner === undefined ? null : {
+                $or: [
+                    { $lte: ['$until', '$$NOW'] },
+                    expectedOwner === null
+                        ? { $eq: [{ $ifNull: ['$holder', null] }, null] }
+                        : { $eq: ['$holder.owner', expectedOwner] },
+                ],
+            };
+            const before = await this.collection.findOneAndUpdate({ _id: id, $expr: onlyExpected ? { $and: [notFreshCms, onlyExpected] } : notFreshCms }, [
                 {
                     $set: {
                         fence: { $add: [{ $ifNull: ['$fence', 0] }, 1] },
@@ -42785,7 +43064,8 @@ class AccountLeasesRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
             const prev = before;
             if (!prev) {
                 const current = await this.collection.findOne({ _id: id }, T);
-                // heldBy null: the CMS lease was released or expired in between; the caller re-reads and retries.
+                // Not taken: a fresh CMS lease, or (expectedOwner) another holder took it in between. The caller
+                // re-reads and decides again; heldBy null means it was released in between.
                 return { fence: null, heldBy: current?.holder ?? null, until: current?.until ?? null };
             }
             return { fence: (prev.fence ?? 0) + 1, previous: prev.holder ?? null };
@@ -66194,6 +66474,13 @@ __webpack_require__.r(__webpack_exports__);
 
 
 const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_27__.Logger("tg-aut:app");
+/** Backoff between resumes of unfinished boot steps (2, 4, 8, 16, then 30 min). */
+const BOOT_RESUME_BASE_MS = 120000;
+const BOOT_RESUME_MAX_MS = 30 * 60000;
+const logRestored = (what, count) => {
+    if (count > 0)
+        logger.log(`[BOOT] restored: ${what}=${count}`);
+};
 const sendAnalyticsNotice = (title, text, tag) => (0,_app_notifications__WEBPACK_IMPORTED_MODULE_46__.sendAppOperatorNotification)({
     title,
     severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.NotificationSeverity.WARNING,
@@ -66302,6 +66589,17 @@ async function restoreCallStateAfterRestart() {
 class ExpressServer {
     constructor() {
         this.connectionBootstrapPromise = null;
+        /**
+         * Boot steps that already ran in this process (2026-12-29). A later bootstrap (self-connect after a
+         * network drop, or /trytoconnect) skips them and only reconnects Telegram, so queues are restored once and only
+         * one event scheduler ever runs. A step that failed is not marked and runs on the next bootstrap.
+         */
+        this.bootStepsDone = new Set();
+        /** Telegram connected at least once in this process; later boot failures are resumed from the health tick. */
+        this.telegramReached = false;
+        this.bootComplete = false;
+        this.bootResumeFailures = 0;
+        this.nextBootResumeAt = 0;
         this.app = express__WEBPACK_IMPORTED_MODULE_0___default()();
         this.app.set("case sensitive routing", false);
         this.server = null;
@@ -66572,29 +66870,97 @@ class ExpressServer {
      * Connect Telegram client and start jobs.
      */
     async connectTelegramRuntime() {
-        await seedRestartSafeState();
-        // A CMS lease on the main's key (or an unreadable lease) is retried here, never a boot failure (review 2026-11-30 LOW).
-        await _telegram_telegram_manager__WEBPACK_IMPORTED_MODULE_5__.TelegramManager.startWhenLeaseAllows();
-        await (0,telegram_Helpers__WEBPACK_IMPORTED_MODULE_3__.sleep)(10000);
-        await (0,_jobs_job_manager__WEBPACK_IMPORTED_MODULE_17__.runJobs)();
-        const delayed = await (0,_jobs_delayed_kinds__WEBPACK_IMPORTED_MODULE_12__.startDelayedQueue)();
-        const outbound = await _outbound_outbound_queue__WEBPACK_IMPORTED_MODULE_13__.outboundQueue.restore((record, chatId) => (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_14__.runOutboundRecord)(_telegram_telegram_manager__WEBPACK_IMPORTED_MODULE_5__.TelegramManager.getClient(), record, chatId));
-        const pictures = await _conversation_inbound_picture_event_queue__WEBPACK_IMPORTED_MODULE_15__.pictureEventQueue.restore(_telegram_telegram_manager__WEBPACK_IMPORTED_MODULE_5__.TelegramManager.getClient());
-        if (delayed + outbound + pictures > 0)
-            logger.log(`[BOOT] restored: delayed=${delayed} outbound=${outbound} pictures=${pictures}`);
-        void restoreCallStateAfterRestart();
-        // Bounded store calls + executor steps + a tick watchdog: one hung step must not freeze every ladder.
-        const eventStore = new _calls_event_ladder_watched_scheduler__WEBPACK_IMPORTED_MODULE_26__.BoundedEventStore(_data_user_data_crud__WEBPACK_IMPORTED_MODULE_4__.UserDataDtoCrud.getInstance().getEventsCollection());
-        await eventStore.ensureIndexes();
-        const eventScheduler = new _calls_event_ladder_watched_scheduler__WEBPACK_IMPORTED_MODULE_26__.WatchedEventScheduler(eventStore, process.env.clientId, _calls_event_ladder_event_executor__WEBPACK_IMPORTED_MODULE_25__.executeEvent, {
-            logger: {
-                log: (m) => logger.log(`[event-scheduler] ${m}`),
-                warn: (m) => logger.warn(`[event-scheduler] ${m}`),
-                error: (m, e) => logger.error(`[event-scheduler] ${m}`, e),
-            },
+        await this.once("seedRestartSafeState", () => seedRestartSafeState());
+        await this.connectTelegram();
+        this.telegramReached = true;
+        // One memo per step: a resume after a failure re-runs only the steps that did not finish.
+        await this.once("settle", () => (0,telegram_Helpers__WEBPACK_IMPORTED_MODULE_3__.sleep)(10000));
+        await this.once("jobs", () => (0,_jobs_job_manager__WEBPACK_IMPORTED_MODULE_17__.runJobs)());
+        await this.once("delayedQueue", async () => logRestored("delayed", await (0,_jobs_delayed_kinds__WEBPACK_IMPORTED_MODULE_12__.startDelayedQueue)()));
+        await this.once("outboundRestore", async () => logRestored("outbound", await _outbound_outbound_queue__WEBPACK_IMPORTED_MODULE_13__.outboundQueue.restore((record, chatId) => (0,_telegram_flood_safe_send__WEBPACK_IMPORTED_MODULE_14__.runOutboundRecord)(_telegram_telegram_manager__WEBPACK_IMPORTED_MODULE_5__.TelegramManager.getClient(), record, chatId))));
+        await this.once("pictureRestore", async () => logRestored("pictures", await _conversation_inbound_picture_event_queue__WEBPACK_IMPORTED_MODULE_15__.pictureEventQueue.restore(_telegram_telegram_manager__WEBPACK_IMPORTED_MODULE_5__.TelegramManager.getClient())));
+        await this.once("callRestore", async () => { void restoreCallStateAfterRestart(); });
+        await this.once("eventScheduler", async () => {
+            // Bounded store calls + executor steps + a tick watchdog: one hung step must not freeze every ladder.
+            const eventStore = new _calls_event_ladder_watched_scheduler__WEBPACK_IMPORTED_MODULE_26__.BoundedEventStore(_data_user_data_crud__WEBPACK_IMPORTED_MODULE_4__.UserDataDtoCrud.getInstance().getEventsCollection());
+            await eventStore.ensureIndexes();
+            const eventScheduler = new _calls_event_ladder_watched_scheduler__WEBPACK_IMPORTED_MODULE_26__.WatchedEventScheduler(eventStore, process.env.clientId, _calls_event_ladder_event_executor__WEBPACK_IMPORTED_MODULE_25__.executeEvent, {
+                logger: {
+                    log: (m) => logger.log(`[event-scheduler] ${m}`),
+                    warn: (m) => logger.warn(`[event-scheduler] ${m}`),
+                    error: (m, e) => logger.error(`[event-scheduler] ${m}`, e),
+                },
+            });
+            eventScheduler.start();
+            logger.log(`EventScheduler started for clientId=${process.env.clientId}`);
         });
-        eventScheduler.start();
-        logger.log(`EventScheduler started for clientId=${process.env.clientId}`);
+        this.bootComplete = true;
+    }
+    /**
+     * Telegram is connected but a later boot step failed (jobs, a queue restore, the event store). The
+     * healthy health tick calls this; it re-runs the bootstrap, which skips every finished step and only reconnects
+     * Telegram if needed. Backoff between tries; one operator alert per episode (sent from the bootstrap catch).
+     */
+    async resumeUnfinishedBoot(now = Date.now()) {
+        if (!this.telegramReached || this.bootComplete)
+            return;
+        // Never start jobs on a mobile that is being swapped out or a process that is going away.
+        if ((0,_telegram_permanent_failure__WEBPACK_IMPORTED_MODULE_22__.isPermanentFailureHandoffActive)() || _telegram_telegram_manager__WEBPACK_IMPORTED_MODULE_5__.TelegramManager.shuttingDown)
+            return;
+        if (this.connectionBootstrapPromise || now < this.nextBootResumeAt)
+            return;
+        logger.warn(`[BOOT] Resuming unfinished boot steps (try ${this.bootResumeFailures + 1})`);
+        await this.startConnectionBootstrap("health:resume").catch(() => { });
+    }
+    /** True once every boot step has finished in this process. */
+    isBootComplete() {
+        return this.bootComplete;
+    }
+    noteBootOutcome(error) {
+        if (!this.telegramReached)
+            return;
+        if (error === null) {
+            if (this.bootResumeFailures > 0)
+                logger.log(`[BOOT] Unfinished boot steps resumed after ${this.bootResumeFailures} failed tries`);
+            this.bootResumeFailures = 0;
+            this.nextBootResumeAt = 0;
+            return;
+        }
+        this.bootResumeFailures += 1;
+        const wait = Math.min(BOOT_RESUME_BASE_MS * 2 ** (this.bootResumeFailures - 1), BOOT_RESUME_MAX_MS);
+        this.nextBootResumeAt = Date.now() + wait;
+        if (this.bootResumeFailures === 1) {
+            void (0,_app_notifications__WEBPACK_IMPORTED_MODULE_46__.sendAppOperatorNotification)({
+                title: "Boot unfinished after Telegram connected",
+                severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_23__.NotificationSeverity.ERROR,
+                summary: `Telegram is up but a boot step failed: ${error instanceof Error ? error.message : String(error)}. Retrying unfinished steps with backoff.`,
+                tags: ["boot", "lifecycle"],
+            }, "Failed to send unfinished boot notification");
+        }
+    }
+    /** Runs a boot step at most once per process (marked only after it succeeds). */
+    async once(step, run) {
+        if (this.bootStepsDone.has(step))
+            return;
+        await run();
+        this.bootStepsDone.add(step);
+    }
+    /**
+     * First boot: start the main (a CMS lease or an unreadable lease is retried here, never a boot failure; review
+     * 2026-11-30 LOW). Later bootstraps: reconnect the existing client, or start it again when it was torn down.
+     * A CMS suspension or runtime recovery already reconnecting is left to finish (no second connect loop).
+     */
+    async connectTelegram() {
+        if (_telegram_telegram_manager__WEBPACK_IMPORTED_MODULE_5__.TelegramManager.reconnectInFlight()) {
+            logger.info(`[BOOT] Telegram reconnect already in progress (CMS suspension or runtime recovery); not starting another`);
+            return;
+        }
+        if (_telegram_telegram_manager__WEBPACK_IMPORTED_MODULE_5__.TelegramManager.instanceExist()) {
+            if (await _telegram_telegram_manager__WEBPACK_IMPORTED_MODULE_5__.TelegramManager.ensureConnected())
+                return;
+            throw new Error("Telegram reconnect failed");
+        }
+        await _telegram_telegram_manager__WEBPACK_IMPORTED_MODULE_5__.TelegramManager.startWhenLeaseAllows();
     }
     /**
      * Canonical connection bootstrap entry point.
@@ -66623,30 +66989,34 @@ class ExpressServer {
                 // unreachable Supabase, or an absent `pg` driver all resolve to "analytics disabled" and
                 // BOOT continues untouched. Placed after the Mongo connect so a failure here can never be
                 // confused with a real database problem.
-                void (0,_tg_analytics__WEBPACK_IMPORTED_MODULE_45__.initAnalytics)({
-                    connectionString: process.env.ANALYTICS_DB_URL,
-                    logger,
-                    // Stamped on promotion_send / conversion_event rows (same value as daily_client.namespace).
-                    service: "tg-aut",
-                    // Spool key + legacy-file adoption: the stable clientId, never process.env.name (the persona
-                    // working name overwrites it and changes on a swap/spelling fix, stranding spool files).
-                    instanceKey: process.env.clientId,
-                    clientId: process.env.clientId,
-                    // Rows the sink definitively dropped (spool full/unwritable, a permanently bad row).
-                    // One operator message per 30 min per process at most; never throws.
-                    onLoss: analyticsLossNotifier,
-                    // Failing for 30 min (rows kept, not lost yet) or orphan spool files.
-                    onStall: analyticsStallNotifier,
-                })
-                    .then((enabled) => logger.info(`[analytics] ${enabled ? "enabled" : "disabled"}`))
-                    .catch(() => { });
-                await _services_cloudinaryService__WEBPACK_IMPORTED_MODULE_28__["default"].getInstance();
-                await _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_16__.stateManager.ensureInitialized();
-                await (0,_payments_upi__WEBPACK_IMPORTED_MODULE_29__.setUpiIds)();
+                await this.once("initAnalytics", async () => {
+                    void (0,_tg_analytics__WEBPACK_IMPORTED_MODULE_45__.initAnalytics)({
+                        connectionString: process.env.ANALYTICS_DB_URL,
+                        logger,
+                        // Stamped on promotion_send / conversion_event rows (same value as daily_client.namespace).
+                        service: "tg-aut",
+                        // Spool key + legacy-file adoption: the stable clientId, never process.env.name (the persona
+                        // working name overwrites it and changes on a swap/spelling fix, stranding spool files).
+                        instanceKey: process.env.clientId,
+                        clientId: process.env.clientId,
+                        // Rows the sink definitively dropped (spool full/unwritable, a permanently bad row).
+                        // One operator message per 30 min per process at most; never throws.
+                        onLoss: analyticsLossNotifier,
+                        // Failing for 30 min (rows kept, not lost yet) or orphan spool files.
+                        onStall: analyticsStallNotifier,
+                    })
+                        .then((enabled) => logger.info(`[analytics] ${enabled ? "enabled" : "disabled"}`))
+                        .catch(() => { });
+                });
+                await this.once("cloudinary", () => _services_cloudinaryService__WEBPACK_IMPORTED_MODULE_28__["default"].getInstance());
+                await this.once("stateManager", () => _conversation_state_user_state__WEBPACK_IMPORTED_MODULE_16__.stateManager.ensureInitialized());
+                await this.once("upiIds", () => (0,_payments_upi__WEBPACK_IMPORTED_MODULE_29__.setUpiIds)());
                 await this.connectTelegramRuntime();
+                this.noteBootOutcome(null);
                 logger.info(`✅ BOOT ready | ${process.env.clientId || "unknown-client"} | ${source}`);
             }
             catch (error) {
+                this.noteBootOutcome(error);
                 if ((0,_telegram_permanent_failure__WEBPACK_IMPORTED_MODULE_22__.isPermanentFailureHandoffActive)()) {
                     logger.warn(`⚠️ BOOT handoff-active | ${process.env.clientId || "unknown-client"} | ${source} | ${(0,_telegram_permanent_failure__WEBPACK_IMPORTED_MODULE_22__.getPermanentFailureHandoffContext)() || "unknown"} | ${error instanceof Error ? error.message : String(error)}`);
                     throw error;
@@ -67562,8 +67932,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "8dd590123cb76a6b7bb4330001566af3c4bbee79" : 0;
-    const builtAt =  true ? "2026-12-28T19:31:36.848Z" : 0;
+    const sha =  true ? "a6464ce4e924cec1c5f56356ecf91f60f80a6bde" : 0;
+    const builtAt =  true ? "2026-12-29T05:48:57.435Z" : 0;
     return { sha, builtAt };
 }
 
@@ -89290,7 +89660,7 @@ class UserDataDtoCrud {
             logger.warn(`[Persona] Failed to load local assignment snapshot for ${clientId}`, error instanceof Error ? error.message : String(error));
         }
         try {
-            const tgcms = process.env.tgmanager || process.env.tgcms;
+            const tgcms = process.env.tgcms || process.env.tgmanager;
             if (tgcms) {
                 logger.debug(`🧍 PERSONA assignment fetch | ${clientId} | ${tgcms}`);
                 const response = await fetch(`${tgcms}/clients/${clientId}/existing-assignments?scope=all`, {
@@ -93902,20 +94272,22 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */ });
 /* harmony import */ var express__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! express */ "express");
 /* harmony import */ var express__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(express__WEBPACK_IMPORTED_MODULE_0__);
-/* harmony import */ var _bootstrap_leader_election__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../../bootstrap/leader-election */ "./src/bootstrap/leader-election.ts");
-/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
-/* harmony import */ var _tg_core_health__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! @tg/core/health */ "../../packages/tg-core/src/health.ts");
-/* harmony import */ var _health_service_health__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ../../health/service-health */ "./src/health/service-health.ts");
-/* harmony import */ var _health_route_health__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ../../health/route-health */ "./src/health/route-health.ts");
+/* harmony import */ var _tg_core_boot_self_connect__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! @tg/core/boot/self-connect */ "../../packages/tg-core/src/boot/self-connect.ts");
+/* harmony import */ var _bootstrap_leader_election__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ../../bootstrap/leader-election */ "./src/bootstrap/leader-election.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _tg_core_health__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! @tg/core/health */ "../../packages/tg-core/src/health.ts");
+/* harmony import */ var _health_service_health__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ../../health/service-health */ "./src/health/service-health.ts");
+/* harmony import */ var _health_route_health__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../../health/route-health */ "./src/health/route-health.ts");
 
 
 
 
 
 
-const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_2__.Logger("tg-aut:health-routes");
+
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_3__.Logger("tg-aut:health-routes");
 const router = (0,express__WEBPACK_IMPORTED_MODULE_0__.Router)();
-const leaderService = _bootstrap_leader_election__WEBPACK_IMPORTED_MODULE_1__.LeaderElectionService.getInstance();
+const leaderService = _bootstrap_leader_election__WEBPACK_IMPORTED_MODULE_2__.LeaderElectionService.getInstance();
 /**
  * @swagger
  * /:
@@ -93999,12 +94371,12 @@ router.get("/health/full", async (req, res) => {
 });
 async function sendFullHealthSnapshot(req, res) {
     try {
-        const health = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_4__.buildTgAutHealthSnapshot)(req.requestId);
+        const health = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_5__.buildTgAutHealthSnapshot)(req.requestId);
         res.status(200).json(health); // informational: always 200, body carries every check's real status
     }
     catch (error) {
         logger.error("Error in full health snapshot:", error);
-        const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_5__.createRouteComponentFailureEvidence)({
+        const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_6__.createRouteComponentFailureEvidence)({
             requestId: req.requestId,
             component: "service.health",
             owner: "system",
@@ -94032,10 +94404,13 @@ async function sendFullHealthSnapshot(req, res) {
  *               properties:
  *                 ProcessId:
  *                   type: string
+ *                 BootId:
+ *                   type: string
  */
 router.get("/getprocessid", async (req, res) => {
     const processId = leaderService.getMyProcessId();
-    res.status(200).json({ ProcessId: processId.toString() });
+    // BootId (random per start) lets the self-connect gate tell this process from one that reuses its pid.
+    res.status(200).json({ ProcessId: processId.toString(), BootId: _tg_core_boot_self_connect__WEBPACK_IMPORTED_MODULE_1__.BOOT_ID });
 });
 /**
  * @swagger
@@ -94072,23 +94447,23 @@ router.get("/getprocessid", async (req, res) => {
  */
 router.get("/telegram-health", async (req, res) => {
     try {
-        const snapshot = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_4__.buildTgAutHealthSnapshot)(req.requestId);
+        const snapshot = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_5__.buildTgAutHealthSnapshot)(req.requestId);
         const check = getRequiredCheck(snapshot, "telegram.connection");
         const metadata = check.metadata ?? {};
-        res.status((0,_tg_core_health__WEBPACK_IMPORTED_MODULE_3__.healthCheckHttpStatus)(check)).json({
+        res.status((0,_tg_core_health__WEBPACK_IMPORTED_MODULE_4__.healthCheckHttpStatus)(check)).json({
             status: check.status,
             instanceExists: Boolean(metadata.instanceExists),
             hasClient: Boolean(metadata.hasClient),
             connected: Boolean(metadata.connected),
             check,
             health: snapshot,
-            recoveryPlan: (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_3__.createHealthRecoveryPlan)(snapshot),
+            recoveryPlan: (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_4__.createHealthRecoveryPlan)(snapshot),
             requestId: req.requestId,
         });
     }
     catch (error) {
         logger.error("Error checking Telegram health:", error);
-        const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_5__.createRouteComponentFailureEvidence)({
+        const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_6__.createRouteComponentFailureEvidence)({
             requestId: req.requestId,
             component: "telegram.connection",
             owner: "telegram",
@@ -94138,19 +94513,19 @@ router.get("/telegram-health", async (req, res) => {
  */
 router.get("/cloudinary-health", async (req, res) => {
     try {
-        const snapshot = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_4__.buildTgAutHealthSnapshot)(req.requestId);
+        const snapshot = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_5__.buildTgAutHealthSnapshot)(req.requestId);
         const check = getRequiredCheck(snapshot, "cloudinary");
-        res.status((0,_tg_core_health__WEBPACK_IMPORTED_MODULE_3__.healthCheckHttpStatus)(check)).json({
+        res.status((0,_tg_core_health__WEBPACK_IMPORTED_MODULE_4__.healthCheckHttpStatus)(check)).json({
             status: check.status,
             check,
             health: snapshot,
-            recoveryPlan: (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_3__.createHealthRecoveryPlan)(snapshot),
+            recoveryPlan: (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_4__.createHealthRecoveryPlan)(snapshot),
             requestId: req.requestId,
         });
     }
     catch (error) {
         logger.error("Error checking Cloudinary health:", error);
-        const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_5__.createRouteComponentFailureEvidence)({
+        const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_6__.createRouteComponentFailureEvidence)({
             requestId: req.requestId,
             component: "cloudinary",
             owner: "storage",
@@ -94201,22 +94576,22 @@ router.get("/cloudinary-health", async (req, res) => {
  */
 router.get("/database-health", async (req, res) => {
     try {
-        const snapshot = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_4__.buildTgAutHealthSnapshot)(req.requestId);
+        const snapshot = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_5__.buildTgAutHealthSnapshot)(req.requestId);
         const check = getRequiredCheck(snapshot, "database.mongo");
         const metadata = check.metadata ?? {};
-        res.status((0,_tg_core_health__WEBPACK_IMPORTED_MODULE_3__.healthCheckHttpStatus)(check)).json({
+        res.status((0,_tg_core_health__WEBPACK_IMPORTED_MODULE_4__.healthCheckHttpStatus)(check)).json({
             status: check.status,
             instanceExists: Boolean(metadata.instanceExists),
             connected: Boolean(metadata.connected),
             check,
             health: snapshot,
-            recoveryPlan: (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_3__.createHealthRecoveryPlan)(snapshot),
+            recoveryPlan: (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_4__.createHealthRecoveryPlan)(snapshot),
             requestId: req.requestId,
         });
     }
     catch (error) {
         logger.error("Error checking database health:", error);
-        const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_5__.createRouteComponentFailureEvidence)({
+        const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_6__.createRouteComponentFailureEvidence)({
             requestId: req.requestId,
             component: "database.mongo",
             owner: "database",
@@ -94285,13 +94660,13 @@ function sendTgAutLiveness(res) {
 }
 async function sendServiceHealthSnapshot(req, res, operation) {
     try {
-        const health = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_4__.buildTgAutHealthSnapshot)(req.requestId);
+        const health = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_5__.buildTgAutHealthSnapshot)(req.requestId);
         // Readiness gates on critical subsystems only (not reaction/promotion background activity).
-        res.status((0,_health_service_health__WEBPACK_IMPORTED_MODULE_4__.tgAutReadinessHttpStatus)(health)).json(health);
+        res.status((0,_health_service_health__WEBPACK_IMPORTED_MODULE_5__.tgAutReadinessHttpStatus)(health)).json(health);
     }
     catch (error) {
         logger.error(`Error in ${operation}:`, error);
-        const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_5__.createRouteComponentFailureEvidence)({
+        const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_6__.createRouteComponentFailureEvidence)({
             requestId: req.requestId,
             component: "service.health",
             owner: "system",
@@ -94303,7 +94678,7 @@ async function sendServiceHealthSnapshot(req, res, operation) {
     }
 }
 function getRequiredCheck(snapshot, component) {
-    const check = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_3__.findHealthCheck)(snapshot, component);
+    const check = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_4__.findHealthCheck)(snapshot, component);
     if (!check) {
         throw new Error(`Health check component not found: ${component}`);
     }
@@ -115693,22 +116068,33 @@ const REAL_PSP_HANDLES = new Set([
 /** Longer than a 10-digit phone number (anyone can hold that at another bank), with a digit (not just a name). */
 const UNIQUE_LOCAL_RE = /^(?=.*\d).{12,}$/;
 /**
- * The receipt's handle is one of ours as OCR shows it: equal, cut short ("@payt", "@f"), or one edit off ("@paytn",
- * "@aitrel" after folding). Never a longer handle ("@airtelbank", "@paytmupi", "@jiomoney" are real, different PSPs)
- * and never a listed real PSP handle that is not itself ours (@mairtel vs our @airtel), unless it is a cut of this id's
- * handle beside this id's whole long local part (kavya2 2026-12-28: our "...@yesbankltd" shown as "...@yesbank").
+ * The receipt's handle reads as `ownHandle`: equal, cut short ("@payt", "@f"), or one edit off ("@paytn", "@aitrel"
+ * after folding). Never a longer handle ("@airtelbank", "@paytmupi", "@jiomoney" are real, different PSPs) and never a
+ * listed real PSP handle that is not itself ours (@mairtel vs our @airtel).
  */
-function handleIsOurs(p, own, ownHandles) {
-    const handle = p.handle;
-    const ownHandle = own.handle;
+function handleReadsAs(handle, ownHandle, ownHandles) {
     if (!handle || !ownHandle)
         return false;
     if (handle === ownHandle)
         return true;
-    const cutOfThisId = p.local === own.local && UNIQUE_LOCAL_RE.test(p.local) && ownHandle.startsWith(handle);
-    if (REAL_PSP_HANDLES.has(handle) && !ownHandles.has(handle) && !cutOfThisId)
+    if (REAL_PSP_HANDLES.has(handle) && !ownHandles.has(handle))
         return false;
     return ownHandle.startsWith(handle) || osaDistance(handle, ownHandle) <= 1;
+}
+/**
+ * The receipt's handle fits this id. A word-like local part needs this id's own handle (lakshmistores@paytm is not
+ * ours, owner 2026-12-29). Beside this id's exact long unique local part, which nobody else can hold, the handle may
+ * also be missing, any cut of this id's handle (kavya2 2026-12-28: "...@yesbankltd" shown as "...@yesbank"), or read as
+ * another of our handles (paytmqr5svr3l@paytm, ours @ptys). Uniqueness is a property of OUR id, on its raw characters:
+ * the glyph fold turns 0 and 1 into letters, and "lakshmist0res" on a receipt is still a word.
+ */
+function handleIsOurs(p, own, ownHandles) {
+    if (!own.handle)
+        return false;
+    const exactUniqueLocal = p.local === own.local && UNIQUE_LOCAL_RE.test(own.raw.replace(/[^a-z0-9]/g, ''));
+    if (exactUniqueLocal && (own.handle.startsWith(p.handle) || [...ownHandles].some((h) => handleReadsAs(p.handle, h, ownHandles))))
+        return true;
+    return handleReadsAs(p.handle, own.handle, ownHandles);
 }
 /** Shortest cut of one of our local parts that counts as that id ("reddygirlmin" for "reddygirlmine"). */
 const MIN_TRUNCATED_LOCAL = 5;
@@ -115753,9 +116139,8 @@ function localMatches(p, own, pairs) {
     return localForms(own, pairs).some((form) => form === local || similarity(local, form) >= FOREIGN_UPI_MAX_SIMILARITY);
 }
 /**
- * One of our ids as the receipt shows it (canonical rule, 2026-10-24; replaces the edit-distance patches):
- *  - the handle is that id's handle (handleIsOurs) and the local part is its local part (localMatches); or
- *  - the local part equals one of ours exactly, on any of our handles ("lakshmistores@paytm": @paytm is ours).
+ * One of our ids as the receipt shows it (canonical rule, 2026-10-24; replaces the edit-distance patches): the handle
+ * is that id's handle as handleIsOurs reads it, and the local part is its local part (localMatches).
  * Our local part, number or a look-alike on a stranger's handle is NOT ours (owner 2026-10-21): community01@okhdfcbank,
  * ravva3431@okaxis, lakshmistores@okaxis, 8000073302@ybl. A look-alike on one of our handles but not that id's handle
  * is not ours either (arpitha1 ₹150 "Reddy Girl" on reddygirlmin@paytm, ours reddygirlmine@jio).
@@ -115763,20 +116148,18 @@ function localMatches(p, own, pairs) {
 function isOurPayeeVpa(payee, ownIds) {
     return FOLDS.some((pairs) => {
         const p = canonicalVpa(payee, pairs);
-        if (!p.local || !p.handle)
+        if (!p.local)
             return false;
         const own = ownCanonical(ownIds, pairs);
         const ownHandles = new Set(own.map((id) => id.handle));
-        if (own.some((id) => handleIsOurs(p, id, ownHandles) && localMatches(p, id, pairs)))
-            return true;
-        return own.some((id) => id.local === p.local) && own.some((id) => handleIsOurs(p, id, ownHandles));
+        return own.some((id) => handleIsOurs(p, id, ownHandles) && localMatches(p, id, pairs));
     });
 }
 /** Strict form for "this IS one of our ids" (checkPayeeUpi): the same canonical local part on that id's handle. */
 function isExactlyOurVpa(payee, ownIds) {
     return FOLDS.some((pairs) => {
         const p = canonicalVpa(payee, pairs);
-        if (!p.local || !p.handle)
+        if (!p.local)
             return false;
         const own = ownCanonical(ownIds, pairs);
         const ownHandles = new Set(own.map((id) => id.handle));
@@ -126396,7 +126779,8 @@ async function loadReplierState(minuteWindowDuration, tenMinutesWindowDuration, 
 "use strict";
 __webpack_require__.r(__webpack_exports__);
 /* harmony export */ __webpack_require__.d(__webpack_exports__, {
-/* harmony export */   "default": () => (__WEBPACK_DEFAULT_EXPORT__)
+/* harmony export */   "default": () => (__WEBPACK_DEFAULT_EXPORT__),
+/* harmony export */   selfConnect: () => (/* binding */ selfConnect)
 /* harmony export */ });
 /* harmony import */ var express__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! express */ "express");
 /* harmony import */ var express__WEBPACK_IMPORTED_MODULE_0___default = /*#__PURE__*/__webpack_require__.n(express__WEBPACK_IMPORTED_MODULE_0__);
@@ -126417,15 +126801,17 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony import */ var _http_express_server_access__WEBPACK_IMPORTED_MODULE_14__ = __webpack_require__(/*! ../http/express-server-access */ "./src/http/express-server-access.ts");
 /* harmony import */ var _bootstrap_shutdown_signal__WEBPACK_IMPORTED_MODULE_15__ = __webpack_require__(/*! ../bootstrap/shutdown-signal */ "./src/bootstrap/shutdown-signal.ts");
 /* harmony import */ var _telegram_connection_retry__WEBPACK_IMPORTED_MODULE_16__ = __webpack_require__(/*! ../telegram/connection-retry */ "./src/telegram/connection-retry.ts");
-/* harmony import */ var _tg_core_telegram_utils_spam_bot_probe__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! @tg/core/telegram-utils/spam-bot-probe */ "../../packages/tg-core/src/telegram-utils/spam-bot-probe.ts");
-/* harmony import */ var _telegram_permanent_failure__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! ../telegram/permanent-failure */ "./src/telegram/permanent-failure/index.ts");
-/* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ../data/user-data-crud */ "./src/data/user-data-crud.ts");
-/* harmony import */ var _promotion_promo_health_log__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! ../promotion/promo-health-log */ "./src/promotion/promo-health-log.ts");
-/* harmony import */ var _tg_core_health__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(/*! @tg/core/health */ "../../packages/tg-core/src/health.ts");
-/* harmony import */ var _health_service_health__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(/*! ../health/service-health */ "./src/health/service-health.ts");
-/* harmony import */ var _health_route_health__WEBPACK_IMPORTED_MODULE_23__ = __webpack_require__(/*! ../health/route-health */ "./src/health/route-health.ts");
-/* harmony import */ var _replier__WEBPACK_IMPORTED_MODULE_24__ = __webpack_require__(/*! ../replier */ "./src/replier/index.ts");
-/* harmony import */ var _conversation_inbound_system_message_handler__WEBPACK_IMPORTED_MODULE_25__ = __webpack_require__(/*! ../conversation/inbound/system-message-handler */ "./src/conversation/inbound/system-message-handler.ts");
+/* harmony import */ var _telegram_self_connect__WEBPACK_IMPORTED_MODULE_17__ = __webpack_require__(/*! ../telegram/self-connect */ "./src/telegram/self-connect.ts");
+/* harmony import */ var _tg_core_telegram_utils_spam_bot_probe__WEBPACK_IMPORTED_MODULE_18__ = __webpack_require__(/*! @tg/core/telegram-utils/spam-bot-probe */ "../../packages/tg-core/src/telegram-utils/spam-bot-probe.ts");
+/* harmony import */ var _telegram_permanent_failure__WEBPACK_IMPORTED_MODULE_19__ = __webpack_require__(/*! ../telegram/permanent-failure */ "./src/telegram/permanent-failure/index.ts");
+/* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_20__ = __webpack_require__(/*! ../data/user-data-crud */ "./src/data/user-data-crud.ts");
+/* harmony import */ var _promotion_promo_health_log__WEBPACK_IMPORTED_MODULE_21__ = __webpack_require__(/*! ../promotion/promo-health-log */ "./src/promotion/promo-health-log.ts");
+/* harmony import */ var _tg_core_health__WEBPACK_IMPORTED_MODULE_22__ = __webpack_require__(/*! @tg/core/health */ "../../packages/tg-core/src/health.ts");
+/* harmony import */ var _health_service_health__WEBPACK_IMPORTED_MODULE_23__ = __webpack_require__(/*! ../health/service-health */ "./src/health/service-health.ts");
+/* harmony import */ var _health_route_health__WEBPACK_IMPORTED_MODULE_24__ = __webpack_require__(/*! ../health/route-health */ "./src/health/route-health.ts");
+/* harmony import */ var _replier__WEBPACK_IMPORTED_MODULE_25__ = __webpack_require__(/*! ../replier */ "./src/replier/index.ts");
+/* harmony import */ var _conversation_inbound_system_message_handler__WEBPACK_IMPORTED_MODULE_26__ = __webpack_require__(/*! ../conversation/inbound/system-message-handler */ "./src/conversation/inbound/system-message-handler.ts");
+
 
 
 
@@ -126475,8 +126861,8 @@ function decodeOptionalQueryString(value) {
     return decoded === "" ? undefined : decoded;
 }
 async function sendTelegramActionUnavailable(req, res, operation, errorText = "TelegramManager instance does not exist") {
-    const evidence = await (0,_health_route_health__WEBPACK_IMPORTED_MODULE_23__.buildRouteComponentEvidence)("telegram.connection", req.requestId);
-    (0,_health_route_health__WEBPACK_IMPORTED_MODULE_23__.sendRouteHealthFailureResponse)(res, {
+    const evidence = await (0,_health_route_health__WEBPACK_IMPORTED_MODULE_24__.buildRouteComponentEvidence)("telegram.connection", req.requestId);
+    (0,_health_route_health__WEBPACK_IMPORTED_MODULE_24__.sendRouteHealthFailureResponse)(res, {
         operation,
         readOnly: false,
         error: errorText,
@@ -126485,7 +126871,7 @@ async function sendTelegramActionUnavailable(req, res, operation, errorText = "T
     });
 }
 function sendTelegramActionFailure(req, res, operation, error, errorText, summary) {
-    const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_23__.createRouteComponentFailureEvidence)({
+    const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_24__.createRouteComponentFailureEvidence)({
         requestId: req.requestId,
         component: "telegram.connection",
         owner: "telegram",
@@ -126493,18 +126879,18 @@ function sendTelegramActionFailure(req, res, operation, error, errorText, summar
         error,
         action: "manual",
     });
-    (0,_health_route_health__WEBPACK_IMPORTED_MODULE_23__.sendRouteHealthFailureResponse)(res, {
+    (0,_health_route_health__WEBPACK_IMPORTED_MODULE_24__.sendRouteHealthFailureResponse)(res, {
         operation,
         readOnly: false,
         error: errorText,
-        message: (0,_health_route_health__WEBPACK_IMPORTED_MODULE_23__.routeHealthErrorMessage)(error),
+        message: (0,_health_route_health__WEBPACK_IMPORTED_MODULE_24__.routeHealthErrorMessage)(error),
         evidence,
         requestId: req.requestId,
     });
 }
 async function sendDatabaseActionUnavailable(req, res, operation, errorText = "MongoDB instance does not exist") {
-    const evidence = await (0,_health_route_health__WEBPACK_IMPORTED_MODULE_23__.buildRouteComponentEvidence)("database.mongo", req.requestId);
-    (0,_health_route_health__WEBPACK_IMPORTED_MODULE_23__.sendRouteHealthFailureResponse)(res, {
+    const evidence = await (0,_health_route_health__WEBPACK_IMPORTED_MODULE_24__.buildRouteComponentEvidence)("database.mongo", req.requestId);
+    (0,_health_route_health__WEBPACK_IMPORTED_MODULE_24__.sendRouteHealthFailureResponse)(res, {
         operation,
         readOnly: false,
         error: errorText,
@@ -126513,7 +126899,7 @@ async function sendDatabaseActionUnavailable(req, res, operation, errorText = "M
     });
 }
 function sendDatabaseActionFailure(req, res, operation, error, errorText, summary) {
-    const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_23__.createRouteComponentFailureEvidence)({
+    const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_24__.createRouteComponentFailureEvidence)({
         requestId: req.requestId,
         component: "database.mongo",
         owner: "database",
@@ -126521,11 +126907,11 @@ function sendDatabaseActionFailure(req, res, operation, error, errorText, summar
         error,
         action: "manual",
     });
-    (0,_health_route_health__WEBPACK_IMPORTED_MODULE_23__.sendRouteHealthFailureResponse)(res, {
+    (0,_health_route_health__WEBPACK_IMPORTED_MODULE_24__.sendRouteHealthFailureResponse)(res, {
         operation,
         readOnly: false,
         error: errorText,
-        message: (0,_health_route_health__WEBPACK_IMPORTED_MODULE_23__.routeHealthErrorMessage)(error),
+        message: (0,_health_route_health__WEBPACK_IMPORTED_MODULE_24__.routeHealthErrorMessage)(error),
         evidence,
         requestId: req.requestId,
     });
@@ -126565,19 +126951,19 @@ async function getTelegramClientForAction(req, res, operation) {
 }
 async function sendReplierToggleResponse(req, res, enabled) {
     try {
-        const beforeHealth = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_22__.buildTgAutHealthSnapshot)(req.requestId);
-        const beforeRecoveryPlan = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.createHealthRecoveryPlan)(beforeHealth);
-        const beforeCheck = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.findHealthCheck)(beforeHealth, "telegram.replier");
+        const beforeHealth = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_23__.buildTgAutHealthSnapshot)(req.requestId);
+        const beforeRecoveryPlan = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.createHealthRecoveryPlan)(beforeHealth);
+        const beforeCheck = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.findHealthCheck)(beforeHealth, "telegram.replier");
         (0,_conversation_reply_switch__WEBPACK_IMPORTED_MODULE_2__.setReply)(enabled);
         if (enabled) {
-            void (0,_replier__WEBPACK_IMPORTED_MODULE_24__.replier)(true).catch((error) => {
+            void (0,_replier__WEBPACK_IMPORTED_MODULE_25__.replier)(true).catch((error) => {
                 (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_8__.parseError)(error, "Error nudging replier after /replyon");
             });
         }
-        const afterHealth = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_22__.buildTgAutHealthSnapshot)(req.requestId);
-        const afterCheck = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.findHealthCheck)(afterHealth, "telegram.replier");
-        const recoveryPlan = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.createHealthRecoveryPlan)(afterHealth);
-        const statusCode = afterCheck ? (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.healthCheckHttpStatus)(afterCheck) : 503;
+        const afterHealth = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_23__.buildTgAutHealthSnapshot)(req.requestId);
+        const afterCheck = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.findHealthCheck)(afterHealth, "telegram.replier");
+        const recoveryPlan = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.createHealthRecoveryPlan)(afterHealth);
+        const statusCode = afterCheck ? (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.healthCheckHttpStatus)(afterCheck) : 503;
         const success = statusCode === 200;
         res.status(statusCode).json({
             operation: "replier-toggle",
@@ -126600,7 +126986,7 @@ async function sendReplierToggleResponse(req, res, enabled) {
     }
     catch (error) {
         (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_8__.parseError)(error, enabled ? "Error in /replyon endpoint" : "Error in /replyoff endpoint");
-        const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_23__.createRouteComponentFailureEvidence)({
+        const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_24__.createRouteComponentFailureEvidence)({
             requestId: req.requestId,
             component: "telegram.replier",
             owner: "replier",
@@ -126614,7 +127000,7 @@ async function sendReplierToggleResponse(req, res, enabled) {
             enabled,
             success: false,
             error: enabled ? "Failed to enable replies" : "Failed to disable replies",
-            message: (0,_health_route_health__WEBPACK_IMPORTED_MODULE_23__.routeHealthErrorMessage)(error),
+            message: (0,_health_route_health__WEBPACK_IMPORTED_MODULE_24__.routeHealthErrorMessage)(error),
             health: evidence.health,
             check: evidence.check,
             recoveryPlan: evidence.recoveryPlan,
@@ -126623,7 +127009,7 @@ async function sendReplierToggleResponse(req, res, enabled) {
     }
 }
 async function sendPreBootstrapExitFallback() {
-    const exitTargets = (0,_conversation_inbound_system_message_handler__WEBPACK_IMPORTED_MODULE_25__.getExitTargets)();
+    const exitTargets = (0,_conversation_inbound_system_message_handler__WEBPACK_IMPORTED_MODULE_26__.getExitTargets)();
     if (exitTargets.length === 0) {
         logger.warn("[ConnectTrigger] No valid exit fallback targets configured (username/clientId missing or unsafe e.g. 'root'); skipping pre-bootstrap exit notification");
         return;
@@ -126639,7 +127025,7 @@ async function sendPreBootstrapExitFallback() {
         await sendConnectTriggerNotification(message, `Error sending pre-bootstrap exit fallback notification for ${target}`, { literal: true, onSent: (id) => ownMessageIds.push(id) });
     }
     // This process must not obey the broadcast it just sent (it is for an older instance).
-    (0,_conversation_inbound_system_message_handler__WEBPACK_IMPORTED_MODULE_25__.noteOwnExitBroadcast)(ownMessageIds);
+    (0,_conversation_inbound_system_message_handler__WEBPACK_IMPORTED_MODULE_26__.noteOwnExitBroadcast)(ownMessageIds);
     logger.info("[ConnectTrigger] Waiting briefly after exit fallback broadcast before bootstrap", {
         delayMs: PRE_BOOTSTRAP_EXIT_FALLBACK_DELAY_MS,
         clientId: process.env.clientId,
@@ -126677,6 +127063,33 @@ function scheduleTryToConnectShutdown(reason, failureContext) {
             (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_8__.parseError)(shutdownError, failureContext, false);
         });
     }, 100);
+}
+/**
+ * Reserves one connection bootstrap attempt. When the retry budget is used up, it calls `onExhausted` (e.g. to
+ * answer the HTTP request), schedules shutdown, sends the alert and returns null.
+ */
+async function reserveBootstrapAttemptOrShutdown(source, label, onExhausted) {
+    const reserved = _telegram_connection_retry__WEBPACK_IMPORTED_MODULE_16__.connectionRetryService.reserveConnectionBootstrapAttempt(source);
+    if (reserved.allowed)
+        return { attempt: reserved.attempt, max: reserved.max };
+    const localProcessId = leaderService.getMyProcessId();
+    const message = `${String(process.env.clientId ?? "").toUpperCase()}: bootstrap retry budget exhausted (${reserved.attempt}/${reserved.max}) for process ${localProcessId}. Shutting down.`;
+    logger.error(`[${label === "trytoconnect" ? "ConnectTrigger" : "SelfConnect"}] ${message}`);
+    onExhausted?.(reserved);
+    scheduleTryToConnectShutdown(`bootstrap retry budget exhausted: ${reserved.attempt}/${reserved.max}`, `Error shutting down after ${label} retry budget exhaustion`);
+    await sendConnectTriggerNotification(message, `Error notifying ${label} retry budget shutdown`, {
+        title: "Retries used up",
+        summary: "Connection bootstrap retry budget was exhausted and shutdown was scheduled.",
+        severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_12__.NotificationSeverity.CRITICAL,
+        fields: [
+            { label: "Process ID", value: localProcessId },
+            { label: "Attempt", value: reserved.attempt },
+            { label: "Max Attempts", value: reserved.max },
+        ],
+        details: message,
+        tags: label === "self-connect" ? ["retry-budget", "shutdown", "self-connect"] : ["retry-budget", "shutdown"],
+    });
+    return null;
 }
 function scheduleConnectionBootstrap(expressServer, source) {
     void (async () => {
@@ -126723,8 +127136,8 @@ router.get("/trytoconnect/:num", _http_middlewares_leader_middleware__WEBPACK_IM
             res.status(400).json({ error: "Invalid process id" });
             return;
         }
-        if ((0,_telegram_permanent_failure__WEBPACK_IMPORTED_MODULE_18__.isPermanentFailureHandoffActive)()) {
-            const activeContext = (0,_telegram_permanent_failure__WEBPACK_IMPORTED_MODULE_18__.getPermanentFailureHandoffContext)();
+        if ((0,_telegram_permanent_failure__WEBPACK_IMPORTED_MODULE_19__.isPermanentFailureHandoffActive)()) {
+            const activeContext = (0,_telegram_permanent_failure__WEBPACK_IMPORTED_MODULE_19__.getPermanentFailureHandoffContext)();
             logger.warn(`[ConnectTrigger] Rejecting trytoconnect because permanent-failure handoff is already active`, {
                 processId: localProcessId,
                 clientId: process.env.clientId,
@@ -126774,29 +127187,15 @@ router.get("/trytoconnect/:num", _http_middlewares_leader_middleware__WEBPACK_IM
             res.status(202).json({ message: "Connection bootstrap already in progress" });
             return;
         }
-        const reservedAttempt = _telegram_connection_retry__WEBPACK_IMPORTED_MODULE_16__.connectionRetryService.reserveConnectionBootstrapAttempt(`trytoconnect:${requestedProcessId}`);
-        if (!reservedAttempt.allowed) {
-            const message = `${process.env.clientId.toUpperCase()}: bootstrap retry budget exhausted (${reservedAttempt.attempt}/${reservedAttempt.max}) for process ${localProcessId}. Shutting down.`;
-            logger.error(`[ConnectTrigger] ${message}`);
+        const reservedAttempt = await reserveBootstrapAttemptOrShutdown(`trytoconnect:${requestedProcessId}`, "trytoconnect", (exhausted) => {
             res.status(429).json({
                 error: "Connection retry budget exhausted",
-                attempts: reservedAttempt.attempt,
-                maxAttempts: reservedAttempt.max,
+                attempts: exhausted.attempt,
+                maxAttempts: exhausted.max,
                 action: "shutdown",
             });
-            scheduleTryToConnectShutdown(`bootstrap retry budget exhausted: ${reservedAttempt.attempt}/${reservedAttempt.max}`, "Error shutting down after trytoconnect retry budget exhaustion");
-            await sendConnectTriggerNotification(message, "Error notifying trytoconnect retry budget shutdown", {
-                title: "Retries used up",
-                summary: "Connection bootstrap retry budget was exhausted and shutdown was scheduled.",
-                severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_12__.NotificationSeverity.CRITICAL,
-                fields: [
-                    { label: "Process ID", value: localProcessId },
-                    { label: "Attempt", value: reservedAttempt.attempt },
-                    { label: "Max Attempts", value: reservedAttempt.max },
-                ],
-                details: message,
-                tags: ["retry-budget", "shutdown"],
-            });
+        });
+        if (!reservedAttempt) {
             return;
         }
         logger.info(`[ConnectTrigger] Starting connection bootstrap`, {
@@ -126819,8 +127218,8 @@ router.get("/trytoconnect/:num", _http_middlewares_leader_middleware__WEBPACK_IM
         if (res.headersSent) {
             return;
         }
-        if ((0,_telegram_permanent_failure__WEBPACK_IMPORTED_MODULE_18__.isPermanentFailureHandoffActive)()) {
-            const activeContext = (0,_telegram_permanent_failure__WEBPACK_IMPORTED_MODULE_18__.getPermanentFailureHandoffContext)();
+        if ((0,_telegram_permanent_failure__WEBPACK_IMPORTED_MODULE_19__.isPermanentFailureHandoffActive)()) {
+            const activeContext = (0,_telegram_permanent_failure__WEBPACK_IMPORTED_MODULE_19__.getPermanentFailureHandoffContext)();
             logger.warn(`[ConnectTrigger] Bootstrap aborted because permanent-failure handoff is active`, {
                 processId: localProcessId,
                 clientId: process.env.clientId,
@@ -126835,6 +127234,90 @@ router.get("/trytoconnect/:num", _http_middlewares_leader_middleware__WEBPACK_IM
         sendTelegramActionFailure(req, res, "connection-bootstrap", error, "Failed to initiate connection bootstrap", "Connection bootstrap trigger failed");
     }
 });
+/** Lease owner of the other live copy the self-connect `exit<name>` broadcast went to; null outside a waiting episode. */
+let exitBroadcastFor = null;
+/**
+ * Self-connect (2026-12-28): the health tick (telegram/connection-retry.ts) calls this while Telegram is not
+ * connected, in place of asking the onrender coordinator to call /trytoconnect. It runs the same checks and the same
+ * bootstrap as /trytoconnect for this process, after the self-connect gate: the public address (`repl`) answers with
+ * this process and no other live tg-aut process of this client holds the main's lease. A wrong-VM process never
+ * starts a connection. When the address points here but an older copy still holds the lease, this sends the same
+ * `exit<name>` broadcast /trytoconnect sends (once per waiting episode) and tries again on the next tick. A bootstrap
+ * that waits on another copy's lease is re-checked by the same gate each tick; when the address points to another
+ * process or is not set, the lease wait is stopped so this copy never takes the lease later. A short outage keeps it.
+ * Never throws.
+ */
+async function selfConnect() {
+    const localProcessId = leaderService.getMyProcessId();
+    const source = `self:${localProcessId}`;
+    try {
+        if ((0,_telegram_permanent_failure__WEBPACK_IMPORTED_MODULE_19__.isPermanentFailureHandoffActive)()) {
+            logger.warn(`[SelfConnect] Not starting: permanent-failure handoff is active`, { processId: localProcessId });
+            return;
+        }
+        const expressServer = _http_express_server_access__WEBPACK_IMPORTED_MODULE_14__.ExpressServer.getInstance();
+        if (expressServer.hasConnectionBootstrapInFlight()) {
+            logger.info(`[SelfConnect] Bootstrap already in progress`, { processId: localProcessId });
+            if (!_telegram_client_access__WEBPACK_IMPORTED_MODULE_1__.TelegramManager.isWaitingForLiveLease())
+                return;
+            const verdict = await (0,_telegram_self_connect__WEBPACK_IMPORTED_MODULE_17__.tgAutSelfConnectGate)();
+            if (verdict.ok === false && verdict.reason === "other_live_copy")
+                return "waiting";
+            // A short outage says nothing about who owns the address: keep the wait, count no failure, use no attempt.
+            if (verdict.ok === false && (verdict.reason === "public_unreachable" || verdict.reason === "lease_unreadable")) {
+                logger.warn(`[SelfConnect] Still waiting: ${verdict.reason} (${verdict.detail})`, { processId: localProcessId });
+                return "waiting";
+            }
+            exitBroadcastFor = null;
+            if (verdict.ok === false) {
+                const reason = `${verdict.reason} (${verdict.detail})`;
+                const stopped = _telegram_client_access__WEBPACK_IMPORTED_MODULE_1__.TelegramManager.cancelLiveLeaseWait(reason);
+                logger.warn(`[SelfConnect] Stopping the live lease wait: ${reason}`, { processId: localProcessId, stopped });
+            }
+            return;
+        }
+        if (_telegram_connection_retry__WEBPACK_IMPORTED_MODULE_16__.connectionRetryService.hasRecentInboundActivity()) {
+            logger.info(`[SelfConnect] Inbound activity already flowing; not starting`, { processId: localProcessId });
+            return;
+        }
+        const verdict = await (0,_telegram_self_connect__WEBPACK_IMPORTED_MODULE_17__.tgAutSelfConnectGate)();
+        if (verdict.ok === false && verdict.reason === "other_live_copy") {
+            logger.warn(`[SelfConnect] Not starting: ${verdict.reason} (${verdict.detail})`, {
+                processId: localProcessId,
+                clientId: process.env.clientId,
+            });
+            const holder = verdict.holder?.owner ?? verdict.detail;
+            if (exitBroadcastFor !== holder) {
+                exitBroadcastFor = holder;
+                await sendPreBootstrapExitFallback();
+            }
+            return "waiting";
+        }
+        exitBroadcastFor = null;
+        if (verdict.ok === false) {
+            logger.warn(`[SelfConnect] Not starting: ${verdict.reason} (${verdict.detail})`, {
+                processId: localProcessId,
+                clientId: process.env.clientId,
+            });
+            return;
+        }
+        const reservedAttempt = await reserveBootstrapAttemptOrShutdown(source, "self-connect");
+        if (!reservedAttempt)
+            return;
+        logger.info(`[SelfConnect] Public address points here; starting connection bootstrap`, {
+            processId: localProcessId,
+            clientId: process.env.clientId,
+            attempt: reservedAttempt.attempt,
+            maxAttempts: reservedAttempt.max,
+        });
+        scheduleConnectionBootstrap(expressServer, source);
+    }
+    catch (error) {
+        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_8__.parseError)(error, "Error in self-connect", false);
+    }
+}
+_telegram_connection_retry__WEBPACK_IMPORTED_MODULE_16__.connectionRetryService.setSelfConnect(selfConnect);
+_telegram_connection_retry__WEBPACK_IMPORTED_MODULE_16__.connectionRetryService.setBootResume(() => _http_express_server_access__WEBPACK_IMPORTED_MODULE_14__.ExpressServer.getInstance().resumeUnfinishedBoot());
 /**
  * @swagger
  * /replyon:
@@ -127151,15 +127634,15 @@ router.get("/calltopaid", _http_middlewares_leader_middleware__WEBPACK_IMPORTED_
 router.get("/promote", _http_middlewares_leader_middleware__WEBPACK_IMPORTED_MODULE_10__.leaderOnlyMiddleware, async (req, res) => {
     try {
         logger.log("Received Promotion Request!");
-        const beforeHealth = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_22__.buildTgAutHealthSnapshot)(req.requestId);
-        const beforeRecoveryPlan = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.createHealthRecoveryPlan)(beforeHealth);
+        const beforeHealth = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_23__.buildTgAutHealthSnapshot)(req.requestId);
+        const beforeRecoveryPlan = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.createHealthRecoveryPlan)(beforeHealth);
         try {
-            if (!_data_user_data_crud__WEBPACK_IMPORTED_MODULE_19__.UserDataDtoCrud.isInstanceExist()) {
+            if (!_data_user_data_crud__WEBPACK_IMPORTED_MODULE_20__.UserDataDtoCrud.isInstanceExist()) {
                 await sendDatabaseActionUnavailable(req, res, "promotion-start");
                 return;
             }
-            await _data_user_data_crud__WEBPACK_IMPORTED_MODULE_19__.UserDataDtoCrud.getInstance().activatePromotions();
-            logger.log((0,_promotion_promo_health_log__WEBPACK_IMPORTED_MODULE_20__.promoHealthLine)("resume", process.env.mobile, { source: "route", persisted: true }));
+            await _data_user_data_crud__WEBPACK_IMPORTED_MODULE_20__.UserDataDtoCrud.getInstance().activatePromotions();
+            logger.log((0,_promotion_promo_health_log__WEBPACK_IMPORTED_MODULE_21__.promoHealthLine)("resume", process.env.mobile, { source: "route", persisted: true }));
         }
         catch (error) {
             (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_8__.parseError)(error, "Error activating durable promotion state in /promote endpoint");
@@ -127168,10 +127651,10 @@ router.get("/promote", _http_middlewares_leader_middleware__WEBPACK_IMPORTED_MOD
         }
         if (!(await _telegram_client_access__WEBPACK_IMPORTED_MODULE_1__.TelegramManager.instanceExist())) {
             logger.warn("Promotion request skipped: Telegram instance is not connected");
-            const afterHealth = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_22__.buildTgAutHealthSnapshot)(req.requestId);
-            const afterCheck = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.findHealthCheck)(afterHealth, "telegram.connection");
-            const recoveryPlan = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.createHealthRecoveryPlan)(afterHealth);
-            res.status(afterCheck ? (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.healthCheckHttpStatus)(afterCheck) : 503).json({
+            const afterHealth = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_23__.buildTgAutHealthSnapshot)(req.requestId);
+            const afterCheck = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.findHealthCheck)(afterHealth, "telegram.connection");
+            const recoveryPlan = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.createHealthRecoveryPlan)(afterHealth);
+            res.status(afterCheck ? (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.healthCheckHttpStatus)(afterCheck) : 503).json({
                 operation: "promotion-start",
                 readOnly: false,
                 success: false,
@@ -127181,7 +127664,7 @@ router.get("/promote", _http_middlewares_leader_middleware__WEBPACK_IMPORTED_MOD
                 beforeRecoveryPlan,
                 beforeHealth,
                 afterHealth,
-                beforeCheck: (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.findHealthCheck)(beforeHealth, "telegram.connection"),
+                beforeCheck: (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.findHealthCheck)(beforeHealth, "telegram.connection"),
                 afterCheck,
                 requestId: req.requestId,
             });
@@ -127200,10 +127683,10 @@ router.get("/promote", _http_middlewares_leader_middleware__WEBPACK_IMPORTED_MOD
                 (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_8__.parseError)(error, "Error recreating PromotionEngine in /promote endpoint");
             }
             if (!promotor) {
-                const afterHealth = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_22__.buildTgAutHealthSnapshot)(req.requestId);
-                const afterCheck = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.findHealthCheck)(afterHealth, "promotion.engine");
-                const recoveryPlan = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.createHealthRecoveryPlan)(afterHealth);
-                res.status(afterCheck ? (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.healthCheckHttpStatus)(afterCheck) : 503).json({
+                const afterHealth = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_23__.buildTgAutHealthSnapshot)(req.requestId);
+                const afterCheck = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.findHealthCheck)(afterHealth, "promotion.engine");
+                const recoveryPlan = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.createHealthRecoveryPlan)(afterHealth);
+                res.status(afterCheck ? (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.healthCheckHttpStatus)(afterCheck) : 503).json({
                     operation: "promotion-start",
                     readOnly: false,
                     success: false,
@@ -127213,7 +127696,7 @@ router.get("/promote", _http_middlewares_leader_middleware__WEBPACK_IMPORTED_MOD
                     beforeRecoveryPlan,
                     beforeHealth,
                     afterHealth,
-                    beforeCheck: (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.findHealthCheck)(beforeHealth, "promotion.engine"),
+                    beforeCheck: (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.findHealthCheck)(beforeHealth, "promotion.engine"),
                     afterCheck,
                     requestId: req.requestId,
                 });
@@ -127221,10 +127704,10 @@ router.get("/promote", _http_middlewares_leader_middleware__WEBPACK_IMPORTED_MOD
             }
         }
         await promotor.startPromotion({ force: true });
-        const afterHealth = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_22__.buildTgAutHealthSnapshot)(req.requestId);
-        const afterCheck = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.findHealthCheck)(afterHealth, "promotion.engine");
-        const recoveryPlan = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.createHealthRecoveryPlan)(afterHealth);
-        const statusCode = afterCheck ? (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.healthCheckHttpStatus)(afterCheck) : 503;
+        const afterHealth = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_23__.buildTgAutHealthSnapshot)(req.requestId);
+        const afterCheck = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.findHealthCheck)(afterHealth, "promotion.engine");
+        const recoveryPlan = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.createHealthRecoveryPlan)(afterHealth);
+        const statusCode = afterCheck ? (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.healthCheckHttpStatus)(afterCheck) : 503;
         const success = statusCode === 200;
         if (res.headersSent) {
             return;
@@ -127240,7 +127723,7 @@ router.get("/promote", _http_middlewares_leader_middleware__WEBPACK_IMPORTED_MOD
             beforeRecoveryPlan,
             beforeHealth,
             afterHealth,
-            beforeCheck: (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.findHealthCheck)(beforeHealth, "promotion.engine"),
+            beforeCheck: (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.findHealthCheck)(beforeHealth, "promotion.engine"),
             afterCheck,
             requestId: req.requestId,
         });
@@ -127250,7 +127733,7 @@ router.get("/promote", _http_middlewares_leader_middleware__WEBPACK_IMPORTED_MOD
         if (res.headersSent) {
             return;
         }
-        const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_23__.createRouteComponentFailureEvidence)({
+        const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_24__.createRouteComponentFailureEvidence)({
             requestId: req.requestId,
             component: "promotion.engine",
             owner: "promotion",
@@ -127263,7 +127746,7 @@ router.get("/promote", _http_middlewares_leader_middleware__WEBPACK_IMPORTED_MOD
             readOnly: false,
             success: false,
             error: "Failed to start promotions",
-            message: (0,_health_route_health__WEBPACK_IMPORTED_MODULE_23__.routeHealthErrorMessage)(error),
+            message: (0,_health_route_health__WEBPACK_IMPORTED_MODULE_24__.routeHealthErrorMessage)(error),
             health: evidence.health,
             check: evidence.check,
             recoveryPlan: evidence.recoveryPlan,
@@ -127311,13 +127794,13 @@ router.get("/promote", _http_middlewares_leader_middleware__WEBPACK_IMPORTED_MOD
  */
 router.get("/checktghealth", _http_middlewares_leader_middleware__WEBPACK_IMPORTED_MODULE_10__.leaderOnlyMiddleware, async (req, res) => {
     try {
-        const snapshot = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_22__.buildTgAutHealthSnapshot)(req.requestId);
-        const check = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.findHealthCheck)(snapshot, "telegram.connection");
+        const snapshot = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_23__.buildTgAutHealthSnapshot)(req.requestId);
+        const check = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.findHealthCheck)(snapshot, "telegram.connection");
         if (!check) {
             throw new Error("Telegram health check is missing from service health snapshot");
         }
         if (check.status !== "healthy") {
-            res.status((0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.healthCheckHttpStatus)(check)).json({
+            res.status((0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.healthCheckHttpStatus)(check)).json({
                 operation: "manual-telegram-health-check",
                 readOnly: false,
                 success: false,
@@ -127327,7 +127810,7 @@ router.get("/checktghealth", _http_middlewares_leader_middleware__WEBPACK_IMPORT
                 health: snapshot,
                 healthStatus: check.status,
                 check,
-                recoveryPlan: (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.createHealthRecoveryPlan)(snapshot),
+                recoveryPlan: (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.createHealthRecoveryPlan)(snapshot),
                 requestId: req.requestId,
             });
             return;
@@ -127335,7 +127818,7 @@ router.get("/checktghealth", _http_middlewares_leader_middleware__WEBPACK_IMPORT
         const telegramManager = _telegram_client_access__WEBPACK_IMPORTED_MODULE_1__.TelegramManager.getInstance();
         const client = telegramManager.client;
         if (!client) {
-            const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_23__.createRouteComponentFailureEvidence)({
+            const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_24__.createRouteComponentFailureEvidence)({
                 requestId: req.requestId,
                 component: "telegram.connection",
                 owner: "telegram",
@@ -127359,13 +127842,13 @@ router.get("/checktghealth", _http_middlewares_leader_middleware__WEBPACK_IMPORT
             });
             return;
         }
-        const spamBot = await (0,_tg_core_telegram_utils_spam_bot_probe__WEBPACK_IMPORTED_MODULE_17__.runManualSpamBotProbe)(telegramManager.mobile, client);
-        const afterSnapshot = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_22__.buildTgAutHealthSnapshot)(req.requestId);
-        const afterCheck = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.findHealthCheck)(afterSnapshot, "telegram.connection") ?? check;
+        const spamBot = await (0,_tg_core_telegram_utils_spam_bot_probe__WEBPACK_IMPORTED_MODULE_18__.runManualSpamBotProbe)(telegramManager.mobile, client);
+        const afterSnapshot = await (0,_health_service_health__WEBPACK_IMPORTED_MODULE_23__.buildTgAutHealthSnapshot)(req.requestId);
+        const afterCheck = (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.findHealthCheck)(afterSnapshot, "telegram.connection") ?? check;
         if (res.headersSent) {
             return;
         }
-        res.status((0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.healthCheckHttpStatus)(afterCheck)).json({
+        res.status((0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.healthCheckHttpStatus)(afterCheck)).json({
             operation: "manual-telegram-health-check",
             readOnly: false,
             success: true,
@@ -127380,7 +127863,7 @@ router.get("/checktghealth", _http_middlewares_leader_middleware__WEBPACK_IMPORT
             health: afterSnapshot,
             healthStatus: afterCheck.status,
             check: afterCheck,
-            recoveryPlan: (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_21__.createHealthRecoveryPlan)(afterSnapshot),
+            recoveryPlan: (0,_tg_core_health__WEBPACK_IMPORTED_MODULE_22__.createHealthRecoveryPlan)(afterSnapshot),
             requestId: req.requestId,
         });
     }
@@ -127389,13 +127872,13 @@ router.get("/checktghealth", _http_middlewares_leader_middleware__WEBPACK_IMPORT
         if (res.headersSent) {
             return;
         }
-        const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_23__.createRouteComponentFailureEvidence)({
+        const evidence = (0,_health_route_health__WEBPACK_IMPORTED_MODULE_24__.createRouteComponentFailureEvidence)({
             requestId: req.requestId,
             component: "telegram.connection",
             owner: "telegram",
             summary: "Manual Telegram health check failed",
             error,
-            action: (0,_health_route_health__WEBPACK_IMPORTED_MODULE_23__.routeHealthFailureAction)(error, "recover"),
+            action: (0,_health_route_health__WEBPACK_IMPORTED_MODULE_24__.routeHealthFailureAction)(error, "recover"),
         });
         const check = evidence.check;
         res.status(evidence.statusCode).json({
@@ -137753,6 +138236,8 @@ const TelegramManager = {
     recoverRuntime: (...args) => statics().recoverRuntime(...args),
     deleteInstance: (...args) => statics().deleteInstance(...args),
     cleanupStaleInstances: () => statics().cleanupStaleInstances(),
+    isWaitingForLiveLease: () => statics().isWaitingForLiveLease(),
+    cancelLiveLeaseWait: (reason) => statics().cancelLiveLeaseWait(reason),
 };
 
 
@@ -137820,14 +138305,13 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */ });
 /* harmony import */ var _telegram_manager__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ./telegram-manager */ "./src/telegram/telegram-manager.ts");
 /* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../data/user-data-crud */ "./src/data/user-data-crud.ts");
-/* harmony import */ var _tg_core_utils_fetchWithTimeout__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! @tg/core/utils/fetchWithTimeout */ "../../packages/tg-core/src/utils/fetchWithTimeout.ts");
-/* harmony import */ var _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! @tg/core/utils/TelegramBots.config */ "../../packages/tg-core/src/utils/TelegramBots.config.ts");
-/* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
-/* harmony import */ var _bootstrap_process_info__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ../bootstrap/process-info */ "./src/bootstrap/process-info.ts");
-/* harmony import */ var _bootstrap_shutdown_signal__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! ../bootstrap/shutdown-signal */ "./src/bootstrap/shutdown-signal.ts");
-/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
-/* harmony import */ var _bootstrap_leader_election__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ../bootstrap/leader-election */ "./src/bootstrap/leader-election.ts");
-/* harmony import */ var _shared_deadline__WEBPACK_IMPORTED_MODULE_9__ = __webpack_require__(/*! ../shared/deadline */ "./src/shared/deadline.ts");
+/* harmony import */ var _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! @tg/core/utils/TelegramBots.config */ "../../packages/tg-core/src/utils/TelegramBots.config.ts");
+/* harmony import */ var _tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! @tg/core/utils/parseError */ "../../packages/tg-core/src/utils/parseError.ts");
+/* harmony import */ var _bootstrap_process_info__WEBPACK_IMPORTED_MODULE_4__ = __webpack_require__(/*! ../bootstrap/process-info */ "./src/bootstrap/process-info.ts");
+/* harmony import */ var _bootstrap_shutdown_signal__WEBPACK_IMPORTED_MODULE_5__ = __webpack_require__(/*! ../bootstrap/shutdown-signal */ "./src/bootstrap/shutdown-signal.ts");
+/* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_6__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
+/* harmony import */ var _bootstrap_leader_election__WEBPACK_IMPORTED_MODULE_7__ = __webpack_require__(/*! ../bootstrap/leader-election */ "./src/bootstrap/leader-election.ts");
+/* harmony import */ var _shared_deadline__WEBPACK_IMPORTED_MODULE_8__ = __webpack_require__(/*! ../shared/deadline */ "./src/shared/deadline.ts");
 /**
  * Connection Retry Service
  *
@@ -137844,7 +138328,8 @@ __webpack_require__.r(__webpack_exports__);
  *   2. If Telegram transport is present and connected, clear any retry budget and leave it alone.
  *   3. If the manager/client is absent or disconnected, attempt a reconnect without touching an
  *      already-connected client. Only this path consumes the bounded retry budget.
- *   4. After MAX_FAILURES genuine transport failures, notify the coordinator and shut down.
+ *   4. While the client is not connected, ask this process to start its own connection (self-connect gate).
+ *   5. After MAX_FAILURES genuine transport failures, shut down.
  */
 
 
@@ -137855,14 +138340,12 @@ __webpack_require__.r(__webpack_exports__);
 
 
 
-
-const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_7__.Logger("tg-aut:connection-retry-service");
+const logger = new _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_6__.Logger("tg-aut:connection-retry-service");
 // ─── Configuration ──────────────────────────────────────────────────────────
 const TICK_MS = 120000; // 2 minutes between health checks
 const INITIAL_DELAY_MS = 20000; // 20 seconds before first check
 const MAX_FAILURES = 5; // consecutive unhealthy ticks before shutdown
-const PROCESS_ID_TIMEOUT_MS = 15000;
-/** One awaited step of a tick (reconnect, bot notification, uptime ping, leader check). */
+/** One awaited step of a tick (reconnect, self-connect, bot notification, leader check). */
 const STEP_DEADLINE_MS = 60000;
 /**
  * A tick still in flight after this long is abandoned: the next scheduled tick logs ERROR with the stuck step and runs.
@@ -137913,6 +138396,8 @@ class ConnectionRetryService {
         this.tickStep = "idle";
         this.recentInboundActivity = false;
         this.hasEverObservedInboundActivity = false;
+        this.selfConnect = null;
+        this.bootResume = null;
     }
     // ── Public API ────────────────────────────────────────────────────────────
     hasRecentInboundActivity() {
@@ -137926,6 +138411,14 @@ class ConnectionRetryService {
         this.resetRetryBudgets("inbound activity observed");
         this.recentInboundActivity = true;
         this.hasEverObservedInboundActivity = true;
+    }
+    /** Registers the self-connect handler the health tick calls while Telegram is not connected. */
+    setSelfConnect(handler) {
+        this.selfConnect = handler;
+    }
+    /** Registers the handler a healthy tick calls to resume boot steps that failed after Telegram connected. */
+    setBootResume(handler) {
+        this.bootResume = handler;
     }
     hasExhaustedBootstrapAttempts() {
         return this.connectionBootstrapAttempts >= MAX_FAILURES;
@@ -137970,14 +138463,14 @@ class ConnectionRetryService {
             if (this.schedulerActive && !this.tickInterval) {
                 this.tickInterval = setInterval(() => {
                     this.runScheduledTick().catch((error) => {
-                        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_4__.parseError)(error, "ConnectionRetryService.intervalTick", false);
+                        (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_3__.parseError)(error, "ConnectionRetryService.intervalTick", false);
                         logger.error(`[HEALTH] Unhandled tick error:`, error);
                     });
                 }, TICK_MS);
             }
             return this.runScheduledTick()
                 .catch((error) => {
-                (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_4__.parseError)(error, "ConnectionRetryService.startupTick", false);
+                (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_3__.parseError)(error, "ConnectionRetryService.startupTick", false);
                 logger.error(`[HEALTH] Startup tick error:`, error);
             });
         }, INITIAL_DELAY_MS);
@@ -138033,12 +138526,12 @@ class ConnectionRetryService {
         this.tickStep = name;
         let result;
         try {
-            result = await (0,_shared_deadline__WEBPACK_IMPORTED_MODULE_9__.settleWithin)(work(), STEP_DEADLINE_MS, `[HEALTH] ${name}`);
+            result = await (0,_shared_deadline__WEBPACK_IMPORTED_MODULE_8__.settleWithin)(work(), STEP_DEADLINE_MS, `[HEALTH] ${name}`);
         }
         catch (error) {
             if (gen !== this.tickGeneration)
                 throw new TickAbandoned(name);
-            if (!(bestEffort && (0,_shared_deadline__WEBPACK_IMPORTED_MODULE_9__.isDeadlineError)(error)))
+            if (!(bestEffort && (0,_shared_deadline__WEBPACK_IMPORTED_MODULE_8__.isDeadlineError)(error)))
                 throw error;
             logger.error(`[HEALTH] Step ${name} did not settle within ${STEP_DEADLINE_MS} ms; continuing the tick`);
             return undefined;
@@ -138060,7 +138553,8 @@ class ConnectionRetryService {
                     await this.step(gen, "notify", () => this.notify(`Recovered after ${this.consecutiveFailures} transport failures`), true);
                 }
                 this.resetRetryBudgets(sawInboundActivity ? "inbound activity observed" : "Telegram transport is connected");
-                await this.step(gen, "pingUptime", () => this.pingUptime(), true);
+                // Not awaited: the resume is single-flight with its own backoff, and a slow step must not hold the tick.
+                this.bootResume?.().catch((error) => (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_3__.parseError)(error, "ConnectionRetryService.bootResume", false));
             }
             else {
                 if (await this.onTransportUnavailable(state, gen))
@@ -138097,7 +138591,6 @@ class ConnectionRetryService {
                     logger.log(`[HEALTH] Telegram transport restored`);
                     this.resetRetryBudgets("Telegram reconnect succeeded");
                     await this.step(gen, "notify", () => this.notify("Telegram transport restored"), true);
-                    await this.step(gen, "pingUptime", () => this.pingUptime(), true);
                     return false;
                 }
                 logger.warn(`[HEALTH] Reconnect failed`);
@@ -138108,11 +138601,18 @@ class ConnectionRetryService {
                 logger.error(`[HEALTH] Reconnect error:`, error);
             }
         }
-        // Check if this process was replaced by a newer one
+        // Not connected: start the connection here when the public address points at this process.
         if (!state.clientConnected) {
-            const replaced = await this.step(gen, "checkProcessValidity", () => this.checkProcessValidity(), true);
-            if (replaced)
-                return true; // shutdown already called
+            const outcome = await this.step(gen, "selfConnect", () => this.runSelfConnect(), true);
+            if (outcome === "waiting") {
+                // Another live copy holds the lease: wait in this process; a restart would only wait again.
+                if (startup)
+                    this.startupAttempts -= 1;
+                else
+                    this.consecutiveFailures -= 1;
+                logger.warn(`[HEALTH] Waiting for another live copy to release the lease; not counted toward shutdown`);
+                return false;
+            }
         }
         // Notify on every genuine transport failure.
         await this.step(gen, "notify", () => this.notify(`Telegram transport unavailable (${failures}/${MAX_FAILURES})`), true);
@@ -138133,32 +138633,33 @@ class ConnectionRetryService {
             await this.requestShutdown("Health check: max Telegram transport failures exceeded");
             return true;
         }
-        await this.step(gen, "pingUptime", () => this.pingUptime(), true);
         return false;
     }
-    // ── Coordinator notification ─────────────────────────────────────────────
-    async checkProcessValidity() {
-        try {
-            logger.debug(`[HEALTH] Notifying coordinator that inbound activity is missing`, {
-                processId: _bootstrap_process_info__WEBPACK_IMPORTED_MODULE_5__.prcessID,
+    // ── Self-connect (replaces the onrender coordinator, 2026-12-28) ─────────
+    /**
+     * The Telegram connection is not up: ask this process to start it itself. The registered handler
+     * (routes/actions.routes.ts) starts the bootstrap only when the public address answers with this process and
+     * no other live copy holds the account (see @tg/core/boot/self-connect). Returns the handler's outcome: "waiting"
+     * while another live copy holds the lease, otherwise undefined (also when no handler is set or it throws).
+     */
+    async runSelfConnect() {
+        const selfConnect = this.selfConnect;
+        if (!selfConnect) {
+            logger.warn(`[HEALTH] No self-connect handler registered; waiting for /trytoconnect`, {
+                processId: _bootstrap_process_info__WEBPACK_IMPORTED_MODULE_4__.prcessID,
                 clientId: process.env.clientId,
             });
-            await (0,_tg_core_utils_fetchWithTimeout__WEBPACK_IMPORTED_MODULE_2__.fetchWithTimeout)(`${process.env.uptimebot}/tgclientoff/${_bootstrap_process_info__WEBPACK_IMPORTED_MODULE_5__.prcessID}?clientId=${process.env.clientId}`);
+            return undefined;
+        }
+        try {
+            return await selfConnect();
         }
         catch (error) {
-            logger.warn(`[HEALTH] tgclientoff notification failed (non-fatal):`, error);
+            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_3__.parseError)(error, "ConnectionRetryService.selfConnect", false);
+            return undefined;
         }
-        return false;
     }
     // ── Helpers ───────────────────────────────────────────────────────────────
-    async pingUptime() {
-        try {
-            await (0,_tg_core_utils_fetchWithTimeout__WEBPACK_IMPORTED_MODULE_2__.fetchWithTimeout)(`${process.env.uptimebot}/receive?clientId=${process.env.clientId?.toLowerCase()}`, {});
-        }
-        catch (error) {
-            logger.warn(`[HEALTH] Uptime ping failed (non-fatal):`, error);
-        }
-    }
     async notify(message) {
         try {
             let state;
@@ -138173,33 +138674,33 @@ class ConnectionRetryService {
                 };
             }
             const severity = message.includes("CRITICAL") || message.includes("Shutting down")
-                ? _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_3__.NotificationSeverity.CRITICAL
+                ? _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_2__.NotificationSeverity.CRITICAL
                 : message.includes("Recovered") || message.includes("Reconnected")
-                    ? _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_3__.NotificationSeverity.SUCCESS
-                    : _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_3__.NotificationSeverity.WARNING;
-            const sent = await _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_3__.BotConfig.getInstance().sendMessage(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_3__.ChannelCategory.ACCOUNT_NOTIFICATIONS, {
+                    ? _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_2__.NotificationSeverity.SUCCESS
+                    : _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_2__.NotificationSeverity.WARNING;
+            const sent = await _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_2__.BotConfig.getInstance().sendMessage(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_2__.ChannelCategory.ACCOUNT_NOTIFICATIONS, {
                 severity,
                 title: "Retry health",
                 summary: message,
                 fields: [
-                    { label: "ProcessId", value: _bootstrap_process_info__WEBPACK_IMPORTED_MODULE_5__.prcessID },
+                    { label: "ProcessId", value: _bootstrap_process_info__WEBPACK_IMPORTED_MODULE_4__.prcessID },
                     { label: "Failures", value: `${this.consecutiveFailures}/${MAX_FAILURES}` },
                     ...connectionStateFields(state, this.recentInboundActivity),
                 ],
                 tags: ["connection-retry", "health"],
             });
-            if (!(0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_4__.logUnsentNotification)(sent, "Connection retry notification returned false", "ConnectionRetryService.notification")) {
+            if (!(0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_3__.logUnsentNotification)(sent, "Connection retry notification returned false", "ConnectionRetryService.notification")) {
                 logger.warn(`[HEALTH] Failed to send notification: ${message}`);
             }
         }
         catch (error) {
-            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_4__.parseError)(error, "ConnectionRetryService.notification", false);
+            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_3__.parseError)(error, "ConnectionRetryService.notification", false);
             logger.warn(`[HEALTH] Failed to send notification: ${message}`);
         }
     }
     async checkLeader() {
         try {
-            await _bootstrap_leader_election__WEBPACK_IMPORTED_MODULE_8__.LeaderElectionService.getInstance().checkLeaderStatus();
+            await _bootstrap_leader_election__WEBPACK_IMPORTED_MODULE_7__.LeaderElectionService.getInstance().checkLeaderStatus();
         }
         catch (error) {
             logger.warn("[HEALTH] Leader check failed:", error);
@@ -138207,10 +138708,10 @@ class ConnectionRetryService {
     }
     async requestShutdown(reason) {
         try {
-            await (0,_bootstrap_shutdown_signal__WEBPACK_IMPORTED_MODULE_6__.shutdown)(reason);
+            await (0,_bootstrap_shutdown_signal__WEBPACK_IMPORTED_MODULE_5__.shutdown)(reason);
         }
         catch (error) {
-            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_4__.parseError)(error, "ConnectionRetryService.shutdown", false);
+            (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_3__.parseError)(error, "ConnectionRetryService.shutdown", false);
             logger.error(`[HEALTH] Shutdown request failed:`, error);
         }
     }
@@ -140424,6 +140925,61 @@ async function resolveAutomatedPeer(client, chatId, known) {
 
 /***/ },
 
+/***/ "./src/telegram/self-connect.ts"
+/*!**************************************!*\
+  !*** ./src/telegram/self-connect.ts ***!
+  \**************************************/
+(__unused_webpack_module, __webpack_exports__, __webpack_require__) {
+
+"use strict";
+__webpack_require__.r(__webpack_exports__);
+/* harmony export */ __webpack_require__.d(__webpack_exports__, {
+/* harmony export */   tgAutSelfConnectGate: () => (/* binding */ tgAutSelfConnectGate)
+/* harmony export */ });
+/* harmony import */ var _tg_core_boot_self_connect__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/core/boot/self-connect */ "../../packages/tg-core/src/boot/self-connect.ts");
+/* harmony import */ var _data_user_data_crud__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ../data/user-data-crud */ "./src/data/user-data-crud.ts");
+/* harmony import */ var _telegram_manager__WEBPACK_IMPORTED_MODULE_2__ = __webpack_require__(/*! ./telegram-manager */ "./src/telegram/telegram-manager.ts");
+/* harmony import */ var _bootstrap_process_info__WEBPACK_IMPORTED_MODULE_3__ = __webpack_require__(/*! ../bootstrap/process-info */ "./src/bootstrap/process-info.ts");
+
+
+
+
+/**
+ * tg-aut self-connect gate: the public address (`repl`) must answer with this process, and no other live
+ * tg-aut process of this client may hold the main's lease. Mongo is connected first when needed (the boot
+ * connects it right after anyway); no Mongo = the lease is unreadable = no connect.
+ */
+async function tgAutSelfConnectGate() {
+    const verdict = await (0,_tg_core_boot_self_connect__WEBPACK_IMPORTED_MODULE_0__.selfConnectGate)({
+        app: "tg-aut",
+        clientId: process.env.clientId,
+        publicBase: process.env.repl,
+        processIdPath: "/getprocessid",
+        processId: _bootstrap_process_info__WEBPACK_IMPORTED_MODULE_3__.prcessID,
+        myLeaseOwner: _telegram_manager__WEBPACK_IMPORTED_MODULE_2__.TelegramManager.liveLeases.owner,
+        liveHolders: async () => {
+            const mobile = (process.env.mobile ?? "").trim();
+            if (!mobile)
+                throw new Error("mobile is not set");
+            const db = _data_user_data_crud__WEBPACK_IMPORTED_MODULE_1__.UserDataDtoCrud.getInstance();
+            if (!db.isConnected && !(await db.connect()))
+                throw new Error("Mongo is not connected");
+            const leases = db.getRepositories()?.accountLeases;
+            if (!leases)
+                throw new Error("lease store unavailable");
+            return [await leases.liveHolder(mobile)];
+        },
+    });
+    // Waiting on another live copy: one alert per episode naming its host and pid.
+    if (verdict.ok === false && verdict.reason === "other_live_copy" && verdict.holder) {
+        _telegram_manager__WEBPACK_IMPORTED_MODULE_2__.TelegramManager.liveLeases.reportLiveBlock((process.env.mobile ?? "").trim(), verdict.holder);
+    }
+    return verdict;
+}
+
+
+/***/ },
+
 /***/ "./src/telegram/send-message.ts"
 /*!**************************************!*\
   !*** ./src/telegram/send-message.ts ***!
@@ -141604,22 +142160,51 @@ class TelegramManager {
         })();
         return _a.runtimeRecovery;
     }
+    static isWaitingForLiveLease() {
+        return _a.waitingForLiveLease;
+    }
     /**
-     * startTg, retried every leaseRetryMs while the lease blocks the connect (CMS on the key, or the lease unreadable).
-     * Boot uses it so a CMS lease never fails boot (review 2026-11-30 LOW). Other errors propagate unchanged.
+     * Stops a startWhenLeaseAllows that waits on another live process's lease: its next try throws instead of
+     * connecting, so this copy never takes the lease when it frees. Returns false, and changes nothing, when no
+     * such wait is running.
+     */
+    static cancelLiveLeaseWait(reason) {
+        if (!_a.waitingForLiveLease)
+            return false;
+        _a.liveLeaseWaitCancel = reason;
+        return true;
+    }
+    /** A CMS suspension or a runtime recovery is reconnecting the main right now (express-server must not start another). */
+    static reconnectInFlight() {
+        return _a.cmsSuspension !== null || _a.runtimeRecovery !== null;
+    }
+    /**
+     * startTg, retried every leaseRetryMs while the lease blocks the connect (CMS on the key, another live process,
+     * or the lease unreadable). Boot uses it so a CMS lease never fails boot (review 2026-11-30 LOW). Other errors
+     * propagate unchanged. A wait on another live process ends with an error after cancelLiveLeaseWait.
      */
     static async startWhenLeaseAllows(mobile = process.env.mobile) {
+        _a.liveLeaseWaitCancel = null;
         for (;;) {
             // A final shutdown (also one that landed during the retry wait) ends the loop: never connect after teardown.
             if (_a.shuttingDown) {
                 logger.warn(`[lease] ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_9__.maskMobile)(mobile)}: shutting down; not starting the main`);
                 return;
             }
+            const cancelled = _a.liveLeaseWaitCancel;
+            if (cancelled !== null) {
+                _a.liveLeaseWaitCancel = null;
+                _a.waitingForLiveLease = false;
+                logger.warn(`[lease] ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_9__.maskMobile)(mobile)}: live lease wait stopped (${cancelled}); not starting the main`);
+                throw new Error(`live lease wait stopped: ${cancelled}`);
+            }
             try {
                 await _a.getInstance(mobile).startTg();
+                _a.waitingForLiveLease = false;
                 return;
             }
             catch (error) {
+                _a.waitingForLiveLease = error instanceof _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_19__.LiveLeaseBlockedError && error.reason === 'live';
                 if (!(error instanceof _tg_core_account_lease__WEBPACK_IMPORTED_MODULE_19__.LiveLeaseBlockedError) || _a.shuttingDown)
                     throw error;
                 logger.warn(`[lease] ${(0,_tg_core_utils_dc_ip_family__WEBPACK_IMPORTED_MODULE_9__.maskMobile)(mobile)}: connect blocked (${error.reason}); retrying in ${_a.leaseRetryMs} ms`);
@@ -142421,18 +143006,9 @@ TelegramManager.liveLeases = (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_
     build: () => (0,_build_info__WEBPACK_IMPORTED_MODULE_18__.buildInfo)().sha ?? (0,_build_info__WEBPACK_IMPORTED_MODULE_18__.buildInfo)().builtAt ?? undefined,
     resolveStore: () => (0,_data_db__WEBPACK_IMPORTED_MODULE_17__.getRepositories)()?.accountLeases,
     logger,
-    // LIVE_OVERRIDE: this process took the lease from ANOTHER live client (not a dead pid on this host).
-    alert: (event) => sendTelegramManagerNotification(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_24__.ChannelCategory.ACCOUNT_NOTIFICATIONS, {
-        title: "Live lease override",
-        severity: _tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_24__.NotificationSeverity.WARNING,
-        fields: [
-            { label: "Mobile", value: event.mobile },
-            { label: "Step", value: event.where },
-            { label: "Overrode", value: `${event.overrode.app} ${event.overrode.clientId ?? ''} ${event.overrode.owner}`.trim() },
-            { label: "Now", value: event.holder.owner },
-        ],
-        tags: ["account-lease", "live-override"],
-    }, `TelegramManager.liveLeaseOverride.${event.mobile}`).then(() => undefined),
+    // Live-lease alerts: took a lease from another live client, two live clients on one session, or
+    // this process blocked by another live copy. The notice names the other host and pid.
+    alert: (event) => sendTelegramManagerNotification(_tg_core_utils_TelegramBots_config__WEBPACK_IMPORTED_MODULE_24__.ChannelCategory.ACCOUNT_NOTIFICATIONS, (0,_tg_core_account_lease__WEBPACK_IMPORTED_MODULE_19__.liveAlertNotice)(event), `TelegramManager.liveLease.${event.where}.${event.mobile}`).then(() => undefined),
 });
 /** HIGH-3: CMS took the main's key: take the main off it and reconnect once the CMS lease clears. */
 TelegramManager.cmsTakeoverWired = _a.liveLeases.onCmsTakeover((mobile) => _a.suspendForCms(mobile));
@@ -142450,6 +143026,13 @@ TelegramManager.RPC_LIVENESS_CACHE_MS = 60 * 1000;
 /** One reconnect wait at most; a later call starts a new connect only after this one settles. */
 TelegramManager.CONNECT_DEADLINE_MS = 30 * 1000;
 TelegramManager.pendingConnect = null;
+/**
+ * startWhenLeaseAllows is waiting because another live process holds the main's lease: the health tick does not
+ * count that wait toward its shutdown budget, so this process waits instead of restarting.
+ */
+TelegramManager.waitingForLiveLease = false;
+/** Set by cancelLiveLeaseWait: the reason the pending live-lease wait must stop at its next try. */
+TelegramManager.liveLeaseWaitCancel = null;
 
 
 /***/ },
