@@ -50799,14 +50799,15 @@ function refusedForOurOwnId(p, outcome, reasons, ourUpiIds) {
         && reasons.every((r) => WRONG_PAYEE_REASONS.has(r)) && !strings(p.verdict?.fakeSignals).length
         && ourUpiIds.some((id) => upiKey(id) === payee);
 }
-function creditRefusal(p, ourUpiIds = []) {
+const OVERRULABLE_OUTCOMES = new Set(['fraud_ask', 'fake_blocked']);
+function creditRefusal(p, ourUpiIds = [], confirmGenuine = false) {
     const outcome = typeof p.verdict?.outcome === 'string' ? p.verdict.outcome : p.ask?.kind === 'fraud' ? 'fraud_ask' : p.ask?.kind === 'old_time' ? 'old_time' : 'other';
     const reasons = [...strings(p.verdict?.reasons), ...strings(p.reasons), ...strings(p.ask?.reasons)];
-    const ourPayee = refusedForOurOwnId(p, outcome, reasons, ourUpiIds);
-    if (!ourPayee && (payment_proofs_classify_1.FAKE_OUTCOMES.has(outcome) || reasons.some(payment_proofs_classify_1.isFakeReason))) {
+    const genuine = refusedForOurOwnId(p, outcome, reasons, ourUpiIds) || (confirmGenuine && OVERRULABLE_OUTCOMES.has(outcome));
+    if (!genuine && (payment_proofs_classify_1.FAKE_OUTCOMES.has(outcome) || reasons.some(payment_proofs_classify_1.isFakeReason))) {
         return { code: 'fake_verdict', message: 'the bot judged this screenshot fake: not credited' };
     }
-    if (!ourPayee && !exports.CREDITABLE_OUTCOMES.has(outcome)) {
+    if (!genuine && !exports.CREDITABLE_OUTCOMES.has(outcome)) {
         return { code: 'not_held', message: `this screenshot was not held for a check (bot outcome ${outcome}): not credited` };
     }
     const raw = Number(p.amount);
@@ -50954,7 +50955,10 @@ __decorate([
             'fake_verdict | not_held | amount_missing | over_limit | amount_too_small | proof_too_old; 502 {failedAt} (press Credit again to finish)',
     }),
     (0, swagger_1.ApiParam)({ name: 'proofId', description: '<clientId>-<chatId>-<telegramMsgId>' }),
-    (0, swagger_1.ApiBody)({ schema: { type: 'object', properties: { by: { type: 'string', description: "default 'tg-chats'" } } } }),
+    (0, swagger_1.ApiBody)({ schema: { type: 'object', properties: {
+                by: { type: 'string', description: "default 'tg-chats'" },
+                confirmGenuine: { type: 'boolean', description: 'the owner checked the bank: credit it although the bot asked for proof or blocked it as fake' },
+            } } }),
     __param(0, (0, common_1.Param)('proofId')),
     __param(1, (0, common_1.Body)()),
     __metadata("design:type", Function),
@@ -51373,6 +51377,7 @@ let PaymentUncreditService = PaymentUncreditService_1 = class PaymentUncreditSer
         if (this.isWebChatId(proof.chatId))
             throw new common_1.BadRequestException('web chat payments are credited in the web chat tools, not here');
         const held = proof.handCredit;
+        const confirmGenuine = body.confirmGenuine === true;
         if (held?.state === 'done')
             return { proofId, changed: false, credited: creditPublic(held) };
         if (held?.state === 'pending' && nowMs - new Date(held.at).getTime() < exports.PENDING_STALE_MS) {
@@ -51382,7 +51387,7 @@ let PaymentUncreditService = PaymentUncreditService_1 = class PaymentUncreditSer
             refuse('already_credited', 'this payment was already credited (Uncredit / Recredit it instead)');
         }
         if (!held) {
-            const why = (0, hand_credit_plan_1.creditRefusal)(proof, await this.ourUpiIds());
+            const why = (0, hand_credit_plan_1.creditRefusal)(proof, await this.ourUpiIds(), confirmGenuine);
             if (why)
                 refuse(why.code, why.message);
         }
@@ -51409,7 +51414,7 @@ let PaymentUncreditService = PaymentUncreditService_1 = class PaymentUncreditSer
         }
         else {
             const A = (0, hand_credit_plan_1.creditAmountOf)(proof);
-            journal = { state: 'pending', at: new Date(nowMs), by, amount: A, key: (0, hand_credit_plan_1.creditKeyOf)(proof.telegramMsgId, { clientId: proof.clientId, mobile: proof.mobile }) };
+            journal = { state: 'pending', at: new Date(nowMs), by, amount: A, key: (0, hand_credit_plan_1.creditKeyOf)(proof.telegramMsgId, { clientId: proof.clientId, mobile: proof.mobile }), ...(confirmGenuine ? { confirmGenuine: true } : {}) };
             const txn = await this.proofs.findOne({ _id: proof._id }, { projection: { 'ocr.txnId': 1 } });
             const refs = (0, hand_credit_plan_1.servedRefsOf)({ utr: proof.utr, txnId: txn?.ocr?.txnId });
             let claimed = false;
@@ -51489,6 +51494,7 @@ let PaymentUncreditService = PaymentUncreditService_1 = class PaymentUncreditSer
         };
         this.logger.warn(`credit ${proofId} by ${by} ₹${A}: ${JSON.stringify(answer)}`);
         this.notify('info', `Payment credited by hand (₹${A})`, proof, by, [
+            ...(journal.confirmGenuine ? [{ label: 'Bot verdict', value: 'overruled: checked as genuine' }] : []),
             { label: 'Postgres', value: `${answer.postgres.status}${answer.postgres.payer ? ', payer counted' : ''}` },
             { label: 'userData', value: String(answer.userData) },
         ]);
