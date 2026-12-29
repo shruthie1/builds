@@ -50791,13 +50791,22 @@ function istDayKey(ms) {
     return new Date(ms + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 const strings = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
-function creditRefusal(p) {
+const upiKey = (v) => (typeof v === 'string' ? v.replace(/\s+/g, '').split('&')[0].toLowerCase() : '');
+const WRONG_PAYEE_REASONS = new Set(['UPI_NOT_OURS', 'SAME_PAYMENT_AS_WARNING']);
+function refusedForOurOwnId(p, outcome, reasons, ourUpiIds) {
+    const payee = upiKey(p.payeeUpiId);
+    return outcome === 'fraud_ask' && payee.includes('@') && reasons.includes('UPI_NOT_OURS')
+        && reasons.every((r) => WRONG_PAYEE_REASONS.has(r)) && !strings(p.verdict?.fakeSignals).length
+        && ourUpiIds.some((id) => upiKey(id) === payee);
+}
+function creditRefusal(p, ourUpiIds = []) {
     const outcome = typeof p.verdict?.outcome === 'string' ? p.verdict.outcome : p.ask?.kind === 'fraud' ? 'fraud_ask' : p.ask?.kind === 'old_time' ? 'old_time' : 'other';
     const reasons = [...strings(p.verdict?.reasons), ...strings(p.reasons), ...strings(p.ask?.reasons)];
-    if (payment_proofs_classify_1.FAKE_OUTCOMES.has(outcome) || reasons.some(payment_proofs_classify_1.isFakeReason)) {
+    const ourPayee = refusedForOurOwnId(p, outcome, reasons, ourUpiIds);
+    if (!ourPayee && (payment_proofs_classify_1.FAKE_OUTCOMES.has(outcome) || reasons.some(payment_proofs_classify_1.isFakeReason))) {
         return { code: 'fake_verdict', message: 'the bot judged this screenshot fake: not credited' };
     }
-    if (!exports.CREDITABLE_OUTCOMES.has(outcome)) {
+    if (!ourPayee && !exports.CREDITABLE_OUTCOMES.has(outcome)) {
         return { code: 'not_held', message: `this screenshot was not held for a check (bot outcome ${outcome}): not credited` };
     }
     const raw = Number(p.amount);
@@ -51098,6 +51107,10 @@ let PaymentUncreditService = PaymentUncreditService_1 = class PaymentUncreditSer
     get proofs() { return this.proofModel.collection; }
     get users() { return this.userDataModel.collection; }
     get stats2() { return this.userDataModel.db.collection('stats2'); }
+    async ourUpiIds() {
+        const doc = await this.userDataModel.db.collection('upi-ids').findOne({});
+        return Object.values(doc ?? {}).filter((v) => typeof v === 'string' && v.includes('@'));
+    }
     get webUsers() {
         return typeof this.userDataModel.db?.collection === 'function'
             ? this.userDataModel.db.collection('webChatUsers')
@@ -51369,7 +51382,7 @@ let PaymentUncreditService = PaymentUncreditService_1 = class PaymentUncreditSer
             refuse('already_credited', 'this payment was already credited (Uncredit / Recredit it instead)');
         }
         if (!held) {
-            const why = (0, hand_credit_plan_1.creditRefusal)(proof);
+            const why = (0, hand_credit_plan_1.creditRefusal)(proof, await this.ourUpiIds());
             if (why)
                 refuse(why.code, why.message);
         }
