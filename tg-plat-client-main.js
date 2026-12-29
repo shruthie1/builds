@@ -45415,6 +45415,7 @@ class PaymentProofsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
         delete doc.servedClaim;
         delete doc.claimOpenAt;
         delete doc.creditAmount; // credit state too: only markServed writes it (at the credit decision)
+        delete doc.ledgerChatId; // only setLedgerChatId writes it (after the credit)
         for (const k of REVIEW_FIELDS)
             delete doc[k]; // review fields: recordReview only
         delete doc.review; // the operator's review stamp: written by CMS only, never by tg-aut
@@ -45467,7 +45468,7 @@ class PaymentProofsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
         if (typeof base.imageSha256 === 'string' && !HEX64.test(base.imageSha256))
             delete base.imageSha256;
         // 'review' = the operator's stamp: written by CMS only, never by tg-aut.
-        for (const k of ['servedAt', 'servedService', 'servedUtr', 'servedSha', 'servedMin', 'servedRefs', 'servedClaim', 'claimOpenAt', 'creditAmount', 'ask', 'proof', 'review'])
+        for (const k of ['servedAt', 'servedService', 'servedUtr', 'servedSha', 'servedMin', 'servedRefs', 'servedClaim', 'claimOpenAt', 'creditAmount', 'ledgerChatId', 'ask', 'proof', 'review'])
             delete base[k];
         return this.guardWrite(`recordReview(${chatId})`, async () => {
             try {
@@ -45936,6 +45937,21 @@ class PaymentProofsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
             return false;
         return this.guard(`releaseServed(${key.chatId})`, null, async () => {
             const res = await this.collection.updateOne({ ...key, servedAt: { $exists: true }, servedClaim: claim, ...(openAt ? { claimOpenAt: openAt } : {}) }, { $unset: { servedAt: '', servedService: '', servedUtr: '', servedSha: '', servedMin: '', servedRefs: '', servedClaim: '', creditAmount: '', claimOpenAt: '' } });
+            return res.matchedCount > 0;
+        });
+    }
+    /**
+     * Web chat credit (owner 2026-12-29): the payment_event chat_id this credited row's ledger row carries (the linked
+     * Telegram chat id, else `web_<id>`). Only on a credited row (servedAt set). true = written; false = no credited row
+     * or bad input; null = store failure.
+     */
+    async setLedgerChatId(proof, ledgerChatId) {
+        const key = proofKeyFilter(proof);
+        const id = typeof ledgerChatId === 'string' ? ledgerChatId.trim() : '';
+        if (!key || !id)
+            return false;
+        return this.guard(`setLedgerChatId(${key.chatId})`, null, async () => {
+            const res = await this.collection.updateOne({ ...key, servedAt: { $exists: true } }, { $set: { ledgerChatId: id } });
             return res.matchedCount > 0;
         });
     }
@@ -67932,8 +67948,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "0d1c05ca6379521e21d8b5bdeccecd6e8fbfbfb1" : 0;
-    const builtAt =  true ? "2026-12-29T19:30:12.633Z" : 0;
+    const sha =  true ? "bf01cef0350dfc09a8170ac07dc78b448cc59770" : 0;
+    const builtAt =  true ? "2026-12-29T20:25:16.915Z" : 0;
     return { sha, builtAt };
 }
 
@@ -78532,7 +78548,9 @@ async function handlePaymentClaimWhileAsked(event, text, chatId) {
     }
     // An ask opened by NO_UTR_VELOCITY (its stored reasons) is repeated as "the UTR is missing"; every other ask as before.
     const noUtr = await hasOpenPaymentRequest(chatId, "no-utr");
-    const reply = noUtr ? (0,_messages_call_messages__WEBPACK_IMPORTED_MODULE_12__.pickVariation)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_11__.NO_UTR_ASK_MESSAGES, chatId, "paymentAskRepeatNoUtr") : (0,_messages_call_messages__WEBPACK_IMPORTED_MODULE_12__.pickVariation)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_11__.PAYMENT_ASK_REPEAT_MESSAGES, chatId, "paymentAskRepeat");
+    // Held for the owner's payee check: the user is asked for nothing more, only told it is being checked.
+    const payeeCheck = await hasOpenPaymentRequest(chatId, "payee-check");
+    const reply = payeeCheck ? (0,_messages_call_messages__WEBPACK_IMPORTED_MODULE_12__.pickVariation)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_11__.PAYEE_CHECK_MESSAGES, chatId, "paymentPayeeCheck") : noUtr ? (0,_messages_call_messages__WEBPACK_IMPORTED_MODULE_12__.pickVariation)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_11__.NO_UTR_ASK_MESSAGES, chatId, "paymentAskRepeatNoUtr") : (0,_messages_call_messages__WEBPACK_IMPORTED_MODULE_12__.pickVariation)(_payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_11__.PAYMENT_ASK_REPEAT_MESSAGES, chatId, "paymentAskRepeat");
     (0,_patterns_pattern_followup__WEBPACK_IMPORTED_MODULE_13__.holdPaymentClaimReply)(event, { chatId }, reply, "inbound.paymentClaimWhileAsked");
     return true;
 }
@@ -93148,6 +93166,7 @@ const PUBLIC = [
     '/web-chat/verify-payment',
     '/web-chat/transcript',
     '/web-chat/transcript/claim',
+    '/web-chat/link-chat',
     '/trytoconnect/:num',
 ];
 const PRIVATE = [
@@ -94703,12 +94722,16 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   CLAIM_IPS_MAX: () => (/* binding */ CLAIM_IPS_MAX),
 /* harmony export */   CLAIM_WINDOW_MS: () => (/* binding */ CLAIM_WINDOW_MS),
 /* harmony export */   ClaimLimiter: () => (/* binding */ ClaimLimiter),
+/* harmony export */   LINK_CHAT_ID_RE: () => (/* binding */ LINK_CHAT_ID_RE),
 /* harmony export */   TRANSCRIPT_CACHE_MAX: () => (/* binding */ TRANSCRIPT_CACHE_MAX),
 /* harmony export */   TRANSCRIPT_CACHE_MS: () => (/* binding */ TRANSCRIPT_CACHE_MS),
 /* harmony export */   TRANSCRIPT_LIMIT: () => (/* binding */ TRANSCRIPT_LIMIT),
 /* harmony export */   TranscriptCache: () => (/* binding */ TranscriptCache),
 /* harmony export */   createClaimHandler: () => (/* binding */ createClaimHandler),
+/* harmony export */   createLinkChatHandler: () => (/* binding */ createLinkChatHandler),
 /* harmony export */   createTranscriptHandler: () => (/* binding */ createTranscriptHandler),
+/* harmony export */   telegramBlockedRow: () => (/* binding */ telegramBlockedRow),
+/* harmony export */   telegramChatRefused: () => (/* binding */ telegramChatRefused),
 /* harmony export */   toTranscript: () => (/* binding */ toTranscript)
 /* harmony export */ });
 /* harmony import */ var _tg_core_utils_logger__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! @tg/core/utils/logger */ "../../packages/tg-core/src/utils/logger.ts");
@@ -94723,8 +94746,9 @@ __webpack_require__.r(__webpack_exports__);
  * POST /web-chat/transcript (owner 2026-12-28): the Telegram chat of a web chat visitor, read-only, for the web chat.
  *
  * Access needs a grant the server recorded on the visitor's webChatUsers row (transcriptGrantedAt + telegramChatId);
- * the browser never sends a chat id. The `web-<code>` button link alone grants nothing (web-chat-link.ts).
- * Refused: another client, no grant, a blocked row, a fake-payment mark on the Telegram chat.
+ * the transcript never uses a chat id from the browser (claimedChatId from POST /web-chat/link-chat grants nothing).
+ * Refused: another client, no grant, a blocked row, a Telegram chat that is blocked (canReply 0 on any persona) or
+ * carries a fake-payment mark (telegramChatRefused).
  *
  * Telegram cost guard (sessions are non-renewable): at most one messages.getHistory per call, includeMedia false
  * (no downloads), a 60 s per-chat cache (failures too), concurrent calls for one chat share one request, a bounded
@@ -94762,6 +94786,8 @@ function defaultDeps() {
         getDb: () => (0,_data_db__WEBPACK_IMPORTED_MODULE_1__.getDb)(),
         ownClientId: () => (process.env.clientId ?? "").trim().toLowerCase(),
         fakeMark: (chatId) => _data_user_data_crud__WEBPACK_IMPORTED_MODULE_2__.UserDataDtoCrud.getInstance().fakePaymentMark(chatId),
+        blockedRow: telegramBlockedRow,
+        chatExists: (chatId) => _data_user_data_crud__WEBPACK_IMPORTED_MODULE_2__.UserDataDtoCrud.getInstance().checkIfUserAlreadyExists(chatId),
         getLinks: () => {
             try {
                 return (0,_data_db__WEBPACK_IMPORTED_MODULE_1__.getRepositories)()?.webChatLinks ?? null;
@@ -94775,6 +94801,25 @@ function defaultDeps() {
         noteFloodWait: (ms) => { _outbound_flood_gate__WEBPACK_IMPORTED_MODULE_5__.floodGate.noteFloodWait(ms); },
         now: Date.now,
     };
+}
+/** userData.hasBlockedRow over the live repositories; throws when Mongo is not connected (never false on a doubt). */
+async function telegramBlockedRow(chatId) {
+    const repos = (0,_data_db__WEBPACK_IMPORTED_MODULE_1__.getRepositories)();
+    if (!repos)
+        throw new Error("Mongo client not connected; userData unavailable");
+    return repos.userData.hasBlockedRow(String(chatId));
+}
+/**
+ * Telegram -> web (owner 2026-12-29, identity contract): a linked Telegram chat that is blocked (canReply 0 on any
+ * persona) or fake-payment marked is refused on the web like a blocked web user. Never the other way: a web block or
+ * web fake never touches the Telegram chat. Throws on a DB failure.
+ */
+async function telegramChatRefused(chatId, deps) {
+    if (await deps.blockedRow(chatId))
+        return "blocked";
+    if ((await deps.fakeMark(chatId)) !== "none")
+        return "fake-marked";
+    return null;
 }
 function kindOf(m) {
     const type = m.media?.type;
@@ -94890,8 +94935,9 @@ function createTranscriptHandler(overrides = {}) {
                 send({ success: false, error: "not_linked" });
                 return;
             }
-            if ((await deps.fakeMark(chatId)) !== "none") {
-                logger.log(`web-transcript kind=fake-marked client=${clientId}`);
+            const tgRefused = await telegramChatRefused(chatId, deps);
+            if (tgRefused) {
+                logger.log(`web-transcript kind=${tgRefused} client=${clientId}`);
                 send({ success: false, error: "not_linked" });
                 return;
             }
@@ -94952,7 +94998,7 @@ class ClaimLimiter {
  * browser to claim a link owns it (`by` = sha256(webUserId)); the same browser may claim it again, any other is
  * refused. A claim records the grant on the webChatUsers row (upserted with the CMS defaults when missing) and
  * overwrites an earlier telegramChatId. Refused alike ("invalid"): bad format, another client, unknown or foreign code,
- * another browser's link, a blocked row, a fake-marked chat. Past a failed-claim limit, or on a store error, the
+ * another browser's link, a blocked row, a Telegram chat blocked (canReply 0) or fake-marked. Past a failed-claim limit, or on a store error, the
  * answer is "busy" (200): the code was not refused, so the web page keeps it and tries again later.
  */
 function createClaimHandler(overrides = {}) {
@@ -95009,8 +95055,9 @@ function createClaimHandler(overrides = {}) {
                 refuse("blocked");
                 return;
             }
-            if ((await deps.fakeMark(link.chatId)) !== "none") {
-                refuse("fake-marked");
+            const tgRefused = await telegramChatRefused(link.chatId, deps);
+            if (tgRefused) {
+                refuse(tgRefused === "blocked" ? "tg-blocked" : "fake-marked");
                 return;
             }
             if (!(await links.bind(id, clientId, by))) {
@@ -95032,6 +95079,83 @@ function createClaimHandler(overrides = {}) {
         catch (error) {
             // E11000 here = the CMS created the row, or it turned blocked, between the read and the upsert. The retry reads it.
             logger.warn(`web-claim kind=error code=${String(error?.code ?? "none")}`);
+            busy();
+        }
+    };
+    return Object.assign(handler, { limiter });
+}
+/** A Telegram private-chat id as vcui passes it (`#tg=<chatId>`, identity contract amendment 1). */
+const LINK_CHAT_ID_RE = /^[1-9][0-9]{4,15}$/;
+/**
+ * POST /web-chat/link-chat {webUserId, clientId, chatId} (owner 2026-12-29, identity contract amendment 1). payment-local
+ * sends the chat id vcui put in `#tg=<chatId>`. Accepted only when well formed and this client's userData has the chat;
+ * then the webChatUsers row (upserted with the CMS defaults when missing) gets `claimedChatId` + `claimedChatIdAt`, the
+ * latest claim winning. UNPROVEN: it never writes telegramChatId, telegramLinkedAt or transcriptGrantedAt, so it grants
+ * no transcript and moves no credit. It feeds only the resolved user id (ledger chat_id, Telegram -> web blocks).
+ * Answers like the code claim: "invalid" alike for malformed, another client, an unknown chat and a blocked web row
+ * (not an oracle); "busy" past the failed-claim limit or on a store error. Logs never carry the web user id or chat id.
+ */
+function createLinkChatHandler(overrides = {}) {
+    const deps = { ...defaultDeps(), ...overrides };
+    const limiter = new ClaimLimiter();
+    const handler = async function webChatLinkChat(req, res) {
+        const body = (req.body && typeof req.body === "object" ? req.body : {});
+        const now = deps.now();
+        const ip = ((0,_tg_core_http_request_auth__WEBPACK_IMPORTED_MODULE_7__.extractRealClientIP)(req) || req.ip || "unknown").slice(0, 64);
+        const answer = (ok) => { res.status(200).json(ok ? { success: true } : { success: false, error: "invalid" }); };
+        const refuse = (why) => {
+            limiter.fail(ip, now);
+            logger.log(`web-link-chat kind=refused why=${why}`);
+            answer(false);
+        };
+        const busy = () => { res.status(200).json({ success: false, error: "busy" }); };
+        if (limiter.blocked(ip, now)) {
+            busy();
+            return;
+        }
+        const webUserId = typeof body.webUserId === "string" ? body.webUserId.trim() : "";
+        const clientId = typeof body.clientId === "string" ? body.clientId.trim().toLowerCase() : "";
+        const chatId = typeof body.chatId === "string" ? body.chatId.trim() : "";
+        if (!webUserId || webUserId.length > 128 || !clientId || clientId.length > 64 || !LINK_CHAT_ID_RE.test(chatId)) {
+            refuse("format");
+            return;
+        }
+        if (clientId !== deps.ownClientId()) {
+            refuse("client");
+            return;
+        }
+        const db = deps.getDb();
+        if (!db) {
+            logger.warn("web-link-chat kind=error code=no-store");
+            busy();
+            return;
+        }
+        try {
+            const users = db.collection("webChatUsers");
+            const row = (await users.findOne({ webUserId, clientId }, { projection: { _id: 0, blocked: 1 } }));
+            if (row?.blocked === true) {
+                refuse("blocked");
+                return;
+            }
+            if (!(await deps.chatExists(chatId))) {
+                refuse("unknown");
+                return;
+            }
+            const at = new Date(now);
+            await users.updateOne({ webUserId, clientId, blocked: { $ne: true } }, {
+                $set: { claimedChatId: chatId, claimedChatIdAt: at, updatedAt: at },
+                // The CMS schema defaults (web-chat-user.schema.ts); paidUtrs / paidImageHashes stay unset (unique sparse).
+                $setOnInsert: {
+                    webUserId, clientId, stage: "chat", totalPaid: 0, highestPaid: 0, callCredits: 0, watchedVideos: [],
+                    blocked: false, fakeAttempts: 0, auditLog: [], lastSeenAt: at, createdAt: at,
+                },
+            }, { upsert: true });
+            logger.log(`web-link-chat kind=claimed client=${clientId}`);
+            answer(true);
+        }
+        catch (error) {
+            // E11000 = the CMS created the row, or it turned blocked, between the read and the upsert. The retry reads it.
+            logger.warn(`web-link-chat kind=error code=${String(error?.code ?? "none")}`);
             busy();
         }
     };
@@ -95059,8 +95183,10 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   createWebChatRouter: () => (/* binding */ createWebChatRouter),
 /* harmony export */   createWebChatVerifyHandler: () => (/* binding */ createWebChatVerifyHandler),
 /* harmony export */   "default": () => (__WEBPACK_DEFAULT_EXPORT__),
+/* harmony export */   linkedTelegramChatIdOf: () => (/* binding */ linkedTelegramChatIdOf),
 /* harmony export */   maskUtr: () => (/* binding */ maskUtr),
 /* harmony export */   noRefLockKeys: () => (/* binding */ noRefLockKeys),
+/* harmony export */   resolvedWebUserIdOf: () => (/* binding */ resolvedWebUserIdOf),
 /* harmony export */   webChatIdOf: () => (/* binding */ webChatIdOf),
 /* harmony export */   webMsgIdOf: () => (/* binding */ webMsgIdOf)
 /* harmony export */ });
@@ -95151,6 +95277,27 @@ function webChatIdOf(webUserId) {
     const safe = webUserId.trim().replace(/[^A-Za-z0-9]/g, "_").replace(/^_+|_+$/g, "").slice(0, 48) || "anon";
     return `web_${safe}`;
 }
+const TELEGRAM_CHAT_ID_RE = /^\d{1,20}$/;
+function telegramIdOf(value) {
+    const id = typeof value === "string" ? value.trim() : "";
+    return TELEGRAM_CHAT_ID_RE.test(id) ? id : null;
+}
+/**
+ * The Telegram chat id of a webChatUsers row: the proven link (telegramChatId: code claim or ?c=) first, else the
+ * unproven claimedChatId (POST /web-chat/link-chat); null when neither is a Telegram private-chat id.
+ */
+function linkedTelegramChatIdOf(row) {
+    return telegramIdOf(row?.telegramChatId) ?? telegramIdOf(row?.claimedChatId);
+}
+/**
+ * Resolved user id of a web user (owner 2026-12-29: "chat ID first, web ID as fallback"; amendment 1):
+ * telegramChatId ?? claimedChatId ?? `web_<webUserId>`, read from the server's webChatUsers row. Used for the
+ * payment_event chat_id and Telegram -> web blocks; paymentProofs.chatId stays `web_<id>` and call credits stay on the
+ * web row.
+ */
+function resolvedWebUserIdOf(row, webUserId) {
+    return linkedTelegramChatIdOf(row) ?? webChatIdOf(webUserId);
+}
 /** Positive 12-digit message ID for web-chat proofs (safe for parseProofId `\\d{1,12}`). */
 function webMsgIdOf(nowMs) {
     const mod = Math.floor(Math.abs(nowMs)) % 1000000000000;
@@ -95192,6 +95339,10 @@ function defaultDeps() {
         now: Date.now,
         recordPayment: (row) => (0,_tg_analytics__WEBPACK_IMPORTED_MODULE_3__.getAnalytics)().recordPayment(row),
         markFake: (webChatId, reasons) => (0,_payments_fake_mark__WEBPACK_IMPORTED_MODULE_8__.markFakeViaCms)(webChatId, reasons),
+        telegramRefusal: (chatId) => (0,_web_chat_transcript__WEBPACK_IMPORTED_MODULE_29__.telegramChatRefused)(chatId, {
+            fakeMark: (id) => _data_user_data_crud__WEBPACK_IMPORTED_MODULE_7__.UserDataDtoCrud.getInstance().fakePaymentMark(id),
+            blockedRow: _web_chat_transcript__WEBPACK_IMPORTED_MODULE_29__.telegramBlockedRow,
+        }),
     };
 }
 function maskUtr(ref) {
@@ -95287,9 +95438,13 @@ function createWebChatVerifyHandler(overrides = {}) {
             const proofId = (0,_payments_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_23__.proofIdOf)(clientId, webChatId, webMsgId) ?? undefined;
             const webUserIdMasked = maskUtr(webUserId);
             // 1b. Pre-Vision user block check (keyed on webUserId+clientId, never shared IP; 0 Vision calls)
-            const priorUser = await webChatUsers.findOne({ webUserId, clientId }, { projection: { totalPaid: 1, watchedVideos: 1, blocked: 1, fakeAttempts: 1 } });
-            if (priorUser?.blocked === true) {
-                logger.log(`[web-chat] blocked user rejected client=${clientId} user=${webUserIdMasked}`);
+            const priorUser = await webChatUsers.findOne({ webUserId, clientId }, { projection: { totalPaid: 1, watchedVideos: 1, blocked: 1, fakeAttempts: 1, telegramChatId: 1, claimedChatId: 1 } });
+            // Telegram -> web (identity contract 2026-12-29): a linked chat blocked or fake-marked on Telegram is refused here
+            // exactly like a blocked web user. A DB failure throws into the catch (service_unavailable), never a pass.
+            const linkedChatId = linkedTelegramChatIdOf(priorUser);
+            const tgRefusal = priorUser?.blocked === true || !linkedChatId ? null : await deps.telegramRefusal(linkedChatId);
+            if (priorUser?.blocked === true || tgRefusal) {
+                logger.log(`[web-chat] blocked user rejected client=${clientId} user=${webUserIdMasked}${tgRefusal ? ` telegram=${tgRefusal}` : ""}`);
                 respond(res, 200, {
                     decision: "blocked",
                     unlockCall: false,
@@ -96127,9 +96282,25 @@ function createWebChatVerifyHandler(overrides = {}) {
             // This is the one credit point: it runs only after the gate claimed the receipt and the atomic webChatUsers
             // credit matched, and every duplicate or retry returns before here, so one credit writes one row. persona_id =
             // the proof's profile (clientId for web chats), so CMS payment_void finds the row from the proof.
+            // chat_id = the resolved user id (owner 2026-12-29): the linked Telegram chat from the row the credit just wrote,
+            // else web_<id>; mobile stays 'web' so web counts stay right. The proof records it (ledgerChatId) first, so CMS
+            // finds this row from the proof (`ledgerChatId ?? chatId`); when the proof cannot record it, the row stays under web_<id>.
+            const resolvedId = resolvedWebUserIdOf(updated, webUserId);
+            let ledgerChatId = webChatId;
+            try {
+                const linked = await paymentProofs.setLedgerChatId?.({ chatId: webChatId, profile: clientId, clientId, telegramMsgId: webMsgId }, resolvedId);
+                if (linked === true)
+                    ledgerChatId = resolvedId;
+                if (paymentProofs.setLedgerChatId && linked !== true) {
+                    logger.warn(`[web-chat] proof ledgerChatId not written (${linked === null ? "store failure" : "no credited row"}) client=${clientId} user=${webUserIdMasked} proofId=${proofId ?? "none"}`);
+                }
+            }
+            catch (err) {
+                logger.warn(`[web-chat] proof ledgerChatId write failed client=${clientId} user=${webUserIdMasked} proofId=${proofId ?? "none"}: ${err?.message ?? err}`);
+            }
             try {
                 deps.recordPayment({
-                    chatId: webChatId,
+                    chatId: ledgerChatId,
                     clientId,
                     personaId: clientId,
                     amount: Math.floor(amount),
@@ -96214,6 +96385,8 @@ function createWebChatRouter(overrides = {}, transcriptOverrides = {}) {
     // Transcript (owner 2026-12-28; journey WT in docs/ux-analysis/2026-10-22-journey-regression-suite.md): claim a personal link, then read the Telegram chat.
     r.post("/web-chat/transcript/claim", (0,_web_chat_transcript__WEBPACK_IMPORTED_MODULE_29__.createClaimHandler)(transcriptOverrides));
     r.post("/web-chat/transcript", (0,_web_chat_transcript__WEBPACK_IMPORTED_MODULE_29__.createTranscriptHandler)(transcriptOverrides));
+    // Unproven chat id from vcui's `#tg=<chatId>` (identity contract amendment 1): claimedChatId only.
+    r.post("/web-chat/link-chat", (0,_web_chat_transcript__WEBPACK_IMPORTED_MODULE_29__.createLinkChatHandler)(transcriptOverrides));
     return r;
 }
 const router = createWebChatRouter();
@@ -97729,6 +97902,7 @@ function screenshotRef(event, chatId, photoBuffer, imageDetails, paymentMs) {
         // The re-send rule (resend.ts relativeTime): a time made from "1 min ago" is not a printed time.
         ...(vision?.timeRelative ? { timeRelative: true } : {}),
         ...(vision?.ocrText ? { ocrText: vision.ocrText } : {}),
+        ...((0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_51__.isOurUpiIdToken)(imageDetails.payeeUpiId, (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_21__.ourUpiIds)(_payments_upi__WEBPACK_IMPORTED_MODULE_52__.UpiIds)) ? { payeeIdOurs: true } : {}),
     };
 }
 /** The receipt columns of this screenshot's payment_event row (analytics/upgrade-2026-11-23-payment-receipt.sql). */
@@ -97839,17 +98013,37 @@ async function handleProofBlockedImage(event, chatId, db, imageDetails, photoBuf
  * time after the picture arrived. A NOT_OURS payee is not a fake (the "not my payment" branch).
  */
 function printedFakeReasons(event, db, imageDetails) {
-    const payeeCtx = {
-        ownUpiIds: (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_21__.ourUpiIds)(_payments_upi__WEBPACK_IMPORTED_MODULE_52__.UpiIds),
-        upiListLoaded: (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_21__.ownIdsFrom)(_payments_upi__WEBPACK_IMPORTED_MODULE_52__.UpiIds).length > 0,
-        personaNames: [...db.getOwnClientNames(), ...db.getClientFirstNames()],
-    };
     return (0,_payments_proof_gate_signals__WEBPACK_IMPORTED_MODULE_50__.fakeReasonsOf)({
         fakeText: (0,_payments_screenshot_detect_fake__WEBPACK_IMPORTED_MODULE_39__.detectFakeScreenshot)(imageDetails.text),
         details: imageDetails,
         arrivalMs: pictureArrivalMs(event),
-        payee: (0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_51__.payeeVerdict)(imageDetails, payeeCtx),
+        payee: (0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_51__.payeeVerdict)(imageDetails, payeeContextOf(db)),
     });
+}
+/** The payee rules' context (paid-to-us.ts): our ids judged only against the fetched /upi-ids list, every persona name. */
+function payeeContextOf(db) {
+    return {
+        ownUpiIds: (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_21__.ourUpiIds)(_payments_upi__WEBPACK_IMPORTED_MODULE_52__.UpiIds),
+        upiListLoaded: (0,_payments_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_21__.ownIdsFrom)(_payments_upi__WEBPACK_IMPORTED_MODULE_52__.UpiIds).length > 0,
+        personaNames: [...db.getOwnClientNames(), ...db.getClientFirstNames()],
+    };
+}
+/**
+ * Owner 2026-12-30: the one proven-fake reason is UPI_NOT_OURS and the receipt prints our banking name (paid-to-us.ts
+ * payeeIdOnlyDoubt): held for the owner (flow.ts payeeHold), not the fake warning. Any other fake reason keeps the fake flow.
+ */
+function payeeIdOnlyHold(db, imageDetails, fraudReasons) {
+    return fraudReasons.length === 1 && fraudReasons[0] === "UPI_NOT_OURS" && (0,_payments_screenshot_paid_to_us__WEBPACK_IMPORTED_MODULE_51__.payeeIdOnlyDoubt)(imageDetails, payeeContextOf(db));
+}
+/** A payee-check hold (payeeIdOnlyHold): never credited, no call; the flow replies once and alerts the owner. */
+async function holdForPayeeCheck(event, chatId, db, imageDetails, photoBuffer, userDetails, proof) {
+    const flow = paymentFlowFor(event, chatId, db, imageDetails, proof);
+    const begun = await flow.begin(screenshotRef(event, chatId, photoBuffer, imageDetails, printedPaymentMs(imageDetails)));
+    if (!begun || begun === 'unavailable') {
+        await holdForStore(event, chatId, userDetails.canReply, proof);
+        return;
+    }
+    await flow.payeeHold(begun, userDetails.canReply, String(imageDetails.payeeUpiId ?? ""));
 }
 /**
  * The proof store failed, timed out or is not configured: never credited, never answered as fake. Held for the bounded
@@ -98535,7 +98729,14 @@ async function processImage(event) {
                     else {
                         // The one proven-fake list (signals.ts fakeReasonsOf). A NOT_OURS payee falls through to "not my payment" below.
                         const fraudReasons = printedFakeReasons(event, db, imageDetails);
-                        if (fraudReasons.length > 0) {
+                        // Owner 2026-12-30: our banking name with only the payee UPI id wrong is held for the owner, on a finished
+                        // payment under ₹1,000 (₹1,000+ and every other fake reason keep the fake flow).
+                        const payeeHold = (screen === "paid" || screen === "status_unknown") && (0,_tg_vision__WEBPACK_IMPORTED_MODULE_53__.isCreditableAmount)(amount)
+                            && payeeIdOnlyHold(db, imageDetails, fraudReasons);
+                        if (payeeHold) {
+                            await holdForPayeeCheck(event, chatId, db, imageDetails, photoBuffer, userDetails, proof);
+                        }
+                        else if (fraudReasons.length > 0) {
                             await blockFakePaymentScreenshot(event, chatId, db, imageDetails, photoBuffer, userDetails, fraudReasons, proof);
                         }
                         else if (screen === "paid" || screen === "status_unknown") {
@@ -105814,7 +106015,9 @@ __webpack_require__.r(__webpack_exports__);
  *
  * Only private chats (positive user ids) at the send points: groups, channels and promotions never change. One code
  * per chat for 24 hours (bounded map, a restart just makes a new one); one webChatLinks doc per code (sha256(code) ->
- * chat). The doc write is bounded by STORE_TIMEOUT_MS; a slow write is not waited for past it, a failed or duplicate-
+ * chat). Once a browser has claimed the code (doc `by` set), the next link gets a new code, so a second browser can
+ * claim too; the claimed code keeps working for its own browser. The claim check is one read, bounded like the write;
+ * a failed or slow read reuses the code. The doc write is bounded by STORE_TIMEOUT_MS; a slow write is not waited for past it, a failed or duplicate-
  * thrice write, a missing store or any error sends today's plain text. Nothing here logs the chat id or the code.
  * After a failed, thrown or timed-out write, no write is tried for STORE_BACKOFF_MS (one warning): links go out plain
  * at once instead of each waiting the bound while Mongo is slow or down.
@@ -105919,19 +106122,54 @@ async function store(chatId, clientId, first) {
     logger.warn("site-link kind=duplicate-thrice");
     return null;
 }
+/** True when a browser has claimed `code` (doc `by` set). False when unclaimed, unknown, failed or slower than the bound. */
+async function claimed(code) {
+    const s = deps.getStore();
+    if (!s?.find)
+        return false;
+    let timer;
+    const timeout = new Promise((resolve) => {
+        timer = setTimeout(() => resolve("timeout"), deps.timeoutMs);
+        timer.unref?.();
+    });
+    try {
+        const doc = await Promise.race([s.find(linkCodeHash(code)), timeout]);
+        if (doc === "timeout") {
+            storeDown("timeout");
+            return false;
+        }
+        return Boolean(doc?.by);
+    }
+    catch {
+        storeDown("error");
+        return false;
+    }
+    finally {
+        if (timer)
+            clearTimeout(timer);
+    }
+}
 /** The chat's code, or null (no store, write failed, slower than the bound). Never throws. */
 async function linkCodeFor(chatId) {
     const clientId = String(process.env.clientId ?? "").trim().toLowerCase();
     if (!clientId || !isPrivateChat(chatId))
         return null;
-    const now = deps.now();
     let entry = codes.get(chatId);
-    if (entry && (now - entry.at >= LINK_REUSE_MS || entry.ok === false)) {
+    if (entry && (deps.now() - entry.at >= LINK_REUSE_MS || entry.ok === false)) {
         codes.delete(chatId);
         entry = undefined;
     }
-    if (entry?.ok === true)
-        return entry.code;
+    if (entry?.ok === true) {
+        if (deps.now() < storeDownUntil || !(await claimed(entry.code)))
+            return entry.code;
+        // Claimed: the next link gets a new code. Another send may have minted it meanwhile.
+        if (codes.get(chatId) === entry)
+            codes.delete(chatId);
+        entry = codes.get(chatId);
+        if (entry?.ok === true)
+            return entry.code;
+    }
+    const now = deps.now();
     if (now < storeDownUntil)
         return null;
     if (!entry) {
@@ -116405,6 +116643,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   FRAUD_GRACE_MS: () => (/* binding */ FRAUD_GRACE_MS),
 /* harmony export */   NEAR_PICTURE_BITS: () => (/* binding */ NEAR_PICTURE_BITS),
 /* harmony export */   NEEDS_REAL_REFERENCE_REASONS: () => (/* binding */ NEEDS_REAL_REFERENCE_REASONS),
+/* harmony export */   PAYEE_UPI_HELD: () => (/* binding */ PAYEE_UPI_HELD),
 /* harmony export */   SAME_TIME_MS: () => (/* binding */ SAME_TIME_MS),
 /* harmony export */   askAnswerable: () => (/* binding */ askAnswerable),
 /* harmony export */   classifyAgainstServed: () => (/* binding */ classifyAgainstServed),
@@ -116419,6 +116658,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   fraudDeadlinePassed: () => (/* binding */ fraudDeadlinePassed),
 /* harmony export */   fraudGraceOpen: () => (/* binding */ fraudGraceOpen),
 /* harmony export */   gateBlockAnswerable: () => (/* binding */ gateBlockAnswerable),
+/* harmony export */   heldPayeeCheck: () => (/* binding */ heldPayeeCheck),
 /* harmony export */   heldSameFile: () => (/* binding */ heldSameFile),
 /* harmony export */   impossibleReferenceAskOpen: () => (/* binding */ impossibleReferenceAskOpen),
 /* harmony export */   isDifferentPicture: () => (/* binding */ isDifferentPicture),
@@ -116469,8 +116709,13 @@ const CONFIRM_TIME_MS = 15 * MINUTE_MS;
 const FRAUD_GRACE_MS = 15 * MINUTE_MS;
 /** An open request can be answered for this long (also after the block). */
 const ASK_ANSWER_WINDOW_MS = 24 * 60 * MINUTE_MS;
+/**
+ * Owner 2026-12-30: our banking name next to a payee UPI id that is not ours (paid-to-us.ts payeeIdOnlyDoubt), held for
+ * the owner as an old_time ask (flow.ts payeeHold), never called fake. Not a fake code: CMS may hand-credit it.
+ */
+const PAYEE_UPI_HELD = 'PAYEE_UPI_HELD';
 /** old_time reasons only a real reference answers (confirmsAsk). FAKE_STREAK / CHAT_PROVEN_FAKE: chat-fakes.ts holds. */
-const NEEDS_REAL_REFERENCE_REASONS = new Set(['IMPOSSIBLE_REFERENCE', 'NO_UTR_NO_TIME_SAME_AMOUNT', 'FAKE_STREAK', 'CHAT_PROVEN_FAKE', 'NO_UTR_VELOCITY', 'NAME_ONLY_HIGH_AMOUNT', 'MODEL_DOUBT', 'COPY_ACROSS_PERSONAS', 'STATUS_UNKNOWN', 'SAME_MINUTE_OTHER_AMOUNT', 'PRINTED_BEFORE_CALL_NO_UTR', 'COPIED_REFERENCE', 'CLOSE_REFERENCE', 'UTR_REUSED_UNCREDITED']);
+const NEEDS_REAL_REFERENCE_REASONS = new Set([PAYEE_UPI_HELD, 'IMPOSSIBLE_REFERENCE', 'NO_UTR_NO_TIME_SAME_AMOUNT', 'FAKE_STREAK', 'CHAT_PROVEN_FAKE', 'NO_UTR_VELOCITY', 'NAME_ONLY_HIGH_AMOUNT', 'MODEL_DOUBT', 'COPY_ACROSS_PERSONAS', 'STATUS_UNKNOWN', 'SAME_MINUTE_OTHER_AMOUNT', 'PRINTED_BEFORE_CALL_NO_UTR', 'COPIED_REFERENCE', 'CLOSE_REFERENCE', 'UTR_REUSED_UNCREDITED']);
 /** Uppercase, separators removed. Null for masked ("XXXX", "****"), too short, or no digits at all. */
 function normalizeUtr(raw) {
     if (typeof raw !== 'string')
@@ -117048,6 +117293,38 @@ function samePaymentAsWarning(facts, row) {
     return factsMinute !== null && factsMinute === rowPrintedMinute(row) && samePayee(facts, row);
 }
 /**
+ * The open payee check (PAYEE_UPI_HELD) this screenshot belongs to, if any. Only the owner releases that hold, or a page
+ * whose payee UPI id is ours: a page showing our name alone proves nothing about the id that was wrong (review
+ * 2026-12-30: such a page credited the held payment and rang). The same payment = the same file, the same UTR (whatever
+ * amount was read), or the same amount unless both UTRs or, with a UTR missing, both printed minutes show another payment.
+ */
+function heldPayeeCheck(facts, open, nowMs) {
+    if (facts.payeeIdOurs)
+        return null;
+    for (const row of open) {
+        if (row.profile === facts.profile && row.telegramMsgId === facts.msgId)
+            continue;
+        if (row.ask?.state !== 'open' || !(row.ask.reasons ?? []).includes(PAYEE_UPI_HELD))
+            continue;
+        const opened = new Date(row.ask.openedAt).getTime();
+        if (!Number.isFinite(opened) || nowMs - opened > ASK_ANSWER_WINDOW_MS)
+            continue;
+        if (facts.sha256 && row.imageSha256 === facts.sha256)
+            return row;
+        const rowUtr = normalizeUtr(row.utr);
+        if (rowUtr && rowUtr === facts.utr)
+            return row;
+        if (!sameAmount(row.amount, facts.amount))
+            continue;
+        const a = factsPrintedMinute(facts);
+        const b = rowPrintedMinute(row);
+        const sameMinute = a !== null && b !== null && a === b;
+        if (rowUtr && facts.utr ? sameMinute : a === null || b === null || sameMinute)
+            return row;
+    }
+    return null;
+}
+/**
  * An open fraud request whose 15-min deadline (ask.openedAt + FRAUD_GRACE_MS, both on the Mongo row) has passed and
  * that has not blocked the user yet: the block is due now (checked on the user's next touch, any persona).
  */
@@ -117222,6 +117499,7 @@ function gateFacts(ref, fp = (0,_fingerprint__WEBPACK_IMPORTED_MODULE_6__.imageF
         payeeName: ref.details.payeeName || null,
         txnId: (0,_proof_archive_verdict__WEBPACK_IMPORTED_MODULE_7__.txnIdOf)(ref.details.text) ?? null,
         ...(ref.timeRelative ? { timeRelative: true } : {}),
+        ...(ref.payeeIdOurs ? { payeeIdOurs: true } : {}),
         timeText: [ref.ocrText, ref.details.text].filter(Boolean).join('\n'),
     };
 }
@@ -117326,6 +117604,47 @@ class PaymentFlow {
         this.io.schedule(() => this.fraudBlockDue(due), _decide__WEBPACK_IMPORTED_MODULE_0__.FRAUD_GRACE_MS, `paymentGate.fraudBlock.${chatId}`);
     }
     /**
+     * Owner 2026-12-30: our banking name next to a payee UPI id that is not ours, nothing else wrong (paid-to-us.ts
+     * payeeIdOnlyDoubt). Held for the owner: an old_time ask PAYEE_UPI_HELD (only the owner, or a page
+     * whose payee UPI id is ours, releases it: decide.ts heldPayeeCheck), never credited, no call, no fake warning, no block. One neutral line and one owner alert;
+     * the same payment sent again (same file / UTR, or amount + payee + minute) gets neither. An open fake warning keeps
+     * the fake flow (its second-fake rule), as before. A blocked user is ignored silently, as in fraud().
+     */
+    async payeeHold(session, canReply, payeeUpiId) {
+        const { chatId } = session.facts;
+        if (canReply === 0) {
+            this.io.warn(`[payment-gate] payee check for ${chatId}: already blocked, ignoring silently`);
+            this.note('old_time', [_decide__WEBPACK_IMPORTED_MODULE_0__.PAYEE_UPI_HELD, 'BLOCKED_IGNORED']);
+            return;
+        }
+        const graceRows = await session.fraudGraceRows();
+        if (graceRows.length > 0) {
+            await this.fraud(session, canReply, ['UPI_NOT_OURS']);
+            return;
+        }
+        const open = await session.openAsks();
+        const heldBefore = open.some((r) => !session.isOwnRow(r) && r.ask?.state === 'open' && (r.ask.reasons ?? []).includes(_decide__WEBPACK_IMPORTED_MODULE_0__.PAYEE_UPI_HELD)
+            && (0,_decide__WEBPACK_IMPORTED_MODULE_0__.samePaymentAsWarning)(session.facts, r));
+        if (heldBefore) {
+            this.note('old_time', [_decide__WEBPACK_IMPORTED_MODULE_0__.PAYEE_UPI_HELD, 'SAME_PAYMENT_HELD']);
+            this.io.warn(`[payment-gate] ${chatId}: same payment as an open payee check: not crediting, not answering again`);
+            return;
+        }
+        await session.openAsk('old_time', [_decide__WEBPACK_IMPORTED_MODULE_0__.PAYEE_UPI_HELD]);
+        this.note('old_time', [_decide__WEBPACK_IMPORTED_MODULE_0__.PAYEE_UPI_HELD]);
+        this.io.warn(`[payment-gate] ${chatId}: our banking name, payee UPI id not ours: held for the owner, not crediting`);
+        await this.io.reply(this.pick(_messages__WEBPACK_IMPORTED_MODULE_3__.PAYEE_CHECK_MESSAGES));
+        await this.io.notifyOps({
+            title: 'Payee check',
+            summary: 'Our banking name, but the payee UPI id is not in our list. Held: not credited, no call, no block. Check the bank, then credit by hand if paid.',
+            fields: [
+                { label: 'Client', value: session.key.clientId || 'unknown', code: false },
+                { label: 'Payee UPI', value: payeeUpiId || 'not read' },
+                { label: 'Reason', value: 'UPI_NOT_OURS', code: false },
+            ],
+        });
+    }
+    /**
      * Proven fake, blocked: mark the payer fake on CMS. Fired, not awaited (review 2026-12-20 F4: a slow CMS must not
      * hold the "blocked" reply); a failure never breaks the block or the reply.
      */
@@ -117399,6 +117718,12 @@ class PaymentFlow {
                     return 'handled';
                 }
                 break;
+            case 'silent':
+                // Another picture of a payment held for the owner's payee check: nothing more to say.
+                if (history.kind !== 'payee-held')
+                    break;
+                this.note(outcome.note, outcome.reasons);
+                return 'handled';
             case 'credit':
                 if (outcome.confirmed)
                     return 'answers-ask';
@@ -117500,7 +117825,7 @@ class PaymentFlow {
             case 'hold':
                 return this.holdForStore(session, 'check');
             case 'silent':
-                this.io.warn(`[payment-gate] blocked user ${f.chatId}: ${outcome.reasons.join(',')}, ignored silently`);
+                this.io.warn(`[payment-gate] ${blocked ? 'blocked user ' : ''}${f.chatId}: ${outcome.reasons.join(',')}, ignored silently`);
                 this.note(outcome.note, outcome.reasons);
                 return { handled: true };
             case 'repeat':
@@ -118319,7 +118644,12 @@ class ProofGate {
             return false;
         const now = this.deps.now();
         const rows = await withTimeout(store.openAsks(chatId, new Date(now - _decide__WEBPACK_IMPORTED_MODULE_3__.ASK_ANSWER_WINDOW_MS)), this.deps.timeoutMs, null, `openAsks(${chatId})`);
-        return (rows ?? []).some((r) => (kind === 'gate-blocked' ? (0,_decide__WEBPACK_IMPORTED_MODULE_3__.gateBlockAnswerable)(r, now)
+        // A receipt credited since (by hand in CMS, which leaves its ask open) waits for nothing.
+        const waiting = (rows ?? []).filter((r) => !r.servedAt);
+        // The newest request decides: a payment held for the owner's payee check asks the user for nothing.
+        if (kind === 'payee-check')
+            return (waiting.find((r) => (0,_decide__WEBPACK_IMPORTED_MODULE_3__.askAnswerable)(r, now))?.ask?.reasons ?? []).includes(_decide__WEBPACK_IMPORTED_MODULE_3__.PAYEE_UPI_HELD);
+        return waiting.some((r) => (kind === 'gate-blocked' ? (0,_decide__WEBPACK_IMPORTED_MODULE_3__.gateBlockAnswerable)(r, now)
             : kind === 'impossible-reference' ? (0,_decide__WEBPACK_IMPORTED_MODULE_3__.impossibleReferenceAskOpen)(r, now)
                 : kind === 'fraud' ? (0,_decide__WEBPACK_IMPORTED_MODULE_3__.fraudAskAnswerable)(r, now)
                     : kind === 'no-utr' ? (0,_decide__WEBPACK_IMPORTED_MODULE_3__.askAnswerable)(r, now, 'old_time') && (r.ask?.reasons ?? []).includes(_history__WEBPACK_IMPORTED_MODULE_8__.NO_UTR_VELOCITY)
@@ -118790,6 +119120,10 @@ function historyVerdict(f, rows, nowMs, ownName) {
     // Everything below needs the open asks.
     if (open === null)
         return { verdict: { kind: 'unavailable' }, holds: NO_HOLDS, open, resend };
+    // Before the ask answers and the normal credit: neither may release a payment held for the owner's payee check.
+    const payeeHeld = (0,_decide__WEBPACK_IMPORTED_MODULE_0__.heldPayeeCheck)(f, open, nowMs);
+    if (payeeHeld)
+        return { verdict: { kind: 'payee-held', matched: payeeHeld }, holds: NO_HOLDS, open, resend };
     const held = (0,_decide__WEBPACK_IMPORTED_MODULE_0__.heldSameFile)(f, [...open, ...recent]);
     if (held?.ask && held.ask.kind !== 'held') {
         let verdict = { kind: 'repeat', by: 'file', sameChat: held.chatId === f.chatId && held.profile === f.profile, matched: held };
@@ -118851,6 +119185,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   NO_UTR_ASK_MESSAGES: () => (/* binding */ NO_UTR_ASK_MESSAGES),
 /* harmony export */   NO_UTR_REPEAT_MESSAGES: () => (/* binding */ NO_UTR_REPEAT_MESSAGES),
 /* harmony export */   OLD_TIME_ASK_MESSAGES: () => (/* binding */ OLD_TIME_ASK_MESSAGES),
+/* harmony export */   PAYEE_CHECK_MESSAGES: () => (/* binding */ PAYEE_CHECK_MESSAGES),
 /* harmony export */   PAYMENT_ASK_REPEAT_MESSAGES: () => (/* binding */ PAYMENT_ASK_REPEAT_MESSAGES),
 /* harmony export */   STORE_HOLD_MESSAGES: () => (/* binding */ STORE_HOLD_MESSAGES),
 /* harmony export */   TRANSACTION_LIST_ASK_MESSAGES: () => (/* binding */ TRANSACTION_LIST_ASK_MESSAGES)
@@ -118974,6 +119309,14 @@ const ASK_FAMILY = {
     noUtr: NO_UTR_ASK_MESSAGES,
     noUtrAgain: NO_UTR_REPEAT_MESSAGES,
 };
+/**
+ * Owner 2026-12-30: our banking name, payee UPI id not ours (flow.ts payeeHold). Held for the owner's bank check: one
+ * neutral line, never "fake", never a deadline, never "send another page".
+ */
+const PAYEE_CHECK_MESSAGES = [
+    "Wait baby, I'm checking your payment.. 💕",
+    "Checking your payment baby.. give me some time 🙈",
+];
 /** The proof store was unreachable: the picture is held for a re-check (never credited without it). */
 const STORE_HOLD_MESSAGES = [
     "Checking your payment baby.. give me a few mins 🙈",
@@ -119075,6 +119418,9 @@ function decideGate(e) {
     }
     if (h.kind === 'edited')
         return { kind: 'fake', reasons: [h.reason] };
+    // Held for the owner (decide.ts heldPayeeCheck): the first picture got the "checking" line and the owner's alert.
+    if (h.kind === 'payee-held')
+        return { kind: 'silent', note: 'old_time', reasons: [_decide__WEBPACK_IMPORTED_MODULE_0__.PAYEE_UPI_HELD, 'SAME_PAYMENT_HELD'] };
     if (h.kind === 'needs-real-page') {
         return h.ask === 'old_time'
             ? ask(repeatWording(h.reasons), null, 'old_time', ['NO_REAL_REFERENCE', 'DETAILS_PAGE_AWAITED'])
@@ -120843,6 +121189,7 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   isOurUpiIdToken: () => (/* binding */ isOurUpiIdToken),
 /* harmony export */   isPaidToUs: () => (/* binding */ isPaidToUs),
 /* harmony export */   labelledUpiNotAnId: () => (/* binding */ labelledUpiNotAnId),
+/* harmony export */   payeeIdOnlyDoubt: () => (/* binding */ payeeIdOnlyDoubt),
 /* harmony export */   payeeVerdict: () => (/* binding */ payeeVerdict),
 /* harmony export */   payeeVerdictOf: () => (/* binding */ payeeVerdictOf),
 /* harmony export */   showsOurBankingName: () => (/* binding */ showsOurBankingName),
@@ -121191,6 +121538,17 @@ function payeeVerdictOf(e, ctx) {
 }
 function payeeVerdict(details, ctx) {
     return payeeVerdictOf((0,_receipt_entities__WEBPACK_IMPORTED_MODULE_1__.buildReceiptEntities)(details), ctx);
+}
+/**
+ * Owner 2026-12-30 (changes rule 4, and rule 9 with our banking name, for this one case): our banking name is printed
+ * and the payee UPI id is the only problem (TAMPERED with UPI_NOT_OURS alone). Such a receipt is held for the owner to
+ * check, never called fake (live nidhi2 ₹350 paid to our own Paytm id missing from /upi-ids). A persona payee, the Laxmi
+ * spelling or no banking name keep the verdict fake.
+ */
+function payeeIdOnlyDoubt(details, ctx) {
+    const e = (0,_receipt_entities__WEBPACK_IMPORTED_MODULE_1__.buildReceiptEntities)(details);
+    const { verdict, reasons } = payeeVerdictOf(e, ctx);
+    return verdict === 'TAMPERED' && reasons.length === 1 && reasons[0] === 'UPI_NOT_OURS' && showsOurBankingName(e);
 }
 
 
