@@ -38655,6 +38655,7 @@ class PaymentProofsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
         delete doc.servedClaim;
         delete doc.claimOpenAt;
         delete doc.creditAmount; // credit state too: only markServed writes it (at the credit decision)
+        delete doc.ledgerChatId; // only setLedgerChatId writes it (after the credit)
         for (const k of REVIEW_FIELDS)
             delete doc[k]; // review fields: recordReview only
         delete doc.review; // the operator's review stamp: written by CMS only, never by tg-aut
@@ -38707,7 +38708,7 @@ class PaymentProofsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
         if (typeof base.imageSha256 === 'string' && !HEX64.test(base.imageSha256))
             delete base.imageSha256;
         // 'review' = the operator's stamp: written by CMS only, never by tg-aut.
-        for (const k of ['servedAt', 'servedService', 'servedUtr', 'servedSha', 'servedMin', 'servedRefs', 'servedClaim', 'claimOpenAt', 'creditAmount', 'ask', 'proof', 'review'])
+        for (const k of ['servedAt', 'servedService', 'servedUtr', 'servedSha', 'servedMin', 'servedRefs', 'servedClaim', 'claimOpenAt', 'creditAmount', 'ledgerChatId', 'ask', 'proof', 'review'])
             delete base[k];
         return this.guardWrite(`recordReview(${chatId})`, async () => {
             try {
@@ -39176,6 +39177,21 @@ class PaymentProofsRepository extends _base_repository__WEBPACK_IMPORTED_MODULE_
             return false;
         return this.guard(`releaseServed(${key.chatId})`, null, async () => {
             const res = await this.collection.updateOne({ ...key, servedAt: { $exists: true }, servedClaim: claim, ...(openAt ? { claimOpenAt: openAt } : {}) }, { $unset: { servedAt: '', servedService: '', servedUtr: '', servedSha: '', servedMin: '', servedRefs: '', servedClaim: '', creditAmount: '', claimOpenAt: '' } });
+            return res.matchedCount > 0;
+        });
+    }
+    /**
+     * Web chat credit (owner 2026-12-29): the payment_event chat_id this credited row's ledger row carries (the linked
+     * Telegram chat id, else `web_<id>`). Only on a credited row (servedAt set). true = written; false = no credited row
+     * or bad input; null = store failure.
+     */
+    async setLedgerChatId(proof, ledgerChatId) {
+        const key = proofKeyFilter(proof);
+        const id = typeof ledgerChatId === 'string' ? ledgerChatId.trim() : '';
+        if (!key || !id)
+            return false;
+        return this.guard(`setLedgerChatId(${key.chatId})`, null, async () => {
+            const res = await this.collection.updateOne({ ...key, servedAt: { $exists: true } }, { $set: { ledgerChatId: id } });
             return res.matchedCount > 0;
         });
     }
@@ -56737,8 +56753,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "a6464ce4e924cec1c5f56356ecf91f60f80a6bde" : 0;
-    const builtAt =  true ? "2026-12-29T05:49:07.650Z" : 0;
+    const sha =  true ? "bf01cef0350dfc09a8170ac07dc78b448cc59770" : 0;
+    const builtAt =  true ? "2026-12-29T20:25:16.753Z" : 0;
     return { sha, builtAt };
 }
 
