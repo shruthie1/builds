@@ -36270,6 +36270,9 @@ let FakePaymentController = class FakePaymentController {
     notFake(chatId, body) {
         return this.service.notFake(chatId, body ?? {});
     }
+    telegramUnblock(chatId, body) {
+        return this.service.telegramUnblock(chatId, body?.clientIds);
+    }
 };
 exports.FakePaymentController = FakePaymentController;
 __decorate([
@@ -36328,6 +36331,21 @@ __decorate([
     __metadata("design:paramtypes", [String, Object]),
     __metadata("design:returntype", void 0)
 ], FakePaymentController.prototype, "notFake", null);
+__decorate([
+    (0, common_1.Post)(':chatId/telegram-unblock'),
+    (0, common_1.HttpCode)(200),
+    (0, swagger_1.ApiOperation)({
+        summary: 'Telegram unblock only (retry after not-fake): tg-aut /unblockuser on each client of the chat\'s persona rows, ' +
+            'or only the named clients. No DB write. Per-client ok / failed; web chats skipped',
+    }),
+    (0, swagger_1.ApiParam)({ name: 'chatId' }),
+    (0, swagger_1.ApiBody)({ schema: { type: 'object', properties: { clientIds: { type: 'array', items: { type: 'string' }, description: 'only these clients; default all' } } } }),
+    __param(0, (0, common_1.Param)('chatId')),
+    __param(1, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String, Object]),
+    __metadata("design:returntype", void 0)
+], FakePaymentController.prototype, "telegramUnblock", null);
 exports.FakePaymentController = FakePaymentController = __decorate([
     (0, swagger_1.ApiTags)('fake-payment'),
     (0, common_1.Controller)('fake-payment'),
@@ -36413,6 +36431,8 @@ const payment_proof_schema_1 = __webpack_require__(/*! ../payment-proofs/schemas
 const uncredit_plan_1 = __webpack_require__(/*! ../payment-uncredit/uncredit.plan */ "./src/components/payment-uncredit/uncredit.plan.ts");
 const web_fake_1 = __webpack_require__(/*! ./web-fake */ "./src/components/fake-payment/web-fake.ts");
 Object.defineProperty(exports, "WEB_CHAT_ID_RE", { enumerable: true, get: function () { return web_fake_1.WEB_CHAT_ID_RE; } });
+const telegram_unblock_1 = __webpack_require__(/*! ./telegram-unblock */ "./src/components/fake-payment/telegram-unblock.ts");
+const CLIENTS_COLLECTION = 'clients';
 exports.CHAT_ID_RE = /^-?\d{3,20}$/;
 const MAX_REASON = 300;
 const MAX_BY = 60;
@@ -36438,6 +36458,7 @@ let FakePaymentService = FakePaymentService_1 = class FakePaymentService {
         this.pg = pg;
         this.paymentProofs = paymentProofs;
         this.logger = new common_1.Logger(FakePaymentService_1.name);
+        this.telegramGet = telegram_unblock_1.defaultTelegramGet;
     }
     async writeRows(chatId, ops) {
         if (!ops.length)
@@ -36852,20 +36873,31 @@ let FakePaymentService = FakePaymentService_1 = class FakePaymentService {
                 changed: res.mongo.rowsUnmarked > 0,
                 rowsUnmuted: res.mongo.rowsUnmarked,
                 asksClosed: [],
+                telegram: { skipped: 'web_chat', clients: [], ok: [], failed: [] },
             };
         }
-        const rows = await this.rows(chatId);
-        if (rows.some((r) => r.fakePaymentAt != null)) {
+        if ((await this.rows(chatId)).some((r) => r.fakePaymentAt != null)) {
             const res = await this.unmark(chatId, { by, reason });
-            return { ...res, source: 'operator_mark', changed: true, rowsUnmuted: res.mongo.rowsUnmarked, asksClosed: [] };
+            const lifted = await this.unmute(chatId, by, reason);
+            const telegram = await this.telegramUnblock(chatId);
+            return {
+                ...res, source: 'operator_mark', changed: true, rowsUnmuted: res.mongo.rowsUnmarked,
+                rowsUnmutedAfterUnmark: lifted.rowsUnmuted, asksClosed: lifted.asksClosed, telegram,
+            };
         }
         if (!this.paymentProofs)
             throw new common_1.ServiceUnavailableException('payment proofs service unavailable');
+        const lifted = await this.unmute(chatId, by, reason);
+        const telegram = await this.telegramUnblock(chatId);
+        return { chatId, ...lifted, telegram };
+    }
+    async unmute(chatId, by, reason) {
         const now = new Date();
-        const closed = await this.paymentProofs.closeFraudAsks(chatId, by, now);
+        const closed = this.paymentProofs ? await this.paymentProofs.closeFraudAsks(chatId, by, now) : { proofIds: [], blocked: 0 };
+        const rows = await this.rows(chatId);
         const muted = rows.filter((r) => r.canReply === 0);
         if (!muted.length && !closed.proofIds.length) {
-            return { chatId, source: 'none', changed: false, rowsUnmuted: 0, asksClosed: [] };
+            return { source: 'none', changed: false, rowsUnmuted: 0, asksClosed: [] };
         }
         const source = closed.blocked > 0 ? 'fraud_block' : 'unknown';
         const entry = { action: 'unmute', by, reason, at: now, proofIds: closed.proofIds, source };
@@ -36884,7 +36916,30 @@ let FakePaymentService = FakePaymentService_1 = class FakePaymentService {
             { label: 'Persona rows unmuted', value: `${muted.length} of ${rows.length}` },
             { label: 'Fraud asks closed', value: String(closed.proofIds.length) },
         ]);
-        return { chatId, source, changed: true, rowsUnmuted: muted.length, asksClosed: closed.proofIds };
+        return { source, changed: true, rowsUnmuted: muted.length, asksClosed: closed.proofIds };
+    }
+    async telegramUnblock(rawChatId, onlyClientIds) {
+        const chatId = this.chatIdOrThrow(rawChatId);
+        if (this.isWebChatId(chatId))
+            return { skipped: 'web_chat', clients: [], ok: [], failed: [] };
+        const only = Array.isArray(onlyClientIds)
+            ? onlyClientIds.filter((c) => typeof c === 'string' && c.trim() !== '').map((c) => c.trim()).slice(0, 50)
+            : undefined;
+        let targets = [];
+        try {
+            const profiles = (await this.rows(chatId)).map((r) => r.profile);
+            const clients = typeof this.userDataModel.db?.collection === 'function'
+                ? await this.userDataModel.db.collection(CLIENTS_COLLECTION).find({}, { projection: { _id: 0, clientId: 1, dbcoll: 1, repl: 1 } }).toArray()
+                : [];
+            targets = (0, telegram_unblock_1.clientsForProfiles)(clients, profiles, only);
+        }
+        catch (e) {
+            this.logger.warn(`fake-payment telegram-unblock ${FakePaymentService_1.masked(chatId)}: client lookup failed: ${(0, redact_secrets_1.maskDigitRuns)(e?.message ?? e)}`);
+            return { clients: [], ok: [], failed: [], error: 'client lookup failed' };
+        }
+        const res = await (0, telegram_unblock_1.unblockOnClients)(chatId, targets, this.telegramGet);
+        this.logger.warn(`fake-payment telegram-unblock ${FakePaymentService_1.masked(chatId)}: ok [${res.ok.join(',')}] failed [${res.clients.filter((c) => !c.ok).map((c) => `${c.clientId}:${c.error}`).join(',')}]`);
+        return res;
     }
     notify(severity, title, chatId, by, reason, extra) {
         try {
@@ -36916,6 +36971,82 @@ exports.FakePaymentService = FakePaymentService = FakePaymentService_1 = __decor
         analytics_pg_reader_1.AnalyticsPgReader,
         payment_proofs_service_1.PaymentProofsService])
 ], FakePaymentService);
+
+
+/***/ },
+
+/***/ "./src/components/fake-payment/telegram-unblock.ts"
+/*!*********************************************************!*\
+  !*** ./src/components/fake-payment/telegram-unblock.ts ***!
+  \*********************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.defaultTelegramGet = exports.TELEGRAM_UNBLOCK_TIMEOUT_MS = void 0;
+exports.clientsForProfiles = clientsForProfiles;
+exports.unblockOnClients = unblockOnClients;
+const axios_1 = __importDefault(__webpack_require__(/*! axios */ "axios"));
+const apiKey_1 = __webpack_require__(/*! ../../utils/apiKey */ "./src/utils/apiKey.ts");
+exports.TELEGRAM_UNBLOCK_TIMEOUT_MS = 12_000;
+const defaultTelegramGet = async (url, timeoutMs) => {
+    const res = await axios_1.default.get(url, {
+        timeout: timeoutMs,
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: { 'x-api-key': (0, apiKey_1.getApiKey)() },
+        validateStatus: () => true,
+    });
+    return { status: res.status, data: res.data };
+};
+exports.defaultTelegramGet = defaultTelegramGet;
+const norm = (s) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
+function clientsForProfiles(clients, profiles, onlyClientIds) {
+    const wanted = new Set(profiles.map(norm).filter(Boolean));
+    const only = onlyClientIds?.length ? new Set(onlyClientIds) : null;
+    return clients
+        .filter((c) => c.clientId && wanted.has(norm(c.dbcoll)) && (!only || only.has(c.clientId)))
+        .sort((a, b) => a.clientId.localeCompare(b.clientId));
+}
+function errorText(e) {
+    const msg = e?.name === 'TimeoutError' || /timeout|aborted|canceled/i.test(String(e?.message ?? e))
+        ? 'timed out'
+        : 'unreachable';
+    return msg;
+}
+async function unblockOnClients(chatId, clients, get, timeoutMs = exports.TELEGRAM_UNBLOCK_TIMEOUT_MS) {
+    const one = async (c) => {
+        const repl = typeof c.repl === 'string' ? c.repl.trim().replace(/\/+$/, '') : '';
+        if (!repl)
+            return { clientId: c.clientId, ok: false, error: 'no tg-aut address' };
+        let timer;
+        try {
+            const res = await Promise.race([
+                get(`${repl}/unblockuser/${encodeURIComponent(chatId)}`, timeoutMs),
+                new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('timeout'), { name: 'TimeoutError' })), timeoutMs + 500); }),
+            ]);
+            const body = (res.data ?? {});
+            if (res.status >= 200 && res.status < 300 && body.success !== false)
+                return { clientId: c.clientId, ok: true };
+            return { clientId: c.clientId, ok: false, error: `tg-aut answered ${res.status}` };
+        }
+        catch (e) {
+            return { clientId: c.clientId, ok: false, error: errorText(e) };
+        }
+        finally {
+            if (timer)
+                clearTimeout(timer);
+        }
+    };
+    const results = await Promise.all(clients.map(one));
+    return {
+        clients: results,
+        ok: results.filter((r) => r.ok).map((r) => r.clientId),
+        failed: results.filter((r) => !r.ok).map((r) => r.clientId),
+    };
+}
 
 
 /***/ },
@@ -50314,6 +50445,7 @@ const NOT_A_MISSED_CREDIT_OUTCOMES = new Set(['not_receipt', 'over_limit', 'cros
 exports.NOT_A_MISSED_CREDIT_CODES = new Set([
     'FAILED_PAYMENT_TO_SCREEN', 'FAILED_PAYMENT', 'NOT_FINISHED', 'STATUS_UNCLEAR', 'NO_AMOUNT', 'OVER_1000', 'NOT_PAID_TO_US',
 ]);
+const FAKE_REFUSAL_OUTCOMES = new Set(['fraud_ask', 'fake_blocked', 'model_blocked']);
 const REFUSED_LABELS = {
     fraud_ask: 'Payment check asked for proof', fake_blocked: 'Blocked as fake', not_ours: 'Not paid to us',
     not_receipt: 'Not a finished receipt', over_limit: 'Over the ₹1,000 limit', old_time: 'Old payment time',
@@ -50607,17 +50739,28 @@ function buildViews(items, users, options, now = Date.now()) {
         || (new Date(b.at ?? 0).getTime() - new Date(a.at ?? 0).getTime()) || (a.chatId < b.chatId ? -1 : 1));
     const refused = [];
     const inCheck = new Set(check.map((e) => e.chatId));
+    const genuineRefusal = (chat, list, x) => {
+        if (inMuted(chat) || inCheck.has(chat) || !looksGenuine(x))
+            return false;
+        const t = msOf(x.row);
+        if (list.some((y) => y.c.credited && msOf(y.row) > t && msOf(y.row) - t <= DAY_MS))
+            return false;
+        const sha = shaOf(x.row);
+        return !(sha && (shaCount.get(sha) ?? 0) > 1);
+    };
+    const fakeRefusal = (list, x) => {
+        if (!FAKE_REFUSAL_OUTCOMES.has(String(x.c.outcome)) || x.c.reasons.some((code) => exports.NOT_A_MISSED_CREDIT_CODES.has(code)))
+            return false;
+        const t = msOf(x.row);
+        return !list.some((y) => y.c.credited && y.c.amount === x.c.amount && msOf(y.row) > t && msOf(y.row) - t <= DAY_MS);
+    };
     for (const [chat, list] of byChat) {
-        if (inMuted(chat) || inCheck.has(chat))
-            continue;
+        const blocked = inMuted(chat);
         for (const x of list) {
-            if (x.c.credited || x.c.repeat || !looksGenuine(x))
+            if (x.c.credited || x.c.repeat)
                 continue;
-            const t = msOf(x.row);
-            if (list.some((y) => y.c.credited && msOf(y.row) > t && msOf(y.row) - t <= DAY_MS))
-                continue;
-            const sha = shaOf(x.row);
-            if (sha && (shaCount.get(sha) ?? 0) > 1)
+            const kind = genuineRefusal(chat, list, x) ? 'genuine' : fakeRefusal(list, x) ? 'fake' : null;
+            if (!kind)
                 continue;
             const label = REFUSED_LABELS[String(x.c.outcome)] ?? 'Not credited';
             refused.push({
@@ -50626,6 +50769,9 @@ function buildViews(items, users, options, now = Date.now()) {
                 name: nameOf(chat),
                 refusedReason: x.c.reasons.length ? `${label}: ${x.c.reasons.join(', ')}` : label,
                 stamp: x.c.stamp,
+                kind,
+                blocked,
+                blockedByBot: x.row.ask?.kind === 'fraud' && !!x.row.ask.blockedAt,
             });
         }
     }
