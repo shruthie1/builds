@@ -49952,7 +49952,7 @@ const CLASSIFY_PROJECTION = {
     imageSha256: 1, 'image.sha256': 1, utr: 1, payeeUpiId: 1, payeeName: 1, 'time.state': 1, 'time.epochMs': 1,
     'verdict.fakeSignals': 1, 'ocr.payerName': 1,
     'verdict.payee': 1, 'ask.state': 1, 'ask.openedAt': 1, 'ask.closedAt': 1, 'image.stored': 1, 'image.host': 1,
-    'handCredit.state': 1,
+    'handCredit.state': 1, 'handCredit.at': 1, 'uncredited.state': 1,
 };
 const CHAT_USER_PROJECTION = {
     _id: 0, chatId: 1, profile: 1, clientId: 1, username: 1, cheatCount: 1, canReply: 1, payAmount: 1, fakePaymentAt: 1,
@@ -50110,6 +50110,18 @@ let PaymentProofsService = PaymentProofsService_1 = class PaymentProofsService {
         const users = new Map([...w.chats].map(([chatId, e]) => [chatId, [...e.rows.values()]]));
         const marked = new Set([...w.chats].filter(([, e]) => e.marked).map(([chatId]) => chatId));
         return { loadedAt: w.loadedAt, items: w.everything, users, marked, check: w.views.check };
+    }
+    async callStamps(rows) {
+        const out = new Map();
+        if (!rows.length)
+            return out;
+        const docs = await this.userDataModel
+            .find({ $or: rows.map((r) => ({ chatId: r.chatId, profile: r.profile })) }, { _id: 0, chatId: 1, profile: 1, callTime: 1, callProgress: 1 })
+            .lean()
+            .exec();
+        for (const d of docs)
+            out.set(`${d.chatId}:${d.profile}`, { callTime: d.callTime ?? null, callProgress: d.callProgress ?? null });
+        return out;
     }
     async window(since, now) {
         const wide = since < now - exports.DEFAULT_WINDOW_MS;
@@ -54875,7 +54887,7 @@ exports.ReviewAlertsModule = ReviewAlertsModule = __decorate([
 
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.SUMMARY_WINDOW_MS = exports.MAX_SINGLE_PER_WINDOW = exports.isProvenFake = exports.creditWaitMs = exports.alertKey = exports.PAYEE_UNKNOWN = exports.DETAILS_ASK_CODES = exports.ALERT_FRESH_MS = exports.PAID_MIN_AMOUNT = exports.CREDIT_WAIT_LOW_MS = exports.CREDIT_WAIT_HIGH_MS = exports.CREDIT_HIGH_AMOUNT = exports.CREDIT_MAX_AMOUNT = exports.CREDIT_MIN_AMOUNT = void 0;
+exports.SUMMARY_WINDOW_MS = exports.MAX_SINGLE_PER_WINDOW = exports.callKeyOf = exports.isProvenFake = exports.creditWaitMs = exports.alertKey = exports.PAYEE_UNKNOWN = exports.DETAILS_ASK_CODES = exports.ALERT_FRESH_MS = exports.SHOW_STAMP_BACKDATE_MS = exports.NO_CALL_MIN_AMOUNT = exports.NO_CALL_WAIT_MS = exports.PAID_MIN_AMOUNT = exports.CREDIT_WAIT_LOW_MS = exports.CREDIT_WAIT_HIGH_MS = exports.CREDIT_HIGH_AMOUNT = exports.CREDIT_MAX_AMOUNT = exports.CREDIT_MIN_AMOUNT = void 0;
 exports.hasFakeSign = hasFakeSign;
 exports.isCreditCandidate = isCreditCandidate;
 exports.creditWhy = creditWhy;
@@ -54885,6 +54897,10 @@ exports.pickRefusedAlerts = pickRefusedAlerts;
 exports.blockWhy = blockWhy;
 exports.pickBlockAlerts = pickBlockAlerts;
 exports.pickPaidAlerts = pickPaidAlerts;
+exports.handCreditAt = handCreditAt;
+exports.connectedSince = connectedSince;
+exports.owedCallCredits = owedCallCredits;
+exports.pickNoCallAlerts = pickNoCallAlerts;
 exports.rankAlerts = rankAlerts;
 exports.alertPayload = alertPayload;
 exports.summaryPayload = summaryPayload;
@@ -54898,6 +54914,9 @@ exports.CREDIT_HIGH_AMOUNT = 300;
 exports.CREDIT_WAIT_HIGH_MS = 3 * MIN_MS;
 exports.CREDIT_WAIT_LOW_MS = 10 * MIN_MS;
 exports.PAID_MIN_AMOUNT = 200;
+exports.NO_CALL_WAIT_MS = 15 * MIN_MS;
+exports.NO_CALL_MIN_AMOUNT = 30;
+exports.SHOW_STAMP_BACKDATE_MS = 5 * MIN_MS;
 exports.ALERT_FRESH_MS = 60 * MIN_MS;
 exports.DETAILS_ASK_CODES = new Set(['NO_UTR_VELOCITY', 'DETAILS_PAGE_AWAITED']);
 exports.PAYEE_UNKNOWN = 'PAYEE_UNKNOWN';
@@ -55101,6 +55120,54 @@ function pickPaidAlerts(items, now) {
     }
     return out;
 }
+function handCreditAt(x) {
+    const h = x.row.handCredit;
+    const at = h?.state === 'done' && h.at ? new Date(h.at).getTime() : NaN;
+    return Number.isFinite(at) ? at : null;
+}
+function connectedSince(stamps, since) {
+    if (!stamps)
+        return false;
+    if (Number(stamps.callTime) + exports.SHOW_STAMP_BACKDATE_MS >= since)
+        return true;
+    return Object.values(stamps.callProgress ?? {}).some((p) => Number(p?.updatedAt) >= since);
+}
+const callKeyOf = (x) => `${x.row.chatId}:${x.row.profile}`;
+exports.callKeyOf = callKeyOf;
+function owedCallCredits(items, users, now, marked = new Set()) {
+    return items.filter((x) => {
+        const at = handCreditAt(x);
+        if (at === null || now - at > exports.ALERT_FRESH_MS)
+            return false;
+        if (x.c.amount === null || x.c.amount < exports.NO_CALL_MIN_AMOUNT)
+            return false;
+        const chat = String(x.row.chatId);
+        if (chat.startsWith('web_') || marked.has(chat))
+            return false;
+        if (x.row.uncredited || x.row.review?.decision === 'fake')
+            return false;
+        return !(users.get(chat) ?? []).some((u) => !!u.fakePaymentAt || u.canReply === 0);
+    });
+}
+function pickNoCallAlerts(owed, calls, now) {
+    const due = [];
+    let nextDueAt = null;
+    for (const x of owed) {
+        const at = handCreditAt(x);
+        if (connectedSince(calls.get((0, exports.callKeyOf)(x)), at))
+            continue;
+        const dueAt = at + exports.NO_CALL_WAIT_MS;
+        if (dueAt > now) {
+            nextDueAt = nextDueAt === null ? dueAt : Math.min(nextDueAt, dueAt);
+            continue;
+        }
+        due.push({
+            key: `${x.c.proofId}:nocall`, lane: 'nocall', chatId: String(x.row.chatId), day: (0, payment_proofs_classify_1.istDay)(at), clientId: String(x.row.clientId),
+            proofId: x.c.proofId, amount: x.c.amount, reasons: [], why: '', at,
+        });
+    }
+    return { due, nextDueAt };
+}
 function rankAlerts(xs) {
     return [...xs].sort((a, b) => b.amount - a.amount || b.at - a.at || (a.key < b.key ? -1 : 1));
 }
@@ -55110,6 +55177,12 @@ function alertPayload(c) {
         return {
             type: 'review-alert', lane: 'paid', title: `Paid ₹${c.amount}`, body: `₹${c.amount} credited · ${c.clientId}`,
             url: `/review?tab=all&result=credited&chat=${chat}`, tag: `review:paid:${c.proofId}`,
+        };
+    }
+    if (c.lane === 'nocall') {
+        return {
+            type: 'review-alert', lane: 'nocall', title: `No call yet ₹${c.amount}`, body: `₹${c.amount} credited by hand · ${c.clientId} · no call in 15 min`,
+            url: `/review?tab=all&result=credited&chat=${chat}`, tag: `review:nocall:${c.proofId}`,
         };
     }
     if (c.lane === 'refused') {
@@ -55182,12 +55255,14 @@ const web_push_service_1 = __webpack_require__(/*! ../web-push/web-push.service 
 const web_push_crypto_1 = __webpack_require__(/*! ../web-push/web-push-crypto */ "./src/components/web-push/web-push-crypto.ts");
 const payment_proofs_service_1 = __webpack_require__(/*! ../payment-proofs/payment-proofs.service */ "./src/components/payment-proofs/payment-proofs.service.ts");
 const payment_proof_schema_1 = __webpack_require__(/*! ../payment-proofs/schemas/payment-proof.schema */ "./src/components/payment-proofs/schemas/payment-proof.schema.ts");
+const payment_uncredit_service_1 = __webpack_require__(/*! ../payment-uncredit/payment-uncredit.service */ "./src/components/payment-uncredit/payment-uncredit.service.ts");
 const review_alerts_rules_1 = __webpack_require__(/*! ./review-alerts.rules */ "./src/components/review-alerts/review-alerts.rules.ts");
 const review_alerts_schemas_1 = __webpack_require__(/*! ./schemas/review-alerts.schemas */ "./src/components/review-alerts/schemas/review-alerts.schemas.ts");
 exports.REVIEW_ALERTS_LEASE_ID = 'review-alerts';
 exports.REVIEW_ALERTS_LEASE_MS = 3 * 60_000;
 exports.STALE_CLAIM_MS = 5 * 60_000;
 exports.MAX_SEND_ATTEMPTS = 5;
+const OWN_PUSH_LANES = ['paid', 'nocall'];
 exports.ALERT_PUSH_TTL_SECONDS = 3600;
 const isDuplicateKey = (e) => e?.code === 11000;
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -55201,6 +55276,7 @@ let ReviewAlertsService = ReviewAlertsService_1 = class ReviewAlertsService {
         this.logger = new common_1.Logger(ReviewAlertsService_1.name);
         this.owner = `${process.env.HOSTNAME || 'cms'}:${process.pid}`;
         this.seenUpTo = 0;
+        this.seenHandCredits = [];
         this.lanes = ['block'];
         this.nextDueAt = null;
     }
@@ -55281,8 +55357,12 @@ let ReviewAlertsService = ReviewAlertsService_1 = class ReviewAlertsService {
     async tick(now) {
         const newest = await this.proofRows.findOne({}, { sort: { createdAt: -1 }, projection: { createdAt: 1 } });
         const newestMs = newest?.createdAt ? new Date(newest.createdAt).getTime() : 0;
+        const newHandCredit = await this.proofRows.findOne({
+            createdAt: { $gte: new Date(now - payment_uncredit_service_1.PROOF_MAX_AGE_MS) }, 'handCredit.state': 'done',
+            'handCredit.at': { $gte: new Date(now - review_alerts_rules_1.ALERT_FRESH_MS) }, _id: { $nin: this.seenHandCredits },
+        }, { projection: { _id: 1 } });
         const retryable = await this.alerts.find(this.retryFilter(now), { projection: { _id: 1 } }).toArray();
-        const fresh = newestMs > this.seenUpTo;
+        const fresh = newestMs > this.seenUpTo || !!newHandCredit;
         const due = this.nextDueAt !== null && this.nextDueAt <= now;
         if (!fresh && !due && !retryable.length)
             return { skipped: 'nothing_new' };
@@ -55300,10 +55380,13 @@ let ReviewAlertsService = ReviewAlertsService_1 = class ReviewAlertsService {
         }
         const credit = this.lanes.includes('credit') ? (0, review_alerts_rules_1.pickCreditAlerts)(snap.items, snap.users, now, snap.marked) : { due: [], nextDueAt: null };
         const refused = (0, review_alerts_rules_1.pickRefusedAlerts)(snap.items, snap.users, now);
-        const waits = [credit.nextDueAt, refused.nextDueAt].filter((t) => t !== null);
+        const owed = (0, review_alerts_rules_1.owedCallCredits)(snap.items, snap.users, now, snap.marked);
+        const noCall = (0, review_alerts_rules_1.pickNoCallAlerts)(owed, owed.length ? await this.proofs.callStamps(owed.map((x) => ({ chatId: String(x.row.chatId), profile: String(x.row.profile) }))) : new Map(), now);
+        const waits = [credit.nextDueAt, refused.nextDueAt, noCall.nextDueAt].filter((t) => t !== null);
         this.nextDueAt = waits.length ? Math.min(...waits) : null;
+        const seenHandCredits = snap.items.filter((x) => { const at = (0, review_alerts_rules_1.handCreditAt)(x); return at !== null && now - at <= review_alerts_rules_1.ALERT_FRESH_MS; }).map((x) => x.row._id);
         const picks = (0, review_alerts_rules_1.rankAlerts)([
-            ...credit.due, ...refused.due, ...(0, review_alerts_rules_1.pickBlockAlerts)(snap.check, snap.items, now), ...(0, review_alerts_rules_1.pickPaidAlerts)(snap.items, now),
+            ...credit.due, ...refused.due, ...(0, review_alerts_rules_1.pickBlockAlerts)(snap.check, snap.items, now), ...(0, review_alerts_rules_1.pickPaidAlerts)(snap.items, now), ...noCall.due,
         ]);
         const pickKeys = new Set(picks.map((p) => p.key));
         let dropped = 0;
@@ -55321,19 +55404,21 @@ let ReviewAlertsService = ReviewAlertsService_1 = class ReviewAlertsService {
         const result = { picked: picks.length, claimed: claimed.length, sent: 0, failed: 0, summary: 0, dropped };
         if (!claimed.length) {
             this.seenUpTo = seen;
+            this.seenHandCredits = seenHandCredits;
             return result;
         }
-        const paid = claimed.filter((c) => c.lane === 'paid');
-        const toReview = claimed.filter((c) => c.lane !== 'paid');
-        const recentSingles = await this.alerts.countDocuments({ state: 'sent', lane: { $ne: 'paid' }, summary: { $ne: true }, sentAt: { $gte: new Date(now - review_alerts_rules_1.SUMMARY_WINDOW_MS) } });
+        const own = claimed.filter((c) => OWN_PUSH_LANES.includes(c.lane));
+        const toReview = claimed.filter((c) => !OWN_PUSH_LANES.includes(c.lane));
+        const recentSingles = await this.alerts.countDocuments({ state: 'sent', lane: { $nin: OWN_PUSH_LANES }, summary: { $ne: true }, sentAt: { $gte: new Date(now - review_alerts_rules_1.SUMMARY_WINDOW_MS) } });
         const { singles, summary } = (0, review_alerts_rules_1.splitForSummary)(toReview, recentSingles);
-        for (const c of [...paid, ...singles])
+        for (const c of [...own, ...singles])
             await this.finish([c], await this.sendToAll((0, review_alerts_rules_1.alertPayload)(c), vapid, now), token, now, false, result);
         if (summary.length) {
             result.summary = summary.length;
             await this.finish(summary, await this.sendToAll((0, review_alerts_rules_1.summaryPayload)(summary), vapid, now), token, now, true, result);
         }
         this.seenUpTo = seen;
+        this.seenHandCredits = seenHandCredits;
         return result;
     }
     async claim(c, claimToken, now) {
