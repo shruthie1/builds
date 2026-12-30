@@ -67948,8 +67948,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "ca29d008485c9e3d97f9f67597a9ef0f3e811cda" : 0;
-    const builtAt =  true ? "2026-12-30T09:30:42.066Z" : 0;
+    const sha =  true ? "2ac668fc6fc234a4f8e51d9813f2a49aa83b2770" : 0;
+    const builtAt =  true ? "2026-12-30T13:38:01.908Z" : 0;
     return { sha, builtAt };
 }
 
@@ -98602,6 +98602,14 @@ async function processImage(event) {
         // on its paymentProofs row, so the next touch from any client sees it (gate.ts). Best effort: never blocks the reply.
         const storeHeldAsk = (code) => paymentFlowFor(event, chatId, db, imageDetails, proof).storeHeld(screenshotRef(event, chatId, photoBuffer, imageDetails, printedPaymentMs(imageDetails)), code)
             .catch((error) => (0,_tg_core_utils_parseError__WEBPACK_IMPORTED_MODULE_23__.parseError)(error, `[ProcessImage] ${chatId}: storing the held request failed`, false));
+        // The picture lacks something the check needs (amount, payee): one ask for a better page plus one ops notice. Never a
+        // reject: no delete, no invalid-photo count, no re-check timer. The next screenshot is judged on its own.
+        const askForBetterPage = async (outcome, code, messages, notice) => {
+            proof?.outcome(outcome, [code]);
+            await storeHeldAsk(code);
+            await sendMessageWithTimeout(event.client, chatId, { message: (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_14__.pickOneMsg)([...messages]) });
+            await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_33__.notifyChat)(chatId, notice);
+        };
         if (imageDetails.proofBlocked && await handleProofBlockedImage(event, chatId, db, imageDetails, photoBuffer, proof)) {
             return;
         }
@@ -98621,7 +98629,7 @@ async function processImage(event) {
         const parsedImage = (0,_payments_screenshot_parse_image__WEBPACK_IMPORTED_MODULE_16__.parseImage)(imageDetails);
         const sanitizedData = category === "payment" && !paymentWithoutAmount
             ? parsedImage
-            : { ...parsedImage, isPaymentRelated: false, isFinishedPayment: false, isFailedPayment: false, isPaymentMine: false };
+            : { ...parsedImage, isPaymentRelated: false, isFinishedPayment: false, isFailedPayment: false, isPaymentMine: false, isPayeeUnread: false };
         logger.log({ ...sanitizedData, category: category ?? "none", askFullScreenshot });
         let userDetails = await db.read(chatId);
         payAmountSeen = Number(userDetails?.payAmount) || 0;
@@ -98964,6 +98972,11 @@ async function processImage(event) {
                                 }
                             }
                         }
+                        else if (screen === "payee_unread" && (0,_tg_vision__WEBPACK_IMPORTED_MODULE_53__.isCreditableAmount)(amount)) {
+                            await askForBetterPage("other", "PAYEE_UNKNOWN", _payments_proof_gate_messages__WEBPACK_IMPORTED_MODULE_47__.ASK_FAMILY.copy, {
+                                title: 'No payee read', summary: 'Payment screenshot, but it does not show who was paid; asked for the payment page.',
+                            });
+                        }
                         else {
                             proof.outcome("not_ours", ["NOT_PAID_TO_US"]);
                             await (0,_telegram_delete_messages__WEBPACK_IMPORTED_MODULE_8__.deleteMessage)(event);
@@ -98981,12 +98994,9 @@ async function processImage(event) {
             }
         }
         else if (askFullScreenshot) {
-            proof.outcome("not_receipt", ["NO_AMOUNT"]);
-            await storeHeldAsk("NO_AMOUNT");
-            // Never a reject: one ask for the full payment screenshot plus one ops notice (the photo card above). No delete,
-            // no invalid-photo count, no re-check timer: the next screenshot the user sends is judged on its own.
-            await sendMessageWithTimeout(event.client, chatId, { message: (0,_conversation_messages_pick_one__WEBPACK_IMPORTED_MODULE_14__.pickOneMsg)(UNCLEAR_SCREENSHOT_MESSAGES) });
-            await (0,_outbound_chat_notice__WEBPACK_IMPORTED_MODULE_33__.notifyChat)(chatId, { title: 'No amount read', summary: 'Payment screenshot, but no amount could be read; asked for the full screenshot.' });
+            await askForBetterPage("not_receipt", "NO_AMOUNT", UNCLEAR_SCREENSHOT_MESSAGES, {
+                title: 'No amount read', summary: 'Payment screenshot, but no amount could be read; asked for the full screenshot.',
+            });
         }
         else {
             if (sanitizedData.isPaymentMine) {
@@ -121507,6 +121517,12 @@ function labelledUpiNotAnId(e, ownUpiIds) {
     }
     return false;
 }
+/** Only a bank's name ("Bank", "USA BANK", "State Bank of India"): the vision read the account's bank, not who was paid. */
+const BANK_NAME = /^(?:[a-z.&]+\s+){0,4}bank(?:\s+of\s+[a-z]+)?$/i;
+/** The receipt says who was paid: a whole payee UPI id, or a name that is not only a bank's. */
+function hasReadablePayee(e) {
+    return (0,_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_0__.isCompleteVpa)(e.payeeUpiId) || (e.payeeName !== '' && !BANK_NAME.test(e.payeeName));
+}
 function payeeVerdictOf(e, ctx) {
     const names = personaList(ctx.personaNames);
     const bankingName = showsOurBankingName(e);
@@ -121533,8 +121549,7 @@ function payeeVerdictOf(e, ctx) {
         return { verdict: 'NOT_OURS', reasons };
     if (oursShown)
         return { verdict: 'OURS', reasons };
-    const readablePayee = e.payeeName.length > 0 || (0,_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_0__.isCompleteVpa)(e.payeeUpiId);
-    return { verdict: readablePayee ? 'NOT_OURS' : 'UNKNOWN', reasons };
+    return { verdict: hasReadablePayee(e) ? 'NOT_OURS' : 'UNKNOWN', reasons };
 }
 function payeeVerdict(details, ctx) {
     return payeeVerdictOf((0,_receipt_entities__WEBPACK_IMPORTED_MODULE_1__.buildReceiptEntities)(details), ctx);
@@ -121588,6 +121603,7 @@ function parseImage(imageData) {
         isFinishedPayment: paymentRelated && isValidPayment(imageData),
         isFailedPayment: isFailedPayment(imageData),
         isPaymentMine: isPaymentMine(imageData),
+        isPayeeUnread: isPayeeUnread(imageData),
     };
     return sanitizedData;
 }
@@ -121618,10 +121634,19 @@ function isPaymentMine(imageData) {
     if (!(imageData.wordCount >= 2))
         return false;
     const entities = (0,_receipt_entities__WEBPACK_IMPORTED_MODULE_3__.buildReceiptEntities)(imageData);
-    const ownUpiIds = (0,_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_1__.ourUpiIds)(_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds);
-    if (!(0,_paid_to_us__WEBPACK_IMPORTED_MODULE_2__.entitiesShowOurs)(entities, ownUpiIds))
+    if (!(0,_paid_to_us__WEBPACK_IMPORTED_MODULE_2__.entitiesShowOurs)(entities, (0,_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_1__.ourUpiIds)(_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds)))
         return false;
-    return (0,_paid_to_us__WEBPACK_IMPORTED_MODULE_2__.payeeVerdictOf)(entities, { ownUpiIds, upiListLoaded: (0,_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_1__.ownIdsFrom)(_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds).length > 0, personaNames: [] }).verdict !== "NOT_OURS";
+    return payeeOf(entities) !== "NOT_OURS";
+}
+/** The receipt does not show who was paid: not ours, and not someone else's either. */
+function isPayeeUnread(imageData) {
+    return payeeOf((0,_receipt_entities__WEBPACK_IMPORTED_MODULE_3__.buildReceiptEntities)(imageData)) === "UNKNOWN";
+}
+/** The payee verdict against the live UPI list; the persona rules are the fake check's (processImage printedFakeReasons). */
+function payeeOf(entities) {
+    return (0,_paid_to_us__WEBPACK_IMPORTED_MODULE_2__.payeeVerdictOf)(entities, {
+        ownUpiIds: (0,_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_1__.ourUpiIds)(_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds), upiListLoaded: (0,_proof_check_upi_ownership__WEBPACK_IMPORTED_MODULE_1__.ownIdsFrom)(_upi__WEBPACK_IMPORTED_MODULE_0__.UpiIds).length > 0, personaNames: [],
+    }).verdict;
 }
 function isFailedPayment(imageData) {
     return imageData.isFailed;
@@ -121850,7 +121875,7 @@ function screenVerdictOf(d, s) {
         return 'paid';
     if (statusUnknown)
         return 'status_unknown';
-    return 'not_ours';
+    return s.isPayeeUnread ? 'payee_unread' : 'not_ours';
 }
 
 
