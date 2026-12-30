@@ -1493,6 +1493,7 @@ const client_channels_module_1 = __webpack_require__(/*! ./components/client-cha
 const web_push_module_1 = __webpack_require__(/*! ./components/web-push/web-push.module */ "./src/components/web-push/web-push.module.ts");
 const review_alerts_module_1 = __webpack_require__(/*! ./components/review-alerts/review-alerts.module */ "./src/components/review-alerts/review-alerts.module.ts");
 const web_chat_module_1 = __webpack_require__(/*! ./components/web-chat/web-chat.module */ "./src/components/web-chat/web-chat.module.ts");
+const upi_accounts_module_1 = __webpack_require__(/*! ./components/upi-accounts/upi-accounts.module */ "./src/components/upi-accounts/upi-accounts.module.ts");
 const app_service_1 = __webpack_require__(/*! ./app.service */ "./src/app.service.ts");
 const runtime_config_service_1 = __webpack_require__(/*! ./control-plane/config/runtime-config.service */ "./src/control-plane/config/runtime-config.service.ts");
 const scheduled_jobs_service_1 = __webpack_require__(/*! ./control-plane/jobs/scheduled-jobs.service */ "./src/control-plane/jobs/scheduled-jobs.service.ts");
@@ -1542,6 +1543,7 @@ exports.AppModule = AppModule = __decorate([
             web_push_module_1.WebPushModule,
             review_alerts_module_1.ReviewAlertsModule,
             web_chat_module_1.WebChatModule,
+            upi_accounts_module_1.UpiAccountsModule,
             file_module_1.FileModule.register(),
         ],
         providers: [
@@ -29439,6 +29441,21 @@ let ClientService = ClientService_1 = class ClientService {
             throw new common_1.BadRequestException(errorDetails.message);
         }
     }
+    async setQrIdIf(clientId, expected, qrId) {
+        this.ensureInitialized();
+        if (typeof qrId !== 'string' || !qrId.trim())
+            throw new common_1.BadRequestException('qrId must be a non-empty string');
+        const filter = expected
+            ? { clientId, qrId: expected }
+            : { clientId, $or: [{ qrId: { $exists: false } }, { qrId: null }, { qrId: '' }] };
+        const updated = await this.executeWithRetry(() => this.clientModel.findOneAndUpdate(filter, { $set: { qrId } }, { returnDocument: 'after' }).lean().exec());
+        if (!updated)
+            return false;
+        this.clientsMap.set(clientId, updated);
+        this.performPostUpdateTasks(updated);
+        this.logger.log(`client-update kind=qr_set client=${clientId}`);
+        return true;
+    }
     async search(filter) {
         try {
             const workingFilter = this.processTextSearchFields({ ...filter });
@@ -46040,7 +46057,7 @@ exports.MonitorModule = MonitorModule = __decorate([
                 }),
             },
         ],
-        exports: [pool_snapshot_writer_1.PoolSnapshotWriter],
+        exports: [pool_snapshot_writer_1.PoolSnapshotWriter, monitor_service_1.MonitorService],
     })
 ], MonitorModule);
 
@@ -48364,6 +48381,18 @@ let MonitorService = MonitorService_1 = class MonitorService {
             likely: moneyOf(items.filter((i) => i.rule === 'qr')),
             notes,
         };
+    }
+    async upiMoneyByIdAndClient(window) {
+        const { meta, snap } = await this.upiRevenueSnapshot(window);
+        const byKey = {};
+        const byClient = {};
+        for (const c of snap.credits) {
+            byKey[c.key] = (byKey[c.key] ?? 0) + c.rupees;
+            const client = c.proof?.clientId;
+            if (c.key !== monitor_upi_1.UPI_LAXMI_KEY && typeof client === 'string' && client)
+                byClient[client] = (byClient[client] ?? 0) + c.rupees;
+        }
+        return { asOf: meta.asOf, today: meta.to, byKey, byClient };
     }
     async upiRevenueSnapshot(window) {
         const now = Date.now();
@@ -66758,6 +66787,935 @@ exports.TranslateService = TranslateService = TranslateService_1 = __decorate([
 
 /***/ },
 
+/***/ "./src/components/upi-accounts/upi-accounts.controller.ts"
+/*!****************************************************************!*\
+  !*** ./src/components/upi-accounts/upi-accounts.controller.ts ***!
+  \****************************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+var __param = (this && this.__param) || function (paramIndex, decorator) {
+    return function (target, key) { decorator(target, key, paramIndex); }
+};
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.UpiAccountsController = void 0;
+const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
+const swagger_1 = __webpack_require__(/*! @nestjs/swagger */ "@nestjs/swagger");
+const upi_accounts_service_1 = __webpack_require__(/*! ./upi-accounts.service */ "./src/components/upi-accounts/upi-accounts.service.ts");
+const isDry = (v) => v === '1' || v === 'true';
+let UpiAccountsController = class UpiAccountsController {
+    constructor(service) {
+        this.service = service;
+    }
+    overview() {
+        return this.service.overview();
+    }
+    create(body, dryRun) {
+        return this.service.createAccount(body, isDry(dryRun));
+    }
+    assignments(body, dryRun) {
+        return this.service.setAssignments(body, isDry(dryRun));
+    }
+    update(code, body, dryRun) {
+        return this.service.updateAccount(code, body, isDry(dryRun));
+    }
+    addId(code, body, dryRun) {
+        return this.service.addId(code, body, isDry(dryRun));
+    }
+    setIdStatus(code, body, dryRun) {
+        return this.service.setIdStatus(code, body, isDry(dryRun));
+    }
+    split(code) {
+        return this.service.split(code);
+    }
+};
+exports.UpiAccountsController = UpiAccountsController;
+__decorate([
+    (0, common_1.Get)(),
+    (0, swagger_1.ApiOperation)({ summary: 'Accounts, ids, today ₹, unassigned clients, last 20 QR moves, warnings' }),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", []),
+    __metadata("design:returntype", void 0)
+], UpiAccountsController.prototype, "overview", null);
+__decorate([
+    (0, common_1.Post)(),
+    (0, swagger_1.ApiOperation)({ summary: 'Create an account {code,name,provider,status?,dailyLimit?}' }),
+    __param(0, (0, common_1.Body)()),
+    __param(1, (0, common_1.Query)('dryRun')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String]),
+    __metadata("design:returntype", void 0)
+], UpiAccountsController.prototype, "create", null);
+__decorate([
+    (0, common_1.Put)('assignments'),
+    (0, swagger_1.ApiOperation)({ summary: 'Set home ids {homes:{clientId:upiId}} (partial map)' }),
+    __param(0, (0, common_1.Body)()),
+    __param(1, (0, common_1.Query)('dryRun')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, String]),
+    __metadata("design:returntype", void 0)
+], UpiAccountsController.prototype, "assignments", null);
+__decorate([
+    (0, common_1.Patch)(':code'),
+    (0, swagger_1.ApiOperation)({ summary: 'Update an account {name?,status?,dailyLimit?}' }),
+    __param(0, (0, common_1.Param)('code')),
+    __param(1, (0, common_1.Body)()),
+    __param(2, (0, common_1.Query)('dryRun')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String, Object, String]),
+    __metadata("design:returntype", void 0)
+], UpiAccountsController.prototype, "update", null);
+__decorate([
+    (0, common_1.Post)(':code/ids'),
+    (0, swagger_1.ApiOperation)({ summary: 'Add a UPI id to an account {upiId,status?}' }),
+    __param(0, (0, common_1.Param)('code')),
+    __param(1, (0, common_1.Body)()),
+    __param(2, (0, common_1.Query)('dryRun')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String, Object, String]),
+    __metadata("design:returntype", void 0)
+], UpiAccountsController.prototype, "addId", null);
+__decorate([
+    (0, common_1.Patch)(':code/ids'),
+    (0, swagger_1.ApiOperation)({ summary: 'Change a UPI id status {upiId,status}' }),
+    __param(0, (0, common_1.Param)('code')),
+    __param(1, (0, common_1.Body)()),
+    __param(2, (0, common_1.Query)('dryRun')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String, Object, String]),
+    __metadata("design:returntype", void 0)
+], UpiAccountsController.prototype, "setIdStatus", null);
+__decorate([
+    (0, common_1.Get)(':code/split'),
+    (0, swagger_1.ApiOperation)({ summary: 'Suggested homes of the account over its active ids, balanced by 7-day money (writes nothing)' }),
+    __param(0, (0, common_1.Param)('code')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [String]),
+    __metadata("design:returntype", void 0)
+], UpiAccountsController.prototype, "split", null);
+exports.UpiAccountsController = UpiAccountsController = __decorate([
+    (0, swagger_1.ApiTags)('UPI Accounts'),
+    (0, common_1.Controller)('upi-accounts'),
+    __metadata("design:paramtypes", [upi_accounts_service_1.UpiAccountsService])
+], UpiAccountsController);
+
+
+/***/ },
+
+/***/ "./src/components/upi-accounts/upi-accounts.decide.ts"
+/*!************************************************************!*\
+  !*** ./src/components/upi-accounts/upi-accounts.decide.ts ***!
+  \************************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.todayIst = exports.maskId = exports.sameId = void 0;
+exports.idReady = idReady;
+exports.idUsable = idUsable;
+exports.awayReason = awayReason;
+exports.homeOf = homeOf;
+exports.desiredQr = desiredQr;
+exports.splitSuggestion = splitSuggestion;
+const monitor_time_1 = __webpack_require__(/*! ../monitor/monitor-time */ "./src/components/monitor/monitor-time.ts");
+const monitor_upi_1 = __webpack_require__(/*! ../monitor/monitor-upi */ "./src/components/monitor/monitor-upi.ts");
+const sameId = (a, b) => !!a && !!b && (0, monitor_upi_1.normUpi)(a) === (0, monitor_upi_1.normUpi)(b);
+exports.sameId = sameId;
+const maskId = (v) => (0, monitor_upi_1.maskUpi)(v);
+exports.maskId = maskId;
+const todayIst = (now) => (0, monitor_time_1.istDate)(now);
+exports.todayIst = todayIst;
+const accountOn = (a, today) => a.status === 'active' && a.limitHitOn !== today;
+function idReady(id, now) {
+    const t = new Date(id.readyAt ?? id.addedAt).getTime();
+    return Number.isFinite(t) && t <= now;
+}
+function idUsable(a, id, now) {
+    return accountOn(a, (0, exports.todayIst)(now)) && id.status === 'active' && idReady(id, now) && !!id.upiId;
+}
+function awayReason(a, id, now) {
+    if (a.status !== 'active')
+        return 'account_off';
+    if (a.limitHitOn === (0, exports.todayIst)(now))
+        return 'daily_limit';
+    return 'id_blocked';
+}
+function homeOf(accounts, clientId) {
+    for (const account of accounts)
+        for (const id of account.ids)
+            if (id.homeClients.includes(clientId))
+                return { account, id };
+    return null;
+}
+function desiredQr(accounts, clients, now) {
+    const changes = [];
+    const warnings = [];
+    const all = [];
+    for (const account of accounts)
+        for (const id of account.ids)
+            all.push({ account, id, order: all.length });
+    const count = new Map();
+    for (const c of clients)
+        if (c.qrId)
+            count.set((0, monitor_upi_1.normUpi)(c.qrId), (count.get((0, monitor_upi_1.normUpi)(c.qrId)) ?? 0) + 1);
+    const clientsOf = (id) => count.get((0, monitor_upi_1.normUpi)(id.upiId)) ?? 0;
+    const pick = (cands) => [...cands].sort((x, y) => clientsOf(x.id) - clientsOf(y.id) || x.order - y.order)[0] ?? null;
+    for (const c of [...clients].sort((x, y) => x.clientId.localeCompare(y.clientId))) {
+        const home = homeOf(accounts, c.clientId);
+        const current = c.qrId ? all.find((e) => (0, exports.sameId)(e.id.upiId, c.qrId)) ?? null : null;
+        if (!home) {
+            if (current && !idUsable(current.account, current.id, now)) {
+                warnings.push(`${c.clientId} has no home id and its QR ${(0, exports.maskId)(current.id.upiId)} (${current.account.code}) is not usable: set a home`);
+            }
+            continue;
+        }
+        let to = null;
+        let reason;
+        if (idUsable(home.account, home.id, now)) {
+            to = home.id;
+            reason = 'home';
+        }
+        else {
+            reason = awayReason(home.account, home.id, now);
+            if (current && idUsable(current.account, current.id, now))
+                continue;
+            const usable = all.filter((e) => idUsable(e.account, e.id, now));
+            to = pick(usable.filter((e) => e.account === home.account))?.id
+                ?? pick(usable.filter((e) => e.account.dailyLimit === null || e.account.dailyLimit === undefined))?.id
+                ?? null;
+            if (!to) {
+                warnings.push(`no usable UPI id for ${c.clientId} (home ${(0, exports.maskId)(home.id.upiId)} of ${home.account.code}: ${reason})`);
+                continue;
+            }
+        }
+        if ((0, exports.sameId)(to.upiId, c.qrId))
+            continue;
+        changes.push({ clientId: c.clientId, from: c.qrId ?? null, to: to.upiId, reason });
+        if (c.qrId)
+            count.set((0, monitor_upi_1.normUpi)(c.qrId), Math.max(0, (count.get((0, monitor_upi_1.normUpi)(c.qrId)) ?? 1) - 1));
+        count.set((0, monitor_upi_1.normUpi)(to.upiId), clientsOf(to) + 1);
+    }
+    return { changes, warnings };
+}
+function splitSuggestion(account, rupees7dByClient) {
+    const ids = account.ids.filter((i) => i.status === 'active');
+    const homes = {};
+    const rupees7d = {};
+    for (const id of ids)
+        rupees7d[id.upiId] = 0;
+    if (!ids.length)
+        return { homes, rupees7d };
+    const clients = [...new Set(account.ids.flatMap((i) => i.homeClients))]
+        .sort((x, y) => (rupees7dByClient[y] ?? 0) - (rupees7dByClient[x] ?? 0) || x.localeCompare(y));
+    const load = new Map(ids.map((i) => [i.upiId, 0]));
+    const n = new Map(ids.map((i) => [i.upiId, 0]));
+    for (const clientId of clients) {
+        const target = [...ids].sort((x, y) => load.get(x.upiId) - load.get(y.upiId) || n.get(x.upiId) - n.get(y.upiId))[0];
+        homes[clientId] = target.upiId;
+        load.set(target.upiId, load.get(target.upiId) + (rupees7dByClient[clientId] ?? 0));
+        n.set(target.upiId, n.get(target.upiId) + 1);
+    }
+    for (const [k, v] of load)
+        rupees7d[k] = v;
+    return { homes, rupees7d };
+}
+
+
+/***/ },
+
+/***/ "./src/components/upi-accounts/upi-accounts.module.ts"
+/*!************************************************************!*\
+  !*** ./src/components/upi-accounts/upi-accounts.module.ts ***!
+  \************************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.UpiAccountsModule = void 0;
+const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
+const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
+const client_module_1 = __webpack_require__(/*! ../clients/client.module */ "./src/components/clients/client.module.ts");
+const monitor_module_1 = __webpack_require__(/*! ../monitor/monitor.module */ "./src/components/monitor/monitor.module.ts");
+const upi_accounts_controller_1 = __webpack_require__(/*! ./upi-accounts.controller */ "./src/components/upi-accounts/upi-accounts.controller.ts");
+const upi_accounts_service_1 = __webpack_require__(/*! ./upi-accounts.service */ "./src/components/upi-accounts/upi-accounts.service.ts");
+const upi_accounts_schemas_1 = __webpack_require__(/*! ./upi-accounts.schemas */ "./src/components/upi-accounts/upi-accounts.schemas.ts");
+let UpiAccountsModule = class UpiAccountsModule {
+};
+exports.UpiAccountsModule = UpiAccountsModule;
+exports.UpiAccountsModule = UpiAccountsModule = __decorate([
+    (0, common_1.Module)({
+        imports: [
+            mongoose_1.MongooseModule.forFeature([
+                { name: upi_accounts_schemas_1.UPI_ACCOUNT_MODEL, schema: upi_accounts_schemas_1.UpiAccountSchema },
+                { name: upi_accounts_schemas_1.UPI_QR_MOVE_MODEL, schema: upi_accounts_schemas_1.UpiQrMoveSchema },
+            ]),
+            client_module_1.ClientModule,
+            monitor_module_1.MonitorModule,
+        ],
+        controllers: [upi_accounts_controller_1.UpiAccountsController],
+        providers: [upi_accounts_service_1.UpiAccountsService],
+        exports: [upi_accounts_service_1.UpiAccountsService],
+    })
+], UpiAccountsModule);
+
+
+/***/ },
+
+/***/ "./src/components/upi-accounts/upi-accounts.schemas.ts"
+/*!*************************************************************!*\
+  !*** ./src/components/upi-accounts/upi-accounts.schemas.ts ***!
+  \*************************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.UpiQrMoveSchema = exports.UPI_QR_MOVE_MODEL = exports.UpiAccountSchema = exports.UPI_ACCOUNT_MODEL = void 0;
+const mongoose = __importStar(__webpack_require__(/*! mongoose */ "mongoose"));
+const upi_accounts_types_1 = __webpack_require__(/*! ./upi-accounts.types */ "./src/components/upi-accounts/upi-accounts.types.ts");
+exports.UPI_ACCOUNT_MODEL = 'UpiAccount';
+exports.UpiAccountSchema = new mongoose.Schema({
+    code: { type: String, required: true },
+    name: String,
+    provider: String,
+    status: String,
+    dailyLimit: { type: Number, default: null },
+    limitHitOn: { type: String, default: null },
+    ids: { type: Array, default: [] },
+    createdAt: Date,
+    updatedAt: Date,
+}, { collection: upi_accounts_types_1.UPI_ACCOUNTS_COLLECTION, versionKey: false, autoIndex: true, strict: false });
+exports.UpiAccountSchema.index({ code: 1 }, { unique: true });
+exports.UPI_QR_MOVE_MODEL = 'UpiQrMove';
+exports.UpiQrMoveSchema = new mongoose.Schema({
+    clientId: { type: String, required: true },
+    from: String,
+    to: String,
+    reason: String,
+    at: Date,
+    pushedAt: { type: Date, default: null },
+    attempts: { type: Number, default: 0 },
+    lastError: { type: String, default: null },
+    supersededAt: Date,
+    noticedAt: Date,
+}, { collection: upi_accounts_types_1.UPI_QR_MOVES_COLLECTION, versionKey: false, autoIndex: true, strict: false });
+exports.UpiQrMoveSchema.index({ at: -1 });
+exports.UpiQrMoveSchema.index({ clientId: 1, at: -1 });
+exports.UpiQrMoveSchema.index({ pushedAt: 1 });
+
+
+/***/ },
+
+/***/ "./src/components/upi-accounts/upi-accounts.service.ts"
+/*!*************************************************************!*\
+  !*** ./src/components/upi-accounts/upi-accounts.service.ts ***!
+  \*************************************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+var __param = (this && this.__param) || function (paramIndex, decorator) {
+    return function (target, key) { decorator(target, key, paramIndex); }
+};
+var UpiAccountsService_1;
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.UpiAccountsService = void 0;
+const common_1 = __webpack_require__(/*! @nestjs/common */ "@nestjs/common");
+const mongoose_1 = __webpack_require__(/*! @nestjs/mongoose */ "@nestjs/mongoose");
+const mongoose_2 = __webpack_require__(/*! mongoose */ "mongoose");
+const crypto_1 = __webpack_require__(/*! crypto */ "crypto");
+const upi_ids_service_1 = __webpack_require__(/*! ../upi-ids/upi-ids.service */ "./src/components/upi-ids/upi-ids.service.ts");
+const client_service_1 = __webpack_require__(/*! ../clients/client.service */ "./src/components/clients/client.service.ts");
+const monitor_service_1 = __webpack_require__(/*! ../monitor/monitor.service */ "./src/components/monitor/monitor.service.ts");
+const monitor_upi_1 = __webpack_require__(/*! ../monitor/monitor-upi */ "./src/components/monitor/monitor-upi.ts");
+const fetchWithTimeout_1 = __webpack_require__(/*! ../../utils/fetchWithTimeout */ "./src/utils/fetchWithTimeout.ts");
+const bot_notice_1 = __webpack_require__(/*! ../../utils/bot-notice */ "./src/utils/bot-notice.ts");
+const upi_accounts_decide_1 = __webpack_require__(/*! ./upi-accounts.decide */ "./src/components/upi-accounts/upi-accounts.decide.ts");
+const upi_accounts_schemas_1 = __webpack_require__(/*! ./upi-accounts.schemas */ "./src/components/upi-accounts/upi-accounts.schemas.ts");
+const upi_accounts_types_1 = __webpack_require__(/*! ./upi-accounts.types */ "./src/components/upi-accounts/upi-accounts.types.ts");
+const SETACTIVEQR_TIMEOUT_MS = 15_000;
+const isDuplicateKey = (e) => e?.code === 11000;
+const str = (v) => (typeof v === 'string' ? v.trim() : '');
+let UpiAccountsService = UpiAccountsService_1 = class UpiAccountsService {
+    constructor(accountModel, moveModel, upiIds, clientService, monitor) {
+        this.accountModel = accountModel;
+        this.moveModel = moveModel;
+        this.upiIds = upiIds;
+        this.clientService = clientService;
+        this.monitor = monitor;
+        this.logger = new common_1.Logger(UpiAccountsService_1.name);
+        this.owner = `${process.env.HOSTNAME || 'cms'}:${process.pid}`;
+    }
+    get accountsCol() { return this.accountModel.collection; }
+    get movesCol() { return this.moveModel.collection; }
+    col(name) { return this.accountModel.db.collection(name); }
+    async loadAccounts() {
+        const rows = await this.accountsCol.find({}, { sort: { code: 1 } }).toArray();
+        return rows.map((r) => this.normAccount(r)).sort((a, b) => a.code.localeCompare(b.code));
+    }
+    normAccount(r) {
+        const { _id, ...rest } = r ?? {};
+        void _id;
+        return {
+            ...rest,
+            code: String(rest.code),
+            name: String(rest.name ?? rest.code),
+            dailyLimit: typeof rest.dailyLimit === 'number' && rest.dailyLimit > 0 ? rest.dailyLimit : null,
+            limitHitOn: typeof rest.limitHitOn === 'string' ? rest.limitHitOn : null,
+            ids: (Array.isArray(rest.ids) ? rest.ids : []).map((i) => ({
+                ...i,
+                upiId: String(i.upiId ?? ''),
+                addedAt: new Date(i.addedAt),
+                readyAt: new Date(i.readyAt ?? i.addedAt),
+                homeClients: Array.isArray(i.homeClients) ? i.homeClients.filter((c) => typeof c === 'string') : [],
+            })),
+            updatedAt: rest.updatedAt instanceof Date ? rest.updatedAt : new Date(rest.updatedAt ?? 0),
+        };
+    }
+    async loadClients() {
+        const rows = await this.col('clients').find({}, { projection: { _id: 0, clientId: 1, qrId: 1, repl: 1 } }).toArray();
+        return rows
+            .filter((r) => typeof r?.clientId === 'string' && r.clientId)
+            .map((r) => ({ clientId: r.clientId, qrId: typeof r.qrId === 'string' && r.qrId ? r.qrId : null, repl: typeof r.repl === 'string' && r.repl ? r.repl : null }));
+    }
+    toQr(clients) { return clients.map(({ clientId, qrId }) => ({ clientId, qrId })); }
+    async todayMoney() {
+        try {
+            const m = await this.monitor.upiMoneyByIdAndClient('today');
+            return { byKey: m.byKey };
+        }
+        catch (err) {
+            this.logger.warn(`upi-accounts kind=money_read_failed err=${String(err?.message ?? err).replace(/\S*@\S*/g, '<id>').slice(0, 200)}`);
+            return null;
+        }
+    }
+    static idRupees(money, upiId) {
+        return money.byKey[(0, monitor_upi_1.upiRowKey)((0, monitor_upi_1.normUpi)(upiId))] ?? 0;
+    }
+    async overview(now = Date.now()) {
+        const today = (0, upi_accounts_decide_1.todayIst)(now);
+        const [accounts, clients, moves] = await Promise.all([
+            this.loadAccounts(),
+            this.loadClients(),
+            this.movesCol.find({}, { sort: { at: -1 }, limit: 20 }).toArray(),
+        ]);
+        const warnings = [];
+        const money = accounts.length ? await this.todayMoney() : { byKey: {} };
+        if (!money)
+            warnings.push('money read failed: today ₹ unknown, limits unchanged');
+        const current = (upiId) => clients.filter((c) => (0, upi_accounts_decide_1.sameId)(c.qrId, upiId)).map((c) => c.clientId);
+        const out = accounts.map((a) => {
+            const ids = a.ids.map((i) => ({
+                upiId: i.upiId, status: i.status, addedAt: i.addedAt, readyAt: i.readyAt, ready: (0, upi_accounts_decide_1.idReady)(i, now),
+                homeClients: i.homeClients, currentClients: current(i.upiId),
+                todayRupees: money ? UpiAccountsService_1.idRupees(money, i.upiId) : null,
+            }));
+            return {
+                code: a.code, name: a.name, provider: a.provider, status: a.status, dailyLimit: a.dailyLimit,
+                switchAt: a.dailyLimit ? Math.round(a.dailyLimit * upi_accounts_types_1.LIMIT_SWITCH_SHARE) : null,
+                limitHit: a.limitHitOn === today,
+                todayRupees: money ? ids.reduce((s, i) => s + (i.todayRupees ?? 0), 0) : null,
+                ids,
+            };
+        });
+        const unassigned = clients.filter((c) => !(0, upi_accounts_decide_1.homeOf)(accounts, c.clientId)).map((c) => ({ clientId: c.clientId, qrId: c.qrId }));
+        if (accounts.length) {
+            const d = (0, upi_accounts_decide_1.desiredQr)(accounts, this.toQr(clients), now);
+            warnings.push(...d.warnings);
+            const pending = await this.movesCol.countDocuments({ pushedAt: null, supersededAt: { $exists: false } });
+            if (pending)
+                warnings.push(`${pending} QR push(es) waiting for retry`);
+        }
+        return {
+            asOf: new Date(now).toISOString(),
+            today,
+            accounts: out,
+            unassigned,
+            moves: moves.map((m) => ({
+                clientId: m.clientId, from: m.from ?? null, to: m.to, reason: m.reason, at: m.at, pushedAt: m.pushedAt ?? null,
+                attempts: m.attempts ?? 0, lastError: m.lastError ?? null,
+            })),
+            warnings,
+        };
+    }
+    async split(code) {
+        const account = (await this.loadAccounts()).find((a) => a.code === str(code).toUpperCase());
+        if (!account)
+            throw new common_1.NotFoundException(`unknown account ${code}`);
+        let byClient;
+        try {
+            byClient = (await this.monitor.upiMoneyByIdAndClient('7d')).byClient;
+        }
+        catch {
+            throw new common_1.ServiceUnavailableException('7-day money unavailable');
+        }
+        return (0, upi_accounts_decide_1.splitSuggestion)(account, byClient);
+    }
+    async createAccount(body, dryRun, now = Date.now()) {
+        return this.write(dryRun, now, ({ accounts }) => {
+            const code = str(body?.code).toUpperCase();
+            if (!upi_accounts_types_1.ACCOUNT_CODE.test(code))
+                throw new common_1.BadRequestException('code must be 2-8 upper-case letters or digits, starting with a letter');
+            if (accounts.some((a) => a.code === code))
+                throw new common_1.ConflictException(`Account ${code} already exists.`);
+            const name = this.name(body?.name, true);
+            const provider = str(body?.provider);
+            if (!upi_accounts_types_1.PROVIDERS.includes(provider))
+                throw new common_1.BadRequestException(`provider must be one of ${upi_accounts_types_1.PROVIDERS.join(', ')}`);
+            const status = body?.status === undefined ? 'active' : this.accountStatus(body.status);
+            const dailyLimit = this.dailyLimit(body?.dailyLimit) ?? null;
+            const doc = { code, name, provider, status, dailyLimit, limitHitOn: null, ids: [], createdAt: new Date(now), updatedAt: new Date(now) };
+            return { accounts: [...accounts, doc], saves: [], inserts: [doc], warnings: [] };
+        });
+    }
+    async updateAccount(code, body, dryRun, now = Date.now()) {
+        return this.write(dryRun, now, ({ accounts }) => {
+            const prev = this.findAccount(accounts, code);
+            const next = { ...prev, updatedAt: new Date(now) };
+            if (body?.name !== undefined)
+                next.name = this.name(body.name, true);
+            if (body?.status !== undefined)
+                next.status = this.accountStatus(body.status);
+            const limit = this.dailyLimit(body?.dailyLimit);
+            if (limit !== undefined && limit !== prev.dailyLimit) {
+                next.dailyLimit = limit;
+                next.limitHitOn = null;
+            }
+            return this.planReplace(accounts, prev, next);
+        });
+    }
+    async addId(code, body, dryRun, now = Date.now()) {
+        return this.write(dryRun, now, async ({ accounts }) => {
+            const prev = this.findAccount(accounts, code);
+            const upiId = str(body?.upiId);
+            if (!upi_accounts_types_1.UPI_ID_SHAPE.test(upiId))
+                throw new common_1.BadRequestException('upiId must look like name@handle');
+            const owner = accounts.find((a) => a.ids.some((i) => (0, upi_accounts_decide_1.sameId)(i.upiId, upiId)));
+            if (owner)
+                throw new common_1.ConflictException(`This UPI id is already added to account ${owner.code}.`);
+            const status = body?.status === undefined ? 'active' : this.idStatus(body.status);
+            const listed = await this.isListed(upiId);
+            const addedAt = new Date(now);
+            const id = { upiId, status, addedAt, readyAt: listed ? addedAt : new Date(now + upi_accounts_types_1.READY_WAIT_MS), homeClients: [] };
+            const next = { ...prev, ids: [...prev.ids, id], updatedAt: new Date(now) };
+            const plan = this.planReplace(accounts, prev, next);
+            return { ...plan, register: { code: prev.code, upiId, listed } };
+        });
+    }
+    async setIdStatus(code, body, dryRun, now = Date.now()) {
+        return this.write(dryRun, now, ({ accounts }) => {
+            const prev = this.findAccount(accounts, code);
+            const upiId = str(body?.upiId);
+            const status = this.idStatus(body?.status);
+            if (!prev.ids.some((i) => (0, upi_accounts_decide_1.sameId)(i.upiId, upiId)))
+                throw new common_1.NotFoundException('unknown upiId for this account');
+            const next = { ...prev, ids: prev.ids.map((i) => ((0, upi_accounts_decide_1.sameId)(i.upiId, upiId) ? { ...i, status } : i)), updatedAt: new Date(now) };
+            return this.planReplace(accounts, prev, next);
+        });
+    }
+    async setAssignments(body, dryRun, now = Date.now()) {
+        return this.write(dryRun, now, ({ accounts, clients }) => {
+            const homes = body?.homes;
+            if (!homes || typeof homes !== 'object' || Array.isArray(homes) || !Object.keys(homes).length)
+                throw new common_1.BadRequestException('homes must be a non-empty {clientId: upiId} map');
+            const known = new Set(clients.map((c) => c.clientId));
+            let next = accounts.map((a) => ({ ...a, ids: a.ids.map((i) => ({ ...i, homeClients: [...i.homeClients] })) }));
+            for (const [clientId, raw] of Object.entries(homes)) {
+                if (!known.has(clientId))
+                    throw new common_1.NotFoundException(`unknown client ${clientId}`);
+                const upiId = str(raw);
+                const target = next.flatMap((a) => a.ids).find((i) => (0, upi_accounts_decide_1.sameId)(i.upiId, upiId));
+                if (!target)
+                    throw new common_1.NotFoundException(`unknown upiId for ${clientId}`);
+                if (target.status === 'retired')
+                    throw new common_1.BadRequestException(`upiId for ${clientId} is retired`);
+                for (const a of next)
+                    for (const i of a.ids)
+                        i.homeClients = i.homeClients.filter((c) => c !== clientId);
+                target.homeClients.push(clientId);
+            }
+            const homesOf = (a) => JSON.stringify(a.ids.map((i) => i.homeClients));
+            const changed = new Set(next.filter((a, k) => homesOf(a) !== homesOf(accounts[k])).map((a) => a.code));
+            next = next.map((a, k) => (changed.has(a.code) ? { ...a, updatedAt: new Date(now) } : accounts[k]));
+            const saves = next.filter((a) => changed.has(a.code))
+                .map((a) => ({ next: a, prevUpdatedAt: accounts.find((p) => p.code === a.code).updatedAt }));
+            return { accounts: next, saves, inserts: [], warnings: [] };
+        });
+    }
+    async reconcile(now = Date.now()) {
+        if (!(await this.accountsCol.countDocuments({})))
+            return { skipped: 'empty' };
+        const token = await this.claimLease(now);
+        if (!token)
+            return { skipped: 'lease_held' };
+        try {
+            const warnings = [];
+            let accounts = await this.loadAccounts();
+            const limitHits = await this.checkLimits(accounts, now, warnings);
+            if (limitHits.length)
+                accounts = await this.loadAccounts();
+            const clients = await this.loadClients();
+            const retry = await this.retryPushes(clients, now);
+            const d = (0, upi_accounts_decide_1.desiredQr)(accounts, this.toQr(clients), now);
+            warnings.push(...d.warnings);
+            const applied = await this.applyChanges(d.changes, clients, now, warnings);
+            await this.sendNotice(accounts, applied.done, limitHits, retry.noticeFor);
+            for (const w of warnings)
+                this.logger.warn(`upi-accounts kind=warning ${w}`);
+            const outcome = { moved: applied.done.length, pushFailed: applied.pushFailed, retried: retry.tried, retryOk: retry.ok, limitHits: limitHits.map((a) => a.code), warnings: warnings.length };
+            this.logger.log(`upi-accounts kind=reconcile moved=${outcome.moved} pushFailed=${outcome.pushFailed} retried=${outcome.retried} retryOk=${outcome.retryOk} limitHits=${outcome.limitHits.join(',') || 'none'} warnings=${outcome.warnings}`);
+            return outcome;
+        }
+        finally {
+            await this.releaseLease(token, now);
+        }
+    }
+    async checkLimits(accounts, now, warnings) {
+        const today = (0, upi_accounts_decide_1.todayIst)(now);
+        const open = accounts.filter((a) => a.dailyLimit && a.limitHitOn !== today);
+        if (!open.length)
+            return [];
+        const money = await this.todayMoney();
+        if (!money) {
+            warnings.push('money read failed: daily limits unchanged this run');
+            return [];
+        }
+        const hits = [];
+        for (const a of open) {
+            const rupees = a.ids.reduce((s, i) => s + UpiAccountsService_1.idRupees(money, i.upiId), 0);
+            if (rupees < a.dailyLimit * upi_accounts_types_1.LIMIT_SWITCH_SHARE)
+                continue;
+            const r = await this.accountsCol.updateOne({ code: a.code, updatedAt: a.updatedAt }, { $set: { limitHitOn: today, updatedAt: new Date(now) } });
+            if (r.matchedCount !== 1) {
+                warnings.push(`account ${a.code} changed during the limit check: next run`);
+                continue;
+            }
+            this.logger.log(`upi-accounts kind=limit_hit account=${a.code} rupees=${rupees} limit=${a.dailyLimit}`);
+            hits.push(a);
+        }
+        return hits;
+    }
+    async applyChanges(changes, clients, now, warnings) {
+        const done = [];
+        let pushFailed = 0;
+        const failedClients = [];
+        for (const ch of changes) {
+            await this.movesCol.updateMany({ clientId: ch.clientId, pushedAt: null, supersededAt: { $exists: false } }, { $set: { supersededAt: new Date(now) } });
+            const row = { ...ch, at: new Date(now), pushedAt: null, attempts: 0, lastError: null };
+            const ins = await this.movesCol.insertOne(row);
+            const _id = ins.insertedId;
+            let set = false;
+            try {
+                set = await this.clientService.setQrIdIf(ch.clientId, ch.from, ch.to);
+            }
+            catch (err) {
+                warnings.push(`qrId write failed for ${ch.clientId}: ${String(err?.message ?? err).replace(/\S*@\S*/g, '<id>').slice(0, 120)}`);
+            }
+            if (!set) {
+                await this.movesCol.updateOne({ _id }, { $set: { lastError: 'client_changed', supersededAt: new Date(now) } });
+                warnings.push(`qrId of ${ch.clientId} changed meanwhile: move skipped`);
+                continue;
+            }
+            done.push(ch);
+            const repl = clients.find((c) => c.clientId === ch.clientId)?.repl ?? null;
+            const push = await this.push(repl, ch.to);
+            if (!push.ok) {
+                pushFailed++;
+                failedClients.push(ch.clientId);
+            }
+            await this.movesCol.updateOne({ _id }, { $set: { attempts: 1, pushedAt: push.ok ? new Date(now) : null, lastError: push.ok ? null : push.error } });
+        }
+        return { done, pushFailed, failedClients };
+    }
+    async retryPushes(clients, now) {
+        const pending = await this.movesCol.find({ pushedAt: null, supersededAt: { $exists: false } }, { sort: { at: 1 } }).toArray();
+        let tried = 0, ok = 0;
+        const noticeFor = [];
+        for (const m of pending) {
+            const client = clients.find((c) => c.clientId === m.clientId);
+            if (!client || !(0, upi_accounts_decide_1.sameId)(client.qrId, m.to)) {
+                await this.movesCol.updateOne({ _id: m._id }, { $set: { supersededAt: new Date(now) } });
+                continue;
+            }
+            tried++;
+            const push = await this.push(client.repl, m.to);
+            const attempts = (m.attempts ?? 0) + 1;
+            const $set = { attempts, pushedAt: push.ok ? new Date(now) : null, lastError: push.ok ? null : push.error };
+            if (push.ok)
+                ok++;
+            else if (attempts >= upi_accounts_types_1.PUSH_NOTICE_AFTER && !m.noticedAt) {
+                $set.noticedAt = new Date(now);
+                noticeFor.push({ ...m, attempts });
+            }
+            await this.movesCol.updateOne({ _id: m._id }, { $set });
+        }
+        return { tried, ok, noticeFor };
+    }
+    async push(repl, upi) {
+        if (!repl)
+            return { ok: false, error: 'no_repl' };
+        try {
+            const res = await (0, fetchWithTimeout_1.fetchWithTimeout)(`${repl.replace(/\/+$/, '')}/setactiveqr`, {
+                method: 'GET', params: { upi }, timeout: SETACTIVEQR_TIMEOUT_MS, validateStatus: () => true,
+                notificationConfig: { enabled: false },
+            }, 0);
+            const status = res?.status;
+            const okStatus = typeof status === 'number' && status >= 200 && status < 300;
+            if (okStatus && res?.data?.success !== false)
+                return { ok: true, error: null };
+            return { ok: false, error: status ? `status ${status}` : 'no_response' };
+        }
+        catch {
+            return { ok: false, error: 'request_failed' };
+        }
+    }
+    async sendNotice(accounts, moves, limitHits, failed) {
+        if (!moves.length && !limitHits.length && !failed.length)
+            return;
+        const nameOf = (upiId) => accounts.find((a) => a.ids.some((i) => (0, upi_accounts_decide_1.sameId)(i.upiId, upiId)))?.name ?? '?';
+        const groups = new Map();
+        for (const m of moves) {
+            const k = `${nameOf(m.to)}, ${m.reason}`;
+            groups.set(k, [...(groups.get(k) ?? []), `${m.clientId} ${m.from ? (0, upi_accounts_decide_1.maskId)(m.from) : 'none'} -> ${(0, upi_accounts_decide_1.maskId)(m.to)}`]);
+        }
+        const details = [
+            ...limitHits.map((a) => `${a.name}: daily limit reached (${Math.round(a.dailyLimit * upi_accounts_types_1.LIMIT_SWITCH_SHARE)} of ${a.dailyLimit})`),
+            ...[...groups].map(([k, v]) => `${k}: ${v.join('; ')}`),
+            ...failed.map((m) => `QR push failing (${m.attempts}x) for ${m.clientId} -> ${(0, upi_accounts_decide_1.maskId)(m.to)}: ${m.lastError ?? 'error'}`),
+        ];
+        try {
+            await (0, bot_notice_1.sendBotNotice)('notif', { title: 'UPI QR moves', details }, { timeout: 5000 });
+        }
+        catch (err) {
+            this.logger.warn(`upi-accounts kind=notice_failed err=${String(err?.message ?? err).slice(0, 120)}`);
+        }
+    }
+    async write(dryRun, now, plan) {
+        const run = async () => {
+            const ctx = { accounts: await this.loadAccounts(), clients: await this.loadClients() };
+            const p = await plan(ctx);
+            const d = (0, upi_accounts_decide_1.desiredQr)(p.accounts, this.toQr(ctx.clients), now);
+            const warnings = [...p.warnings, ...d.warnings];
+            if (dryRun)
+                return { dryRun: true, changes: d.changes, warnings };
+            if (p.register)
+                await this.register(p.register.code, p.register.upiId, p.register.listed, now);
+            for (const doc of p.inserts) {
+                try {
+                    await this.accountsCol.insertOne({ ...doc });
+                }
+                catch (e) {
+                    if (isDuplicateKey(e))
+                        throw new common_1.ConflictException(`Account ${doc.code} already exists.`);
+                    throw e;
+                }
+            }
+            for (const s of p.saves) {
+                const r = await this.accountsCol.replaceOne({ code: s.next.code, updatedAt: s.prevUpdatedAt }, { ...s.next });
+                if (r.matchedCount !== 1)
+                    throw new common_1.ConflictException(`Someone else changed account ${s.next.code} at the same time. Reload and try again.`);
+            }
+            const applied = await this.applyChanges(d.changes, ctx.clients, now, warnings);
+            if (applied.failedClients.length) {
+                warnings.push(`QR not updated yet for ${applied.failedClients.join(', ')}: the client did not answer. It is retried every 5 minutes.`);
+            }
+            await this.sendNotice(p.accounts, applied.done, [], []);
+            return { dryRun: false, changes: applied.done, warnings };
+        };
+        if (dryRun)
+            return run();
+        const token = await this.claimLease(now);
+        if (!token)
+            throw new common_1.ServiceUnavailableException('UPI accounts are busy (job running), retry in a minute');
+        try {
+            return await run();
+        }
+        finally {
+            await this.releaseLease(token, now);
+        }
+    }
+    planReplace(accounts, prev, next) {
+        return { accounts: accounts.map((a) => (a.code === prev.code ? next : a)), saves: [{ next, prevUpdatedAt: prev.updatedAt }], inserts: [], warnings: [] };
+    }
+    async isListed(upiId) {
+        const doc = (await this.col('upi-ids').findOne({})) ?? {};
+        return Object.entries(doc).some(([k, v]) => k !== '_id' && typeof v === 'string' && (0, upi_accounts_decide_1.sameId)(v, upiId));
+    }
+    async register(code, upiId, listed, now) {
+        if (!listed) {
+            const doc = (await this.col('upi-ids').findOne({})) ?? {};
+            const already = Object.entries(doc).some(([k, v]) => k !== '_id' && typeof v === 'string' && (0, upi_accounts_decide_1.sameId)(v, upiId));
+            if (!already) {
+                let n = 1;
+                while (Object.prototype.hasOwnProperty.call(doc, `acc_${code}_${n}`))
+                    n++;
+                const key = `acc_${code}_${n}`;
+                if (upi_accounts_types_1.RESERVED_UPI_KEYS.has(key))
+                    throw new common_1.BadRequestException('reserved upi-ids key');
+                await this.upiIds.update({ [key]: upiId });
+                this.logger.log(`upi-accounts kind=upi_key_added key=${key} id=${(0, upi_accounts_decide_1.maskId)(upiId)}`);
+            }
+        }
+        const labels = this.col('upi-labels');
+        const rows = await labels.find({}, { projection: { upiId: 1 } }).toArray();
+        if (!rows.some((r) => (0, upi_accounts_decide_1.sameId)(r?.upiId, upiId))) {
+            await labels.insertOne({ upiId, label: code, since: new Date(now) });
+            this.logger.log(`upi-accounts kind=label_added label=${code} id=${(0, upi_accounts_decide_1.maskId)(upiId)}`);
+        }
+    }
+    findAccount(accounts, code) {
+        const a = accounts.find((x) => x.code === str(code).toUpperCase());
+        if (!a)
+            throw new common_1.NotFoundException(`unknown account ${code}`);
+        return a;
+    }
+    name(v, required) {
+        const s = str(v);
+        if (!s) {
+            if (required)
+                throw new common_1.BadRequestException('name is required');
+            return undefined;
+        }
+        if (s.length > 64)
+            throw new common_1.BadRequestException('name is longer than 64 characters');
+        return s;
+    }
+    accountStatus(v) {
+        if (!upi_accounts_types_1.ACCOUNT_STATUSES.includes(v))
+            throw new common_1.BadRequestException(`status must be one of ${upi_accounts_types_1.ACCOUNT_STATUSES.join(', ')}`);
+        return v;
+    }
+    idStatus(v) {
+        if (!upi_accounts_types_1.ID_STATUSES.includes(v))
+            throw new common_1.BadRequestException(`status must be one of ${upi_accounts_types_1.ID_STATUSES.join(', ')}`);
+        return v;
+    }
+    dailyLimit(v) {
+        if (v === undefined)
+            return undefined;
+        if (v === null)
+            return null;
+        if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0)
+            throw new common_1.BadRequestException('dailyLimit must be a positive number or null');
+        return v;
+    }
+    get runs() { return this.col('controlPlaneJobRuns'); }
+    async claimLease(now) {
+        const claimToken = (0, crypto_1.randomUUID)();
+        const set = { leaseOwner: this.owner, leaseExpiresAt: new Date(now + upi_accounts_types_1.UPI_ACCOUNTS_LEASE_MS), startedAt: new Date(now), claimToken };
+        const r = await this.runs.updateOne({ _id: upi_accounts_types_1.UPI_ACCOUNTS_LEASE_ID, $or: [{ leaseExpiresAt: { $lt: new Date(now) } }, { leaseExpiresAt: { $exists: false } }] }, { $set: set });
+        if (r.modifiedCount === 1)
+            return claimToken;
+        try {
+            await this.runs.insertOne({ _id: upi_accounts_types_1.UPI_ACCOUNTS_LEASE_ID, ...set });
+            return claimToken;
+        }
+        catch (e) {
+            if (isDuplicateKey(e))
+                return null;
+            throw e;
+        }
+    }
+    async releaseLease(token, now) {
+        await this.runs.updateOne({ _id: upi_accounts_types_1.UPI_ACCOUNTS_LEASE_ID, claimToken: token }, { $set: { leaseExpiresAt: new Date(0), lastRunAt: new Date(now) }, $unset: { leaseOwner: '' } });
+    }
+};
+exports.UpiAccountsService = UpiAccountsService;
+exports.UpiAccountsService = UpiAccountsService = UpiAccountsService_1 = __decorate([
+    (0, common_1.Injectable)(),
+    __param(0, (0, mongoose_1.InjectModel)(upi_accounts_schemas_1.UPI_ACCOUNT_MODEL)),
+    __param(1, (0, mongoose_1.InjectModel)(upi_accounts_schemas_1.UPI_QR_MOVE_MODEL)),
+    __metadata("design:paramtypes", [mongoose_2.Model,
+        mongoose_2.Model,
+        upi_ids_service_1.UpiIdService,
+        client_service_1.ClientService,
+        monitor_service_1.MonitorService])
+], UpiAccountsService);
+
+
+/***/ },
+
+/***/ "./src/components/upi-accounts/upi-accounts.types.ts"
+/*!***********************************************************!*\
+  !*** ./src/components/upi-accounts/upi-accounts.types.ts ***!
+  \***********************************************************/
+(__unused_webpack_module, exports) {
+
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.UPI_ACCOUNTS_LEASE_MS = exports.UPI_ACCOUNTS_LEASE_ID = exports.PUSH_NOTICE_AFTER = exports.LIMIT_SWITCH_SHARE = exports.READY_WAIT_MS = exports.RESERVED_UPI_KEYS = exports.UPI_ID_SHAPE = exports.ACCOUNT_CODE = exports.PROVIDERS = exports.ID_STATUSES = exports.ACCOUNT_STATUSES = exports.UPI_QR_MOVES_COLLECTION = exports.UPI_ACCOUNTS_COLLECTION = void 0;
+exports.UPI_ACCOUNTS_COLLECTION = 'upiAccounts';
+exports.UPI_QR_MOVES_COLLECTION = 'upiQrMoves';
+exports.ACCOUNT_STATUSES = ['active', 'inactive', 'blocked'];
+exports.ID_STATUSES = ['active', 'blocked', 'retired'];
+exports.PROVIDERS = ['paytm', 'bharatpe'];
+exports.ACCOUNT_CODE = /^[A-Z][A-Z0-9]{1,7}$/;
+exports.UPI_ID_SHAPE = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9.-]{1,64}$/;
+exports.RESERVED_UPI_KEYS = new Set(['phonepe', 'paytm', 'gpay', 'others']);
+exports.READY_WAIT_MS = 30 * 60_000;
+exports.LIMIT_SWITCH_SHARE = 0.8;
+exports.PUSH_NOTICE_AFTER = 3;
+exports.UPI_ACCOUNTS_LEASE_ID = 'upi-accounts';
+exports.UPI_ACCOUNTS_LEASE_MS = 15 * 60_000;
+
+
+/***/ },
+
 /***/ "./src/components/upi-ids/index.ts"
 /*!*****************************************!*\
   !*** ./src/components/upi-ids/index.ts ***!
@@ -74280,6 +75238,7 @@ const payment_health_service_1 = __webpack_require__(/*! ../../components/paymen
 const client_channel_posts_service_1 = __webpack_require__(/*! ../../components/client-channels/client-channel-posts.service */ "./src/components/client-channels/client-channel-posts.service.ts");
 const web_push_service_1 = __webpack_require__(/*! ../../components/web-push/web-push.service */ "./src/components/web-push/web-push.service.ts");
 const review_alerts_service_1 = __webpack_require__(/*! ../../components/review-alerts/review-alerts.service */ "./src/components/review-alerts/review-alerts.service.ts");
+const upi_accounts_service_1 = __webpack_require__(/*! ../../components/upi-accounts/upi-accounts.service */ "./src/components/upi-accounts/upi-accounts.service.ts");
 const IST = 'Asia/Kolkata';
 exports.SWAP_MAINTENANCE_CLAIM_TTL_MS = 60 * 60 * 1000;
 exports.JOB_RUN_RESERVED_KEYS = ['_id', 'startedAt', 'completedAt', 'leaseOwner', 'leaseExpiresAt', 'claimToken', 'failedAt', 'error'];
@@ -74288,7 +75247,7 @@ exports.USER_DATA_RETENTION_CLAIM_TTL_MS = 2 * 60 * 60 * 1000;
 exports.DAILY_RESET_WINDOW_ABOVE = 30;
 exports.DAILY_RESET_WINDOW_VALUE = 10;
 let ScheduledJobsService = ScheduledJobsService_1 = class ScheduledJobsService {
-    constructor(config, appService, maintenance, clientService, activeChannelsService, stat1Service, connection, analyticsHealth, poolSnapshot, paymentHealth, channelPosts, webPushService, reviewAlerts) {
+    constructor(config, appService, maintenance, clientService, activeChannelsService, stat1Service, connection, analyticsHealth, poolSnapshot, paymentHealth, channelPosts, webPushService, reviewAlerts, upiAccounts) {
         this.config = config;
         this.appService = appService;
         this.maintenance = maintenance;
@@ -74302,6 +75261,7 @@ let ScheduledJobsService = ScheduledJobsService_1 = class ScheduledJobsService {
         this.channelPosts = channelPosts;
         this.webPushService = webPushService;
         this.reviewAlerts = reviewAlerts;
+        this.upiAccounts = upiAccounts;
         this.logger = new common_1.Logger(ScheduledJobsService_1.name);
         this.jobs = [];
         this.startupTimers = [];
@@ -74352,6 +75312,9 @@ let ScheduledJobsService = ScheduledJobsService_1 = class ScheduledJobsService {
         });
         this.register('cms-review-alerts', '* * * * *', async () => {
             await this.reviewAlerts?.runOnce();
+        }, { quiet: true });
+        this.register('cms-upi-accounts', '*/5 * * * *', async () => {
+            await this.upiAccounts?.reconcile();
         }, { quiet: true });
         this.register('cms-buffer-check', '17 1,7,13,19 * * *', () => this.appService.checkBufferClients());
         this.register('cms-buffer-ready-rotation', '45 * * * *', async () => {
@@ -74787,6 +75750,7 @@ exports.ScheduledJobsService = ScheduledJobsService = ScheduledJobsService_1 = _
     __param(10, (0, common_1.Optional)()),
     __param(11, (0, common_1.Optional)()),
     __param(12, (0, common_1.Optional)()),
+    __param(13, (0, common_1.Optional)()),
     __metadata("design:paramtypes", [runtime_config_service_1.RuntimeConfigService,
         app_service_1.AppService,
         account_maintenance_service_1.AccountMaintenanceService,
@@ -74797,7 +75761,8 @@ exports.ScheduledJobsService = ScheduledJobsService = ScheduledJobsService_1 = _
         payment_health_service_1.PaymentHealthService,
         client_channel_posts_service_1.ClientChannelPostsService,
         web_push_service_1.WebPushService,
-        review_alerts_service_1.ReviewAlertsService])
+        review_alerts_service_1.ReviewAlertsService,
+        upi_accounts_service_1.UpiAccountsService])
 ], ScheduledJobsService);
 
 
