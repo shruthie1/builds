@@ -54875,13 +54875,16 @@ exports.ReviewAlertsModule = ReviewAlertsModule = __decorate([
 
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.SUMMARY_WINDOW_MS = exports.MAX_SINGLE_PER_WINDOW = exports.creditWaitMs = exports.alertKey = exports.DETAILS_ASK_CODES = exports.ALERT_FRESH_MS = exports.CREDIT_WAIT_LOW_MS = exports.CREDIT_WAIT_HIGH_MS = exports.CREDIT_HIGH_AMOUNT = exports.CREDIT_MAX_AMOUNT = exports.CREDIT_MIN_AMOUNT = void 0;
+exports.SUMMARY_WINDOW_MS = exports.MAX_SINGLE_PER_WINDOW = exports.isProvenFake = exports.creditWaitMs = exports.alertKey = exports.PAYEE_UNKNOWN = exports.DETAILS_ASK_CODES = exports.ALERT_FRESH_MS = exports.PAID_MIN_AMOUNT = exports.CREDIT_WAIT_LOW_MS = exports.CREDIT_WAIT_HIGH_MS = exports.CREDIT_HIGH_AMOUNT = exports.CREDIT_MAX_AMOUNT = exports.CREDIT_MIN_AMOUNT = void 0;
 exports.hasFakeSign = hasFakeSign;
 exports.isCreditCandidate = isCreditCandidate;
 exports.creditWhy = creditWhy;
 exports.pickCreditAlerts = pickCreditAlerts;
+exports.refusedWhy = refusedWhy;
+exports.pickRefusedAlerts = pickRefusedAlerts;
 exports.blockWhy = blockWhy;
 exports.pickBlockAlerts = pickBlockAlerts;
+exports.pickPaidAlerts = pickPaidAlerts;
 exports.rankAlerts = rankAlerts;
 exports.alertPayload = alertPayload;
 exports.summaryPayload = summaryPayload;
@@ -54894,8 +54897,10 @@ exports.CREDIT_MAX_AMOUNT = 1000;
 exports.CREDIT_HIGH_AMOUNT = 300;
 exports.CREDIT_WAIT_HIGH_MS = 3 * MIN_MS;
 exports.CREDIT_WAIT_LOW_MS = 10 * MIN_MS;
+exports.PAID_MIN_AMOUNT = 200;
 exports.ALERT_FRESH_MS = 60 * MIN_MS;
 exports.DETAILS_ASK_CODES = new Set(['NO_UTR_VELOCITY', 'DETAILS_PAGE_AWAITED']);
+exports.PAYEE_UNKNOWN = 'PAYEE_UNKNOWN';
 const msOf = (x) => new Date(x.row.createdAt).getTime();
 const shaOf = (x) => {
     const s = x.row.imageSha256 || x.row.image?.sha256;
@@ -54949,37 +54954,49 @@ function creditWhy(codes) {
     const code = codes.find((c) => /^[A-Z0-9_]{2,40}$/.test(c));
     return code ? code.toLowerCase().replace(/_/g, ' ') : 'Not credited';
 }
-function pickCreditAlerts(items, users, now, marked = new Set()) {
-    const byChat = new Map();
-    const creditedUtrs = new Set();
-    const shaChats = new Map();
+function indexChats(items) {
+    const ix = { byChat: new Map(), creditedUtrs: new Set(), shaChats: new Map() };
     for (const x of items) {
         const chat = String(x.row.chatId);
-        byChat.set(chat, [...(byChat.get(chat) ?? []), x]);
+        ix.byChat.set(chat, [...(ix.byChat.get(chat) ?? []), x]);
         const utr = x.c.credited ? (0, payment_proofs_classify_1.normUtr)(x.row.utr) : null;
         if (utr)
-            creditedUtrs.add(utr);
+            ix.creditedUtrs.add(utr);
         const sha = shaOf(x);
         if (sha)
-            shaChats.set(sha, (shaChats.get(sha) ?? new Set()).add(chat));
+            ix.shaChats.set(sha, (ix.shaChats.get(sha) ?? new Set()).add(chat));
     }
+    return ix;
+}
+function settledOrCopied(x, chatList, ix) {
+    const utr = (0, payment_proofs_classify_1.normUtr)(x.row.utr);
+    if (utr && ix.creditedUtrs.has(utr))
+        return true;
+    const sha = shaOf(x);
+    if (sha && (ix.shaChats.get(sha)?.size ?? 0) > 1)
+        return true;
+    const at = msOf(x);
+    return chatList.some((y) => y.c.credited && msOf(y) > at);
+}
+function keepBest(best, c) {
+    const prev = best.get(c.key);
+    if (prev && (prev.amount > c.amount || (prev.amount === c.amount && prev.at >= c.at)))
+        return;
+    best.set(c.key, c);
+}
+function pickUncredited(lane, items, users, now, skipChat, whyOf) {
+    const ix = indexChats(items);
     const best = new Map();
     let nextDueAt = null;
-    for (const [chat, list] of byChat) {
-        const rows = users.get(chat) ?? [];
-        if (marked.has(chat) || rows.some((u) => !!u.fakePaymentAt || u.canReply === 0))
+    for (const [chat, list] of ix.byChat) {
+        if (skipChat(chat, users.get(chat) ?? []))
             continue;
         for (const x of list) {
             const at = msOf(x);
-            if (!Number.isFinite(at) || now - at > exports.ALERT_FRESH_MS || !isCreditCandidate(x))
+            if (!Number.isFinite(at) || now - at > exports.ALERT_FRESH_MS)
                 continue;
-            const utr = (0, payment_proofs_classify_1.normUtr)(x.row.utr);
-            if (utr && creditedUtrs.has(utr))
-                continue;
-            const sha = shaOf(x);
-            if (sha && (shaChats.get(sha)?.size ?? 0) > 1)
-                continue;
-            if (list.some((y) => y.c.credited && msOf(y) > at))
+            const why = whyOf(x);
+            if (!why || settledOrCopied(x, list, ix))
                 continue;
             const dueAt = at + (0, exports.creditWaitMs)(x.c.amount);
             if (dueAt > now) {
@@ -54987,18 +55004,52 @@ function pickCreditAlerts(items, users, now, marked = new Set()) {
                 continue;
             }
             const day = (0, payment_proofs_classify_1.istDay)(at);
-            const key = (0, exports.alertKey)(chat, 'credit', day);
-            const prev = best.get(key);
-            if (prev && (prev.amount > x.c.amount || (prev.amount === x.c.amount && prev.at >= at)))
-                continue;
-            const codes = codesOf(x);
-            best.set(key, {
-                key, lane: 'credit', chatId: chat, day, clientId: String(x.row.clientId), proofId: x.c.proofId,
-                amount: x.c.amount, reasons: codes, why: creditWhy(codes), at,
+            keepBest(best, {
+                key: (0, exports.alertKey)(chat, lane, day), lane, chatId: chat, day, clientId: String(x.row.clientId), proofId: x.c.proofId,
+                amount: x.c.amount, ...why, at,
             });
         }
     }
     return { due: [...best.values()], nextDueAt };
+}
+function pickCreditAlerts(items, users, now, marked = new Set()) {
+    return pickUncredited('credit', items, users, now, (chat, rows) => marked.has(chat) || rows.some((u) => !!u.fakePaymentAt || u.canReply === 0), (x) => {
+        if (!isCreditCandidate(x))
+            return null;
+        const codes = codesOf(x);
+        return { reasons: codes, why: creditWhy(codes) };
+    });
+}
+const REFUSED_WORDS = { blocked: 'Blocked by bot', payee_unknown: 'Payee unreadable' };
+const REFUSED_NEVER_OUTCOMES = new Set(['credited', 'repeat', 'cross_client', 'not_ours', 'not_receipt', 'over_limit']);
+const NOT_PAID_CODES = new Set(['STATUS_FAILED', 'STATUS_PENDING']);
+const PROVEN_FAKE_CODES = new Set([
+    'SECOND_FAKE', 'LAXMI_PAYEE', 'PERSONA_PAYEE', 'UPI_NOT_OURS', 'FAKE_TEXT', 'EDITED_PICTURE', 'AI_WATERMARK',
+]);
+const PROVEN_FAKE_PREFIXES = ['DISCLAIMER_', 'BLOCKLIST_', 'UTR_REUSED'];
+const isProvenFake = (code) => PROVEN_FAKE_CODES.has(code) || PROVEN_FAKE_PREFIXES.some((p) => code.startsWith(p));
+exports.isProvenFake = isProvenFake;
+function refusedWhy(x) {
+    const { c, row } = x;
+    if (c.credited || c.repeat || c.reviewed || c.reusedFrom || REFUSED_NEVER_OUTCOMES.has(String(c.outcome)))
+        return null;
+    if (c.amount === null || c.amount < exports.CREDIT_MIN_AMOUNT || c.amount >= exports.CREDIT_MAX_AMOUNT)
+        return null;
+    const codes = codesOf(x);
+    if (codes.some((code) => payment_proofs_views_1.NOT_A_MISSED_CREDIT_CODES.has(code) || NOT_PAID_CODES.has(code) || (0, exports.isProvenFake)(code)))
+        return null;
+    if (row.ask?.kind === 'fraud' && !!row.ask.blockedAt)
+        return 'blocked';
+    if (c.outcome === 'other' && codes.includes(exports.PAYEE_UNKNOWN))
+        return 'payee_unknown';
+    return null;
+}
+const operatorMarked = (rows) => rows.some((u) => !!u.fakePaymentAt && !String(u.fakePaymentBy ?? '').startsWith('system:'));
+function pickRefusedAlerts(items, users, now) {
+    return pickUncredited('refused', items, users, now, (_chat, rows) => operatorMarked(rows), (x) => {
+        const why = refusedWhy(x);
+        return why ? { reasons: [why], why: REFUSED_WORDS[why] } : null;
+    });
 }
 function blockWhy(labels) {
     const label = labels[0];
@@ -55035,11 +55086,38 @@ function pickBlockAlerts(check, items, now) {
     }
     return out;
 }
+function pickPaidAlerts(items, now) {
+    const out = [];
+    for (const x of items) {
+        const at = msOf(x);
+        if (!x.c.credited || x.c.amount === null || x.c.amount < exports.PAID_MIN_AMOUNT)
+            continue;
+        if (!Number.isFinite(at) || now - at > exports.ALERT_FRESH_MS)
+            continue;
+        out.push({
+            key: `${x.c.proofId}:paid`, lane: 'paid', chatId: String(x.row.chatId), day: (0, payment_proofs_classify_1.istDay)(at), clientId: String(x.row.clientId),
+            proofId: x.c.proofId, amount: x.c.amount, reasons: [], why: '', at,
+        });
+    }
+    return out;
+}
 function rankAlerts(xs) {
     return [...xs].sort((a, b) => b.amount - a.amount || b.at - a.at || (a.key < b.key ? -1 : 1));
 }
 function alertPayload(c) {
     const chat = encodeURIComponent(c.chatId);
+    if (c.lane === 'paid') {
+        return {
+            type: 'review-alert', lane: 'paid', title: `Paid ₹${c.amount}`, body: `₹${c.amount} credited · ${c.clientId}`,
+            url: `/review?tab=all&result=credited&chat=${chat}`, tag: `review:paid:${c.proofId}`,
+        };
+    }
+    if (c.lane === 'refused') {
+        return {
+            type: 'review-alert', lane: 'refused', title: `Check this payment ₹${c.amount}`, body: `₹${c.amount} refused · ${c.clientId} · ${c.why}`,
+            url: `/review?tab=all&result=not_credited&chat=${chat}`, tag: `review:refused:${c.chatId}`,
+        };
+    }
     if (c.lane === 'block') {
         return {
             type: 'review-alert', lane: 'block', title: `Block it? ₹${c.amount}`,
@@ -55053,7 +55131,7 @@ function alertPayload(c) {
     };
 }
 function summaryPayload(xs) {
-    const lane = xs.some((x) => x.lane === 'block') ? 'block' : 'credit';
+    const lane = xs.some((x) => x.lane === 'block') ? 'block' : xs.some((x) => x.lane === 'credit') ? 'credit' : 'refused';
     const total = xs.reduce((s, x) => s + x.amount, 0);
     return {
         type: 'review-alert', lane, title: `${xs.length} to review`, body: `₹${total} in ${xs.length} screenshots`,
@@ -55221,8 +55299,12 @@ let ReviewAlertsService = ReviewAlertsService_1 = class ReviewAlertsService {
                 seen = t;
         }
         const credit = this.lanes.includes('credit') ? (0, review_alerts_rules_1.pickCreditAlerts)(snap.items, snap.users, now, snap.marked) : { due: [], nextDueAt: null };
-        this.nextDueAt = credit.nextDueAt;
-        const picks = (0, review_alerts_rules_1.rankAlerts)([...credit.due, ...(0, review_alerts_rules_1.pickBlockAlerts)(snap.check, snap.items, now)]);
+        const refused = (0, review_alerts_rules_1.pickRefusedAlerts)(snap.items, snap.users, now);
+        const waits = [credit.nextDueAt, refused.nextDueAt].filter((t) => t !== null);
+        this.nextDueAt = waits.length ? Math.min(...waits) : null;
+        const picks = (0, review_alerts_rules_1.rankAlerts)([
+            ...credit.due, ...refused.due, ...(0, review_alerts_rules_1.pickBlockAlerts)(snap.check, snap.items, now), ...(0, review_alerts_rules_1.pickPaidAlerts)(snap.items, now),
+        ]);
         const pickKeys = new Set(picks.map((p) => p.key));
         let dropped = 0;
         for (const r of retryable) {
@@ -55241,9 +55323,11 @@ let ReviewAlertsService = ReviewAlertsService_1 = class ReviewAlertsService {
             this.seenUpTo = seen;
             return result;
         }
-        const recentSingles = await this.alerts.countDocuments({ state: 'sent', summary: { $ne: true }, sentAt: { $gte: new Date(now - review_alerts_rules_1.SUMMARY_WINDOW_MS) } });
-        const { singles, summary } = (0, review_alerts_rules_1.splitForSummary)(claimed, recentSingles);
-        for (const c of singles)
+        const paid = claimed.filter((c) => c.lane === 'paid');
+        const toReview = claimed.filter((c) => c.lane !== 'paid');
+        const recentSingles = await this.alerts.countDocuments({ state: 'sent', lane: { $ne: 'paid' }, summary: { $ne: true }, sentAt: { $gte: new Date(now - review_alerts_rules_1.SUMMARY_WINDOW_MS) } });
+        const { singles, summary } = (0, review_alerts_rules_1.splitForSummary)(toReview, recentSingles);
+        for (const c of [...paid, ...singles])
             await this.finish([c], await this.sendToAll((0, review_alerts_rules_1.alertPayload)(c), vapid, now), token, now, false, result);
         if (summary.length) {
             result.summary = summary.length;
