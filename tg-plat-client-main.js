@@ -67948,8 +67948,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   buildInfo: () => (/* binding */ buildInfo)
 /* harmony export */ });
 function buildInfo() {
-    const sha =  true ? "bf01cef0350dfc09a8170ac07dc78b448cc59770" : 0;
-    const builtAt =  true ? "2026-12-29T20:25:16.915Z" : 0;
+    const sha =  true ? "ca29d008485c9e3d97f9f67597a9ef0f3e811cda" : 0;
+    const builtAt =  true ? "2026-12-30T09:30:42.066Z" : 0;
     return { sha, builtAt };
 }
 
@@ -139572,9 +139572,19 @@ class FileSender {
         this.fileHandles.set(resolvedPath, {
             handle: uploaded,
             timestamp: Date.now(),
+            mtimeMs: stats.mtimeMs,
         });
         this.log(`✅ Uploaded and cached: ${path__WEBPACK_IMPORTED_MODULE_2___default().basename(resolvedPath)} (${Math.round(stats.size / 1024)}KB in ${uploadTime}ms, TTL: 2h)`);
         return uploaded;
+    }
+    /** True when the file on disk was rewritten after this upload. An unreadable file keeps the cached handle. */
+    changedOnDisk(resolvedPath, entry) {
+        try {
+            return fs__WEBPACK_IMPORTED_MODULE_1___default().statSync(resolvedPath).mtimeMs !== entry.mtimeMs;
+        }
+        catch {
+            return false;
+        }
     }
     async getValidFileHandleInternal(filePath, retries = 3 // Increased default retries from 1 to 3
     ) {
@@ -139587,10 +139597,13 @@ class FileSender {
         }
         const cached = this.fileHandles.get(resolvedPath);
         const isExpired = !cached || Date.now() - cached.timestamp > this.TTL_MS;
-        if (!isExpired) {
+        const isChanged = !isExpired && this.changedOnDisk(resolvedPath, cached);
+        if (!isExpired && !isChanged) {
             this.log(`✅ Using cached file handle: ${resolvedPath} (age: ${Math.round((Date.now() - cached.timestamp) / 1000 / 60)}m)`);
             return cached.handle;
         }
+        if (isChanged)
+            this.log(`File changed on disk, uploading again: ${path__WEBPACK_IMPORTED_MODULE_2___default().basename(resolvedPath)}`);
         if (cached && isExpired) {
             this.log(`⏰ Cache expired for: ${resolvedPath} (age: ${Math.round((Date.now() - cached.timestamp) / 1000 / 60)}m, TTL: ${this.TTL_MS / 1000 / 60}m)`);
         }
