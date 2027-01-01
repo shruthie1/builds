@@ -45046,6 +45046,7 @@ function bankingTag(name) {
         return hit;
     return /ravvalaksh(\.\.\.|…)/.test(lower) ? 'RL' : null;
 }
+const labelNameTag = (label) => NAME_FORMS.find((f) => f.tag === label.replace(/\d+$/, ''))?.tag ?? null;
 const timeOf = (r) => {
     const t = Date.parse(String(r.servedAt ?? r.createdAt ?? ''));
     return Number.isFinite(t) ? t : NaN;
@@ -45053,7 +45054,7 @@ const timeOf = (r) => {
 function seenReceipts(proofs, known) {
     return proofs.map((r) => ({ t: timeOf(r), id: confirmedIdOf(r, known)?.id ?? null, tag: bankingTag(r.payeeName), client: String(r.clientId ?? '') }));
 }
-function idNamesOf(seen, configured) {
+function idNamesOf(seen, configured, labels = new Map()) {
     const reads = new Map();
     for (const x of seen) {
         if (!x.id || !x.tag)
@@ -45063,17 +45064,23 @@ function idNamesOf(seen, configured) {
         reads.set(x.id, m);
     }
     const out = new Map(configured);
+    const totalOf = (m) => [...(m?.values() ?? [])].reduce((s, n) => s + n, 0);
     for (const [id, m] of reads) {
         if (out.has(id))
             continue;
-        const total = [...m.values()].reduce((s, n) => s + n, 0);
+        const total = totalOf(m);
         const [tag, n] = [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
         if (n >= exports.UPI_ACCOUNT_MIN_READS && n / total >= exports.UPI_NAME_MIN_SHARE)
             out.set(id, new Set([tag]));
     }
+    for (const [id, label] of labels) {
+        const tag = labelNameTag(label);
+        if (tag && !out.has(id) && totalOf(reads.get(id)) < exports.UPI_ACCOUNT_MIN_READS)
+            out.set(id, new Set([tag]));
+    }
     return out;
 }
-function upiRuleContext(seen, configured, clients, labelled, since = new Map()) {
+function upiRuleContext(seen, configured, clients, labels, since = new Map()) {
     const byClient = new Map();
     for (const x of seen) {
         if (!x.id || !x.client)
@@ -45088,7 +45095,7 @@ function upiRuleContext(seen, configured, clients, labelled, since = new Map()) 
     for (const c of clients)
         if (c.clientId)
             byId.set(c.clientId, c);
-    return { names: idNamesOf(seen, configured), byClient, clients: byId, labelled, since };
+    return { names: idNamesOf(seen, configured, labels), byClient, clients: byId, labels, since };
 }
 function clientQrAt(ctx, client, t) {
     if (!Number.isFinite(t))
@@ -45107,7 +45114,7 @@ function clientQrAt(ctx, client, t) {
 }
 const idOf = (v) => (typeof v === 'string' && v.includes('@') ? normUpi(v) : null);
 function likelyQrId(ctx, tag, client, t) {
-    const carries = (id) => id !== null && ctx.labelled.has(id) && (ctx.names.get(id)?.has(tag) ?? false) && !(t < (ctx.since.get(id) ?? -Infinity));
+    const carries = (id) => id !== null && ctx.labels.has(id) && (ctx.names.get(id)?.has(tag) ?? false) && !(t < (ctx.since.get(id) ?? -Infinity));
     const qr = idOf(ctx.clients.get(client)?.qrId);
     if (qr !== null && t >= (ctx.since.get(qr) ?? Infinity) && carries(qr))
         return qr;
@@ -45199,7 +45206,7 @@ function foldUpiRevenueWithCredits(input) {
     }
     const mainQr = mainQrIds(input.upiDocs, input.clients);
     const labelOf = labelsOfIds(input.labels);
-    const ctx = upiRuleContext(seenReceipts(input.accountProofs ?? input.proofs, known), namesOfIds(input.labels), input.clients, new Set(labelOf.keys()), sinceOfIds(input.labels));
+    const ctx = upiRuleContext(seenReceipts(input.accountProofs ?? input.proofs, known), namesOfIds(input.labels), input.clients, labelOf, sinceOfIds(input.labels));
     const byRule = newRuleSums();
     const excluded = { fakeRupees: 0, fakeCredits: 0, bigRupees: 0, bigCredits: 0, voidedCredits: 0 };
     const acc = new Map();
