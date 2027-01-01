@@ -43092,9 +43092,6 @@ function coverageNotes(c, start, moneyDown) {
         notes.push('No became_main history: swap cohorts are empty.');
     else if (Date.parse(c.swapHistoryFrom) > start)
         notes.push(`Swap history starts ${c.swapHistoryFrom}: earlier replies stay out of the swap cohorts.`);
-    if (c.rows > c.withNewFields) {
-        notes.push(`${c.rows - c.withNewFields} of ${c.rows} rows predate the 2026-11-15 fields: landing client falls back to the newest userData row.`);
-    }
     if (moneyDown)
         notes.push(`Money unavailable (Postgres): ${moneyDown}`);
     return notes;
@@ -43204,11 +43201,12 @@ function chatRows(loaded) {
 
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.PAYERS_NOTES = exports.SAME_TIME_DAYS = exports.RETURN_DAYS_ALL = exports.RETURN_DAYS_NEW = exports.PAYERS_WEB_FROM = exports.PAYERS_LEDGER_FROM = void 0;
+exports.LATEST_RETURN_MIN_DAYS = exports.PAYERS_NOTES = exports.SAME_TIME_DAYS = exports.RETURN_DAYS_ALL = exports.RETURN_DAYS_NEW = exports.PAYERS_WEB_FROM = exports.PAYERS_LEDGER_FROM = void 0;
 exports.firstDays = firstDays;
 exports.sliceOf = sliceOf;
 exports.payerDays = payerDays;
 exports.payerCohorts = payerCohorts;
+exports.latestReturns = latestReturns;
 exports.payerClients = payerClients;
 exports.sameTimeCut = sameTimeCut;
 exports.payersBlock = payersBlock;
@@ -43322,9 +43320,7 @@ function payerDays(credits, first, range, today, client) {
         };
     });
 }
-function payerCohorts(credits, first, range, today, client) {
-    const yesterday = (0, monitor_time_1.addDays)(today, -1);
-    const days = byDay(credits, client);
+function returnsOf(days) {
     const chatDays = new Map();
     for (const [d, rows] of days) {
         for (const c of rows) {
@@ -43335,7 +43331,7 @@ function payerCohorts(credits, first, range, today, client) {
             chatDays.set(c.chat, s);
         }
     }
-    const returned = (chat, d, k) => {
+    return (chat, d, k) => {
         const s = chatDays.get(chat);
         if (!s)
             return false;
@@ -43344,11 +43340,19 @@ function payerCohorts(credits, first, range, today, client) {
                 return true;
         return false;
     };
+}
+function dayPayers(days, first, date) {
+    const payers = [...new Set((days.get(date) ?? []).filter((c) => c.clean).map((c) => c.chat))];
+    return { payers, fresh: payers.filter((c) => (first.get(c) ?? date) >= date) };
+}
+function payerCohorts(credits, first, range, today, client) {
+    const yesterday = (0, monitor_time_1.addDays)(today, -1);
+    const days = byDay(credits, client);
+    const returned = returnsOf(days);
     const rate = (chats, d, k) => (0, monitor_time_1.addDays)(d, k) > yesterday || !chats.length ? null : (0, monitor_util_1.ratio)(chats.filter((c) => returned(c, d, k)).length, chats.length);
     const out = [];
     for (const date of (0, monitor_time_1.datesBetween)(range.from, range.to > yesterday ? yesterday : range.to)) {
-        const payers = [...new Set((days.get(date) ?? []).filter((c) => c.clean).map((c) => c.chat))];
-        const fresh = payers.filter((c) => (first.get(c) ?? date) >= date);
+        const { payers, fresh } = dayPayers(days, first, date);
         out.push({
             date,
             newN: fresh.length,
@@ -43358,6 +43362,33 @@ function payerCohorts(credits, first, range, today, client) {
         });
     }
     return out;
+}
+exports.LATEST_RETURN_MIN_DAYS = 7;
+function latestReturns(credits, first, range, today, client) {
+    const yesterday = (0, monitor_time_1.addDays)(today, -1);
+    const days = byDay(credits, client);
+    const returned = returnsOf(days);
+    const loadedFrom = [...days.keys()].sort()[0] ?? null;
+    const span = Math.max(exports.LATEST_RETURN_MIN_DAYS, (0, monitor_time_1.datesBetween)(range.from, range.to).length);
+    const one = (k, withAll) => {
+        const lastClosed = (0, monitor_time_1.addDays)(yesterday, -k);
+        const to = range.to < lastClosed ? range.to : lastClosed;
+        let from = (0, monitor_time_1.addDays)(to, -(span - 1));
+        if (loadedFrom === null || to < loadedFrom)
+            return null;
+        if (from < loadedFrom)
+            from = loadedFrom;
+        let newN = 0, newBack = 0, allN = 0, allBack = 0;
+        for (const d of (0, monitor_time_1.datesBetween)(from, to)) {
+            const { payers, fresh } = dayPayers(days, first, d);
+            newN += fresh.length;
+            newBack += fresh.filter((c) => returned(c, d, k)).length;
+            allN += payers.length;
+            allBack += payers.filter((c) => returned(c, d, k)).length;
+        }
+        return { from, to, newN, new: (0, monitor_util_1.ratio)(newBack, newN), allN, all: withAll ? (0, monitor_util_1.ratio)(allBack, allN) : null };
+    };
+    return { r1: one(1, true), r3: one(3, true), r7: one(7, true), r14: one(14, false) };
 }
 function payerClients(credits, first, range, client) {
     const start = (0, monitor_time_1.istDayStart)(range.from);
@@ -43416,6 +43447,7 @@ function payersBlock(input) {
         totals: sliceOf(inRange, first, range.from),
         days: payerDays(credits, first, range, today, client),
         cohorts: payerCohorts(credits, first, range, today, client),
+        latestReturns: latestReturns(credits, first, range, today, client),
         clients: payerClients(credits, first, range, client),
         sameTimeCut: range.to === today ? sameTimeCut(credits, first, today, asOf, client) : null,
         notes,
@@ -67465,6 +67497,7 @@ let UpiAccountsService = UpiAccountsService_1 = class UpiAccountsService {
             moves: moves.map((m) => ({
                 clientId: m.clientId, from: m.from ?? null, to: m.to, reason: m.reason, at: m.at, pushedAt: m.pushedAt ?? null,
                 attempts: m.attempts ?? 0, lastError: m.lastError ?? null,
+                supersededAt: m.supersededAt ?? null,
             })),
             warnings,
         };
