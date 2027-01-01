@@ -11518,7 +11518,6 @@ async function createClient(ctx, session, handler = true, handlerFn, onConstruct
             if (shouldAbort?.())
                 throw new Error(`[Tg Manager]\n${ctx.phoneNumber}: client creation aborted before connect`);
             await client.connect();
-            ctx.logger.info(ctx.phoneNumber, 'Connected Client Succesfully');
         }, {
             timeout: 180000,
             errorMessage: `[Tg Manager]\n${ctx.phoneNumber}: Client Creation TimeOut\n`,
@@ -14397,6 +14396,7 @@ const Helpers_1 = __webpack_require__(/*! telegram/Helpers */ "telegram/Helpers"
 const utils_1 = __webpack_require__(/*! ../../../utils */ "./src/utils/index.ts");
 const channel_category_enum_1 = __webpack_require__(/*! ../../bots/channel-category.enum */ "./src/components/bots/channel-category.enum.ts");
 const isPermanentError_1 = __importDefault(__webpack_require__(/*! ../../../utils/isPermanentError */ "./src/utils/isPermanentError.ts"));
+const acct_event_1 = __webpack_require__(/*! ../../shared/acct-event */ "./src/components/shared/acct-event.ts");
 exports.POOL_KEY_DEFAULT_CONNECT_REFUSED = 'POOL_KEY_DEFAULT_CONNECT_REFUSED';
 exports.CMS_LEASE_LOST_DURING_CONNECT = 'CMS_LEASE_LOST_DURING_CONNECT';
 exports.CLIENT_BUSY_OTHER_SESSION = 'CLIENT_BUSY_OTHER_SESSION';
@@ -14479,7 +14479,7 @@ class ConnectionManager {
                     await this.unregisterClient(mobile);
                     await (0, Helpers_1.sleep)(3000);
                 }
-                return await this.createNewClient(mobile, { autoDisconnect, handler, session: explicitSession });
+                return await this.createNewClient(mobile, { autoDisconnect, handler, session: explicitSession, why: options.why });
             }
             catch (error) {
                 this.logger.error(mobile, 'getClient error', error);
@@ -14514,10 +14514,21 @@ class ConnectionManager {
         return use;
     }
     async createNewClient(mobile, options) {
+        const why = options.why ?? 'other';
+        try {
+            const manager = await this.buildNewClient(mobile, options);
+            (0, acct_event_1.emitAcctEvent)({ kind: 'connect', mobile, result: 'ok', fields: [['why', why]] });
+            return manager;
+        }
+        catch (error) {
+            (0, acct_event_1.emitAcctEvent)({ kind: 'connect', mobile, result: 'failed', reason: (0, acct_event_1.errorCodeToken)(error), fields: [['why', why]] });
+            throw error;
+        }
+    }
+    async buildNewClient(mobile, options) {
         if (!this.usersService) {
             throw new common_1.InternalServerErrorException('UsersService not initialized');
         }
-        this.logger.info(mobile, 'Creating new client', { autoDisconnect: options.autoDisconnect, handler: options.handler, explicitSession: !!options.session });
         let session;
         let sessionMobile;
         let lease;
@@ -24086,7 +24097,7 @@ let BufferClientService = BufferClientService_1 = class BufferClientService exte
             });
             return 1;
         }
-        const telegramClient = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false });
+        const telegramClient = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false, why: 'warmup' });
         try {
             await (0, base_client_service_1.performOrganicActivity)(telegramClient, 'light');
             const me = await telegramClient.getMe();
@@ -53163,7 +53174,7 @@ let PromoteClientService = PromoteClientService_1 = class PromoteClientService e
         return this.bufferClientService.model;
     }
     async updateUsername(doc, client, failedAttempts) {
-        const telegramClient = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false });
+        const telegramClient = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false, why: 'warmup' });
         try {
             await (0, base_client_service_1.performOrganicActivity)(telegramClient, 'light');
             await this.telegramService.updateUsername(doc.mobile, '');
@@ -58064,6 +58075,160 @@ function accountHealthCollectionOf(model) {
 
 /***/ },
 
+/***/ "./src/components/shared/acct-event.ts"
+/*!*********************************************!*\
+  !*** ./src/components/shared/acct-event.ts ***!
+  \*********************************************/
+(__unused_webpack_module, exports, __webpack_require__) {
+
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.acctEventLogger = void 0;
+exports.rememberAcct = rememberAcct;
+exports.acctOf = acctOf;
+exports.forgetAcct = forgetAcct;
+exports.clearAcctMap = clearAcctMap;
+exports.acctMapSize = acctMapSize;
+exports.acctToken = acctToken;
+exports.isoSeconds = isoSeconds;
+exports.ageDays = ageDays;
+exports.errorCodeToken = errorCodeToken;
+exports.formatAcctEvent = formatAcctEvent;
+exports.emitAcctEvent = emitAcctEvent;
+const logger_1 = __webpack_require__(/*! ../../utils/logger */ "./src/utils/logger.ts");
+const telegram_error_code_1 = __webpack_require__(/*! ../../utils/telegram-error-code */ "./src/utils/telegram-error-code.ts");
+const monitor_util_1 = __webpack_require__(/*! ../monitor/monitor-util */ "./src/components/monitor/monitor-util.ts");
+exports.acctEventLogger = new logger_1.Logger('acct-event');
+const ACCT_MAP_MAX = 5000;
+const acctMap = new Map();
+function idOf(value) {
+    if (value == null)
+        return null;
+    const text = typeof value === 'string' ? value : String(value.toString?.() ?? '');
+    return /^[0-9a-f]{24}$/i.test(text) ? text.toLowerCase() : null;
+}
+function rememberAcct(mobile, pool, id) {
+    try {
+        const key = typeof mobile === 'string' ? mobile.trim() : '';
+        const acct = idOf(id);
+        if (!key || !acct)
+            return;
+        acctMap.delete(key);
+        acctMap.set(key, { pool, id: acct });
+        while (acctMap.size > ACCT_MAP_MAX) {
+            const oldest = acctMap.keys().next().value;
+            if (oldest === undefined)
+                break;
+            acctMap.delete(oldest);
+        }
+    }
+    catch { }
+}
+function acctOf(mobile) {
+    if (typeof mobile !== 'string')
+        return null;
+    return acctMap.get(mobile.trim()) ?? null;
+}
+function forgetAcct(mobile) {
+    try {
+        if (typeof mobile === 'string')
+            acctMap.delete(mobile.trim());
+    }
+    catch { }
+}
+function clearAcctMap() {
+    acctMap.clear();
+}
+function acctMapSize() {
+    return acctMap.size;
+}
+function acctToken(value) {
+    if (value === null || value === undefined)
+        return '-';
+    if (value instanceof Date)
+        return isoSeconds(value);
+    const text = String(value).replace(/[^A-Za-z0-9_.:-]+/g, '_').replace(/\d{7,}/g, '#').slice(0, 64);
+    return text === '' ? '-' : text;
+}
+function isoSeconds(value) {
+    if (value === null || value === undefined || value === '')
+        return '-';
+    const date = value instanceof Date ? value : new Date(value);
+    const ms = date.getTime();
+    if (!Number.isFinite(ms) || ms <= 0)
+        return '-';
+    return new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+function ageDays(value, now = Date.now()) {
+    if (value === null || value === undefined || value === '')
+        return '-';
+    const ms = (value instanceof Date ? value : new Date(value)).getTime();
+    if (!Number.isFinite(ms) || ms <= 0)
+        return '-';
+    return String(Math.max(0, Math.floor((now - ms) / 86_400_000)));
+}
+const CODE_RE = /(?:^|[^A-Za-z0-9_])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?=$|[^A-Za-z0-9_])/;
+function errorCodeToken(error) {
+    try {
+        if (error === null || error === undefined)
+            return '-';
+        if ((0, telegram_error_code_1.isFloodWaitError)(error))
+            return 'FLOOD_WAIT';
+        const rec = typeof error === 'object' ? error : {};
+        const texts = [];
+        if (typeof rec.errorMessage === 'string')
+            texts.push(rec.errorMessage);
+        if (typeof rec.message === 'string')
+            texts.push(rec.message);
+        if (typeof error === 'string')
+            texts.push(error);
+        for (const text of texts) {
+            const match = CODE_RE.exec(text);
+            if (!match)
+                continue;
+            const code = match[1].replace(/(?:_\d+)+$/, '');
+            if (code.includes('_') && !/\d{5,}/.test(code))
+                return code.slice(0, 64);
+        }
+        if (texts.some((t) => /time ?out|timed out/i.test(t)))
+            return 'TIMEOUT';
+        const name = typeof rec.name === 'string' ? rec.name : '';
+        if (/^[A-Za-z]{2,40}$/.test(name) && name !== 'Error')
+            return name;
+        return 'error';
+    }
+    catch {
+        return 'error';
+    }
+}
+function formatAcctEvent(input) {
+    const known = acctOf(input.mobile ?? null);
+    const pool = input.pool ?? known?.pool ?? null;
+    const acct = idOf(input.acct) ?? (known && (!input.pool || known.pool === input.pool) ? known.id : null);
+    const parts = [
+        'acct-event',
+        `kind=${input.kind}`,
+        `at=${isoSeconds(input.at ?? new Date())}`,
+        `pool=${pool ?? '-'}`,
+        `acct=${acct ?? '-'}`,
+        `m=${(0, monitor_util_1.maskMobile)(input.mobile) ?? '-'}`,
+        `result=${acctToken(input.result)}`,
+        `reason=${acctToken(input.reason)}`,
+    ];
+    for (const [key, value] of input.fields ?? [])
+        parts.push(`${key}=${acctToken(value)}`);
+    return parts.join(' ');
+}
+function emitAcctEvent(input) {
+    try {
+        exports.acctEventLogger.log(formatAcctEvent(input));
+    }
+    catch { }
+}
+
+
+/***/ },
+
 /***/ "./src/components/shared/auth-ttl.ts"
 /*!*******************************************!*\
   !*** ./src/components/shared/auth-ttl.ts ***!
@@ -58197,6 +58362,7 @@ Object.defineProperty(exports, "isAccountWarmingUp", { enumerable: true, get: fu
 const mobile_utils_1 = __webpack_require__(/*! ./mobile-utils */ "./src/components/shared/mobile-utils.ts");
 const parked_session_guard_1 = __webpack_require__(/*! ../clients/parked-session-guard */ "./src/components/clients/parked-session-guard.ts");
 const monitor_util_1 = __webpack_require__(/*! ../monitor/monitor-util */ "./src/components/monitor/monitor-util.ts");
+const acct_event_1 = __webpack_require__(/*! ./acct-event */ "./src/components/shared/acct-event.ts");
 const account_role_events_1 = __webpack_require__(/*! ../clients/account-role-events */ "./src/components/clients/account-role-events.ts");
 const account_facet_read_1 = __webpack_require__(/*! ./account-facet-read */ "./src/components/shared/account-facet-read.ts");
 const account_health_1 = __webpack_require__(/*! ./account-health */ "./src/components/shared/account-health.ts");
@@ -58439,6 +58605,7 @@ class BaseClientService {
         this.dailyJoinCounts = new Map();
         this.dailyJoinDate = '';
         this.joinFailureCounts = new Map();
+        this.stepErrorCodes = new Map();
         this.MAX_JOIN_FAILURES_PER_MOBILE = 3;
         this.joinScopeClientId = null;
         this.MAX_LEAVES_PER_DAY = 20;
@@ -58478,7 +58645,7 @@ class BaseClientService {
     async updateNameAndBio(doc, client, failedAttempts) {
         const nameBioModel = this.model;
         const poolLastNames = this.clientType === 'buffer' ? client.bufferLastNames : client.promoteLastNames;
-        const telegramClient = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false });
+        const telegramClient = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false, why: 'warmup' });
         try {
             await (0, organic_activity_1.performOrganicActivity)(telegramClient, 'medium');
             const me = await telegramClient.getMe();
@@ -58682,6 +58849,8 @@ class BaseClientService {
             let beforeStatus;
             const updated = await this.update(mobile, updateData, { onBeforeStatus: (s) => { beforeStatus = s; } });
             this.logger.log(`${Pool} client ${(0, monitor_util_1.maskMobile)(mobile)} status updated to ${status}`);
+            if (status === 'inactive' && beforeStatus !== undefined && beforeStatus !== 'inactive')
+                this.logAcctLost(mobile, updated, message);
             if (beforeStatus === status) {
                 this.logger.log(`role-event kind=skip reason=same_status pool=${pool} status=${status} mobile=${(0, monitor_util_1.maskMobile)(mobile)} by=cms:status`);
             }
@@ -58824,6 +58993,7 @@ class BaseClientService {
         const notDone = [];
         const joinNotQueued = [];
         for (const { doc, client, warmupAction } of toProcess) {
+            (0, acct_event_1.rememberAcct)(doc.mobile, this.clientType, doc._id);
             const warmupPhase = doc.warmupPhase || warmup_phases_1.WarmupPhase.ENROLLED;
             byPhase[warmupAction.phase] = (byPhase[warmupAction.phase] || 0) + 1;
             const plannedAction = warmupAction.action;
@@ -59192,6 +59362,7 @@ class BaseClientService {
         this.joinChannelMap.set(doc.mobile, []);
         if (this.isChannelSupplyDoc(doc))
             this.supplyMobiles.add(doc.mobile);
+        (0, acct_event_1.rememberAcct)(doc.mobile, this.clientType, doc._id);
         return true;
     }
     async prepareJoinTurn(mobile) {
@@ -59212,7 +59383,7 @@ class BaseClientService {
             const phase = current.warmupPhase ?? this.joinCandidatePhase.get(mobile);
             if (phase)
                 this.joinCandidatePhase.set(mobile, phase);
-            client = await connection_manager_1.connectionManager.getClient(mobile, { autoDisconnect: false, handler: false });
+            client = await connection_manager_1.connectionManager.getClient(mobile, { autoDisconnect: false, handler: false, why: 'join' });
             const channels = await (0, channelinfo_1.channelInfo)(client.client, true);
             const count = channels.ids.length;
             await this.update(mobile, { channels: count, lastConnectedAt: new Date() });
@@ -59534,7 +59705,58 @@ class BaseClientService {
             this.logger.error(`Error unregistering client ${(0, monitor_util_1.maskMobile)(mobile)}: ${errorMessage}`);
         }
     }
+    logAcctLost(mobile, doc, message) {
+        try {
+            const d = (doc ?? {});
+            const ts = (v) => client_helper_utils_1.ClientHelperUtils.getTimestamp(v) || 0;
+            const lastConnect = Math.max(ts(d.lastConnectedAt), ts(d.lastChecked), ts(d.organicActivityAt));
+            (0, acct_event_1.emitAcctEvent)({
+                kind: 'lost', mobile, result: 'inactive', pool: this.clientType, acct: d._id,
+                reason: (0, account_role_events_1.classifyRoleEventReason)(message, 'status_change'),
+                fields: [
+                    ['lastConnect', (0, acct_event_1.isoSeconds)(lastConnect)],
+                    ['lastStep', d.warmupPhase ?? null],
+                    ['lastStepAt', (0, acct_event_1.isoSeconds)(d.lastUpdateAttempt)],
+                    ['ageDays', (0, acct_event_1.ageDays)(d.enrolledAt)],
+                ],
+            });
+        }
+        catch { }
+        (0, acct_event_1.forgetAcct)(mobile);
+    }
+    logAcctJoin(mobile, joined, requested, failed, reason, supply) {
+        try {
+            const result = failed > 0 ? (joined > 0 ? 'partial' : 'failed') : (joined > 0 || requested > 0 ? 'ok' : 'none');
+            (0, acct_event_1.emitAcctEvent)({
+                kind: 'join', mobile, result, reason, pool: this.clientType,
+                fields: [
+                    ['joined', joined],
+                    ['requested', requested],
+                    ['failed', failed],
+                    ['left', this.joinChannelMap.get(mobile)?.length ?? 0],
+                    ['supply', supply],
+                ],
+            });
+        }
+        catch { }
+    }
+    logAcctStep(doc, action, phase, result, reason) {
+        try {
+            (0, acct_event_1.emitAcctEvent)({
+                kind: 'step', mobile: doc.mobile, result, reason, pool: this.clientType, acct: doc._id,
+                fields: [
+                    ['step', action],
+                    ['phase', phase],
+                    ['ageDays', (0, acct_event_1.ageDays)(doc.enrolledAt)],
+                    ['try', (doc.failedUpdateAttempts || 0) + 1],
+                ],
+            });
+        }
+        catch { }
+    }
     handleError(error, context, mobile) {
+        if (mobile && this.stepErrorCodes.get(mobile) === '-')
+            this.stepErrorCodes.set(mobile, (0, acct_event_1.errorCodeToken)(error));
         const contextWithMobile = mobile ? `${context}: ${mobile}` : context;
         return (0, parseError_1.parseError)(error, contextWithMobile, false);
     }
@@ -60023,6 +60245,7 @@ class BaseClientService {
         try {
             await this.update(mobile, { lastHealthCheckAttemptAt: new Date() });
             const poolDoc = await this.findOne(mobile, false);
+            (0, acct_event_1.rememberAcct)(mobile, this.clientType, poolDoc?._id);
             poolSession = typeof poolDoc?.session === 'string' && poolDoc.session.trim() ? poolDoc.session.trim() : undefined;
             if (poolSession) {
                 const use = await (0, pool_session_in_use_1.checkPoolSessionInUse)(this.model?.db, mobile, poolDoc);
@@ -60048,6 +60271,7 @@ class BaseClientService {
             telegramClient = await connection_manager_1.connectionManager.getClient(mobile, {
                 autoDisconnect: false,
                 handler: false,
+                why: 'health',
                 ...(poolSession ? { session: poolSession } : {}),
             });
             await (0, organic_activity_1.performOrganicActivity)(telegramClient, 'light');
@@ -60306,7 +60530,7 @@ class BaseClientService {
         };
     }
     async updatePrivacySettings(doc, client, failedAttempts) {
-        const telegramClient = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false });
+        const telegramClient = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false, why: 'warmup' });
         try {
             await (0, organic_activity_1.performOrganicActivity)(telegramClient, 'medium');
             await telegramClient.updatePrivacyforDeletedAccount();
@@ -60341,7 +60565,7 @@ class BaseClientService {
         }
     }
     async deleteProfilePhotos(doc, client, failedAttempts) {
-        const telegramClient = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false });
+        const telegramClient = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false, why: 'warmup' });
         try {
             await (0, organic_activity_1.performOrganicActivity)(telegramClient, 'light');
             const photos = await telegramClient.client.invoke(new telegram_1.Api.photos.GetUserPhotos({ userId: 'me', offset: 0 }));
@@ -60445,7 +60669,7 @@ class BaseClientService {
         return { refreshed: uploadedCount > 0, uploadedCount };
     }
     async updateProfilePhotos(doc, client, failedAttempts) {
-        const telegramClient = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false });
+        const telegramClient = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false, why: 'warmup' });
         try {
             await (0, organic_activity_1.performOrganicActivity)(telegramClient, 'medium');
             const photos = await telegramClient.client.invoke(new telegram_1.Api.photos.GetUserPhotos({ userId: 'me', offset: 0 }));
@@ -60517,7 +60741,7 @@ class BaseClientService {
         }
     }
     async set2fa(doc, failedAttempts) {
-        const telegramClient = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false });
+        const telegramClient = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false, why: 'warmup' });
         try {
             await (0, organic_activity_1.performOrganicActivity)(telegramClient, 'full');
             const hasPassword = await telegramClient.hasPassword();
@@ -60576,7 +60800,7 @@ class BaseClientService {
         }
     }
     async removeExternalLoginSessions(doc, failedAttempts) {
-        const telegramClient = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false });
+        const telegramClient = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false, why: 'warmup' });
         try {
             await (0, organic_activity_1.performOrganicActivity)(telegramClient, 'medium');
             await telegramClient.removeExternalLoginSessions();
@@ -60743,6 +60967,26 @@ class BaseClientService {
         }
     }
     async processClient(doc, client, plannedWarmupAction) {
+        const now = Date.now();
+        const warmupAction = plannedWarmupAction || (0, warmup_phases_1.getWarmupPhaseAction)(doc, now, { operationalFloor: this.operationalFloor });
+        let result;
+        let stepCode;
+        try {
+            result = await this.runWarmupStep(doc, client, warmupAction, now);
+        }
+        finally {
+            stepCode = this.stepErrorCodes.get(doc.mobile);
+            this.stepErrorCodes.delete(doc.mobile);
+        }
+        if (result.updateSummary === 'advance_to_ready') {
+            this.logAcctStep(doc, 'advance_to_ready', warmup_phases_1.WarmupPhase.READY, 'ok', null);
+        }
+        else if (stepCode !== undefined) {
+            this.logAcctStep(doc, warmupAction.action, warmupAction.phase, ...BaseClientService.stepOutcome(warmupAction.action, result, stepCode));
+        }
+        return result;
+    }
+    async runWarmupStep(doc, client, warmupAction, now) {
         if (doc.inUse === true) {
             this.logger.debug(`Client ${(0, monitor_util_1.maskMobile)(doc.mobile)} is marked as in use`);
             return { updateCount: 0 };
@@ -60751,7 +60995,6 @@ class BaseClientService {
             this.logger.warn(`Client not found for ${this.clientType} client ${(0, monitor_util_1.maskMobile)(doc.mobile)}`);
             return { updateCount: 0 };
         }
-        const now = Date.now();
         let updateCount = 0;
         if (!doc.warmupPhase || !doc.enrolledAt) {
             this.logger.warn(`Skipping ${this.clientType} client ${(0, monitor_util_1.maskMobile)(doc.mobile)}: incomplete lifecycle metadata`);
@@ -60783,14 +61026,7 @@ class BaseClientService {
             this.logger.debug(`Client ${(0, monitor_util_1.maskMobile)(doc.mobile)} on cooldown`);
             return { updateCount: 0 };
         }
-        const warmupAction = plannedWarmupAction || (0, warmup_phases_1.getWarmupPhaseAction)(doc, now, { operationalFloor: this.operationalFloor });
-        this.logger.debug(`Client ${(0, monitor_util_1.maskMobile)(doc.mobile)} warmup: storedPhase=${doc.warmupPhase || 'unset'}, resolvedPhase=${warmupAction.phase}, action=${warmupAction.action}`, {
-            privacyUpdatedAt: doc.privacyUpdatedAt || null,
-            twoFASetAt: doc.twoFASetAt || null,
-            otherAuthsRemovedAt: doc.otherAuthsRemovedAt || null,
-            failedUpdateAttempts: doc.failedUpdateAttempts || 0,
-            lastUpdateFailure: doc.lastUpdateFailure || null,
-        });
+        this.logger.debug(`Client ${(0, monitor_util_1.maskMobile)(doc.mobile)} warmup: storedPhase=${doc.warmupPhase || 'unset'}, resolvedPhase=${warmupAction.phase}, action=${warmupAction.action}`);
         let readyRecorded = false;
         if (warmupAction.phase !== doc.warmupPhase) {
             await this.update(doc.mobile, { warmupPhase: warmupAction.phase });
@@ -60816,11 +61052,12 @@ class BaseClientService {
             this.sendAccountNotice(this.warmupNotice('success', 'Warmup ready', doc.mobile, [{ label: 'Channels', value: doc.channels || 0, code: false }], 'Eligible for rotation'));
             return { updateCount: 0, updateSummary: 'advance_to_ready' };
         }
+        this.stepErrorCodes.set(doc.mobile, '-');
         try {
             await (0, Helpers_1.sleep)(client_helper_utils_1.ClientHelperUtils.gaussianRandom(20000, 2500, 15000, 25000));
             switch (warmupAction.action) {
                 case 'organic_only': {
-                    const telegramClient = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false });
+                    const telegramClient = await connection_manager_1.connectionManager.getClient(doc.mobile, { autoDisconnect: false, handler: false, why: 'warmup' });
                     try {
                         await (0, organic_activity_1.performOrganicActivity)(telegramClient, warmupAction.organicIntensity);
                         await this.update(doc.mobile, { organicActivityAt: new Date(), lastUpdateAttempt: new Date() });
@@ -60915,6 +61152,17 @@ class BaseClientService {
         finally {
             await (0, Helpers_1.sleep)(client_helper_utils_1.ClientHelperUtils.gaussianRandom(20000, 2500, 15000, 25000));
         }
+    }
+    static stepOutcome(action, result, code) {
+        if (result.updateCount > 0)
+            return ['ok', null];
+        if (code !== '-')
+            return ['failed', code];
+        if (result.updateSummary === 'rotate_session_parked_busy')
+            return ['noop', 'parked_busy'];
+        if (!BaseClientService.TG_WARMUP_STEPS.has(action))
+            return ['noop', null];
+        return ['failed', null];
     }
     async joinChannelQueue() {
         if (this.isJoinChannelProcessing) {
@@ -61070,6 +61318,9 @@ class BaseClientService {
             this.lastJoinServedAt.set(mobile, Date.now());
             const releaseLane = await this.acquireLane();
             let isSupplyTurn = this.supplyMobiles.has(mobile);
+            let turnRequested = 0;
+            let turnFailed = 0;
+            let turnReason = null;
             try {
                 if (this.joinChannelMap.get(mobile)?.length === 0) {
                     await this.prepareJoinTurn(mobile);
@@ -61113,7 +61364,7 @@ class BaseClientService {
                     this.incrementDailyJoinCount(mobile);
                     if (joinCount > 0 && joinCount % (2 + Math.floor(Math.random() * 2)) === 0) {
                         try {
-                            const client = await connection_manager_1.connectionManager.getClient(mobile, { autoDisconnect: false, handler: false });
+                            const client = await connection_manager_1.connectionManager.getClient(mobile, { autoDisconnect: false, handler: false, why: 'join' });
                             await (0, organic_activity_1.performOrganicActivity)(client, 'light');
                         }
                         catch {
@@ -61157,6 +61408,13 @@ class BaseClientService {
                 const inviteRequestSent = (0, telegram_error_code_1.hasTelegramErrorCode)(error, 'INVITE_REQUEST_SENT');
                 const errorDetails = inviteRequestSent ? null : this.handleError(error, `${mobile} ${currentChannel ? `@${currentChannel.username}` : ''} Join Channel Error`, mobile);
                 const rawErrorMessage = this.getErrorText(error);
+                if (inviteRequestSent)
+                    turnRequested++;
+                else {
+                    turnReason = (0, acct_event_1.errorCodeToken)(error);
+                    if (!(0, isDeadChannelError_1.default)(error))
+                        turnFailed++;
+                }
                 if (inviteRequestSent)
                     round.requested++;
                 else if (!(0, isDeadChannelError_1.default)(error))
@@ -61220,6 +61478,7 @@ class BaseClientService {
                 }
             }
             finally {
+                this.logAcctJoin(mobile, joinCount, turnRequested, turnFailed, turnReason, isSupplyTurn);
                 await this.safeUnregisterClient(mobile);
                 releaseLane();
                 if (isSupplyTurn) {
@@ -61316,7 +61575,7 @@ class BaseClientService {
                 else {
                     this.removeFromLeaveMap(mobile);
                 }
-                const client = await connection_manager_1.connectionManager.getClient(mobile, { autoDisconnect: false, handler: false });
+                const client = await connection_manager_1.connectionManager.getClient(mobile, { autoDisconnect: false, handler: false, why: 'leave' });
                 const leaveResult = await client.leaveChannels(channelsToProcess);
                 this.addDailyLeaveCount(mobile, channelsToProcess.length);
                 const leftCount = leaveResult?.successCount ?? channelsToProcess.length;
@@ -61415,6 +61674,7 @@ class BaseClientService {
         const forbidden = new Set(forbiddenSessions
             .map((session) => session?.trim())
             .filter((session) => !!session));
+        const logBackup = (result, reason, tries) => (0, acct_event_1.emitAcctEvent)({ kind: 'backup', mobile, result, reason, pool: this.clientType, fields: [['path', path], ['tries', tries]] });
         for (let attempt = 0; attempt < maxAttempts; attempt++) {
             let newSession;
             try {
@@ -61423,15 +61683,18 @@ class BaseClientService {
                     : await this.telegramService.createNewSession(mobile))?.trim();
             }
             catch (error) {
+                logBackup('failed', (0, acct_event_1.errorCodeToken)(error), attempt + 1);
                 if ((0, isForeign2faError_1.isForeign2faError)(error))
                     await this.dropForeign2fa(mobile, path);
                 throw error;
             }
             if (newSession && !forbidden.has(newSession)) {
+                logBackup('created', null, attempt + 1);
                 return newSession;
             }
             this.logger.warn(`Rejected duplicate/empty rotated session for ${(0, monitor_util_1.maskMobile)(mobile)} on attempt ${attempt + 1}`);
         }
+        logBackup('duplicate', null, maxAttempts);
         return null;
     }
     async createSessionFromClient(mobile, client, timeoutMs) {
@@ -62424,6 +62687,10 @@ BaseClientService.NO_LEAVE_WARMUP_PHASES = new Set([
     warmup_phases_1.WarmupPhase.IDENTITY,
 ]);
 BaseClientService.SUPPLY_TRANSIENT_SKIPS = new Set(['candidates_failed', 'queue_full', 'error']);
+BaseClientService.TG_WARMUP_STEPS = new Set([
+    'set_privacy', 'delete_photos', 'update_name_bio', 'update_username', 'upload_photo', 'set_2fa',
+    'remove_external_login_sessions', 'rotate_session',
+]);
 
 
 /***/ },
